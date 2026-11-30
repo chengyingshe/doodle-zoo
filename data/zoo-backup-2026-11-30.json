@@ -1,0 +1,546 @@
+{
+  "animals": [
+    {
+      "id": 3,
+      "name": "大虱子",
+      "species": "lion",
+      "speciesLabel": "狮子",
+      "habitat": "草原",
+      "imageUrl": "https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/animals/seed-3-lion-dashizi.png",
+      "artistName": "访客",
+      "score": 78,
+      "verdict": "鬃毛很抢眼",
+      "comment": "这圈波浪形的蓬松鬃毛画得太传神了，大圆脸一笑就有了狮子王的气势！就是身上的小斑点有点抢戏，差点以为是花豹来串门啦。",
+      "suggestion": "在尾巴尖上加一小撮毛茸茸的毛球，狮子就更完整啦。",
+      "specialApproval": false,
+      "createdAt": "2026-11-29T05:56:42.735Z",
+      "lastFedAt": "2026-11-29T11:07:32.786Z",
+      "affection": 44,
+      "level": 1,
+      "feedCount": 3,
+      "playCount": 1,
+      "ratingAvg": 5,
+      "ratingCount": 1,
+      "ratings": {
+        "dev-08j9wn6qmx1qg02z": 5
+      }
+    },
+    {
+      "id": 2,
+      "name": "小王八犊子",
+      "species": "turtle",
+      "speciesLabel": "乌龟",
+      "habitat": "水池",
+      "imageUrl": "https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/animals/seed-2-turtle-xiaowangba.png",
+      "artistName": "访客",
+      "score": 80,
+      "verdict": "龟壳分明颇传神",
+      "comment": "龟壳画得真棒，格子纹路清清楚楚，一看就知道是咱们园里慢悠悠的小乌龟！就是小脑袋有点扁扁长长的，像条小尾巴，下次画圆一点就更可爱啦。",
+      "suggestion": "把左边那个扁长的脑袋改画成圆圆的小脑袋，再加一条短短的脖子连着龟壳。",
+      "specialApproval": false,
+      "createdAt": "2026-11-29T05:49:33.787Z",
+      "lastFedAt": "2026-11-29T05:49:33.787Z",
+      "affection": 12,
+      "level": 1,
+      "feedCount": 1,
+      "playCount": 0,
+      "ratingAvg": null,
+      "ratingCount": 0,
+      "ratings": {}
+    },
+    {
+      "id": 1,
+      "name": "唧唧",
+      "species": "bird",
+      "speciesLabel": "鸟",
+      "habitat": "雨林",
+      "imageUrl": "https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/animals/seed-1-bird-jiji.png",
+      "artistName": "访客",
+      "score": 82,
+      "verdict": "神似小鸟",
+      "comment": "尖尖的喙、小眼睛和两条细细的小爪子都画得特别到位，一眼就能认出是只小鸟！就是翅膀藏得有点深，再明显一点就更完美啦。",
+      "suggestion": "在身体中间补画一个大大的弧形翅膀，再添几根羽毛线条。",
+      "specialApproval": false,
+      "createdAt": "2026-11-29T05:47:40.735Z",
+      "lastFedAt": "2026-11-29T05:47:40.735Z",
+      "affection": 24,
+      "level": 1,
+      "feedCount": 2,
+      "playCount": 0,
+      "ratingAvg": null,
+      "ratingCount": 0,
+      "ratings": {}
+    }
+  ],
+  "nextId": 7,
+  "customSpecies": [],
+  "nextCustomId": 1,
+  "keeperBoard": [
+    {
+      "nickname": "访客",
+      "points": 8,
+      "week": "2026-W48"
+    }
+  ],
+  "devices": {
+    "dev-9iuoov66mx1on6eb": {
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": [],
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      }
+    },
+    "dev-fm70bpzimx1oz6bj": {
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": [],
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      }
+    },
+    "dev-yqj4gi1xmx1p6q3r": {
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": [],
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      }
+    },
+    "dev-vhzehxq0mx1q89om": {
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": [],
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      }
+    },
+    "dev-08j9wn6qmx1qg02z": {
+      "feedCount": 1,
+      "rateCount": 1,
+      "fiveStarCount": 1,
+      "pickCount": 1,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 8,
+      "achievements": [
+        "first-feed",
+        "first-rate"
+      ],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 1,
+        "rate": 1,
+        "play": 0
+      },
+      "tasksClaimed": [],
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      }
+    },
+    "dev-fh8bqjpvmx1r7cqx": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "verify-001": {
+      "inventory": {
+        "apple": 4,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 1,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-hftit2xvmx1s8y68": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-0mq8zwf5mx1tmacr": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-nwnagwvvmx1tmh3l": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-ze43l0dymx1v9mw8": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-eo5vzht6mx1w0yzk": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-1hb0kgtxmx1xdj8t": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-30",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-uhzf5gs0mx2a37df": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-e1lzhhq6mx2a5s2h": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-29",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "dev-jh9hzvd8mx2u8bvd": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [
+        "five-species"
+      ],
+      "tasksDate": "2026-11-30",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    },
+    "migration-probe": {
+      "inventory": {
+        "apple": 3,
+        "grass": 2,
+        "seed": 1
+      },
+      "feedCount": 0,
+      "rateCount": 0,
+      "fiveStarCount": 0,
+      "pickCount": 0,
+      "playCount": 0,
+      "sootheCount": 0,
+      "keeperPoints": 0,
+      "achievements": [],
+      "tasksDate": "2026-11-30",
+      "tasks": {
+        "feed": 0,
+        "rate": 0,
+        "play": 0
+      },
+      "tasksClaimed": []
+    }
+  },
+  "trees": {
+    "forest": {
+      "apples": 5,
+      "updatedAt": 1796033679149
+    },
+    "grassland": {
+      "apples": 5,
+      "updatedAt": 1796033679149
+    },
+    "rainforest": {
+      "apples": 5,
+      "updatedAt": 1796033679149
+    }
+  },
+  "sources": {
+    "apple-tree": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "carrot-patch": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "bamboo-grove": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "berry-bush": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "nut-tree": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "fish-pond": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "banana-tree": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "grass-meadow": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "leaf-tree": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "veg-patch": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "watergrass": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "seed-feeder": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "bug-log": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "feed-meat": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "feed-bone": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    },
+    "feed-honey": {
+      "stock": 5,
+      "updatedAt": 1796033679149
+    }
+  }
+}
