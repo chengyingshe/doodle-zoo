@@ -58,7 +58,7 @@ export const SUPPLEMENT_FOODS: Record<string, string[]> = {
 
 export interface FoodSourceDef { id: string; label: string; food: string; emoji: string; habitats: string[]; image?: string }
 export const FOOD_SOURCES: FoodSourceDef[] = [
-  { id: 'apple-tree', label: '苹果树', food: 'apple', emoji: '🍎', habitats: ['林地', '草原', '雨林'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-apple-tree.png' },
+  { id: 'apple-tree', label: '苹果树', food: 'apple', emoji: '🍎', habitats: ['林地', '草原', '雨林'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-apple-tree.png?v=2' },
   { id: 'carrot-patch', label: '胡萝卜地', food: 'carrot', emoji: '🥕', habitats: ['林地', '草原'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-carrot-patch.png' },
   { id: 'bamboo-grove', label: '竹林', food: 'bamboo', emoji: '🎋', habitats: ['竹林'] },
   { id: 'berry-bush', label: '浆果丛', food: 'berry', emoji: '🫐', habitats: ['林地', '雨林'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-berry-bush.png' },
@@ -71,9 +71,9 @@ export const FOOD_SOURCES: FoodSourceDef[] = [
   { id: 'watergrass', label: '水草丛', food: 'watergrass', emoji: '🌿', habitats: ['水池'] },
   { id: 'seed-feeder', label: '谷物槽', food: 'seed', emoji: '🌾', habitats: ['草原', '雨林'] },
   { id: 'bug-log', label: '朽木虫窝', food: 'bug', emoji: '🐛', habitats: ['林地', '雨林'] },
-  { id: 'feed-meat', label: '饲料站·肉块', food: 'meat', emoji: '🍖', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png' },
-  { id: 'feed-bone', label: '饲料站·肉骨头', food: 'bone', emoji: '🦴', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png' },
-  { id: 'feed-honey', label: '饲料站·蜂蜜', food: 'honey', emoji: '🍯', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png' },
+  { id: 'feed-meat', label: '饲料站·肉块', food: 'meat', emoji: '🍖', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png?v=2' },
+  { id: 'feed-bone', label: '饲料站·肉骨头', food: 'bone', emoji: '🦴', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png?v=2' },
+  { id: 'feed-honey', label: '饲料站·蜂蜜', food: 'honey', emoji: '🍯', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png?v=2' },
 ]
 
 export function dietFor(species: string, customFoods?: string[]): string[] {
@@ -103,6 +103,14 @@ export interface CustomSpecies {
   createdAt: string
 }
 
+/** AI-generated action frames for one animal (Blob URLs). */
+export interface AnimalFrames {
+  walk1?: string
+  walk2?: string
+  eat?: string
+  sleep?: string
+}
+
 export interface Animal {
   id: number
   name: string
@@ -110,6 +118,7 @@ export interface Animal {
   speciesLabel: string
   habitat: string
   imageUrl: string
+  frames?: AnimalFrames
   artistName: string
   deviceId?: string
   score: number
@@ -202,7 +211,8 @@ function animalFromRow(r: AnimalRow): Animal {
   return {
     id: r.id as number, name: r.name as string, species: r.species as string,
     speciesLabel: r.species_label as string, habitat: r.habitat as string,
-    imageUrl: r.image_url as string, artistName: (r.artist_name as string) || '访客',
+    imageUrl: r.image_url as string, frames: (r.frames as AnimalFrames) || undefined,
+    artistName: (r.artist_name as string) || '访客',
     deviceId: (r.device_id as string) || undefined,
     score: r.score as number, verdict: r.verdict as string, comment: r.comment as string,
     suggestion: r.suggestion as string, specialApproval: r.special_approval as boolean,
@@ -223,7 +233,8 @@ function animalFromRow(r: AnimalRow): Animal {
 function animalToRow(a: Animal): AnimalRow {
   return {
     id: a.id, name: a.name, species: a.species, species_label: a.speciesLabel,
-    habitat: a.habitat, image_url: a.imageUrl, artist_name: a.artistName,
+    habitat: a.habitat, image_url: a.imageUrl, frames: a.frames ?? null,
+    artist_name: a.artistName,
     device_id: a.deviceId ?? null, score: a.score, verdict: a.verdict,
     comment: a.comment, suggestion: a.suggestion, special_approval: a.specialApproval,
     created_at: a.createdAt, last_fed_at: a.lastFedAt,

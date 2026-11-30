@@ -147,7 +147,8 @@ export const ACHIEVEMENTS = [
 
 export interface Animal {
   id: number; name: string; species: string; speciesLabel: string; habitat: string
-  imageUrl: string; artistName: string; score: number; verdict: string; comment: string
+  imageUrl: string; frames?: { walk1?: string; walk2?: string; eat?: string; sleep?: string }
+  artistName: string; score: number; verdict: string; comment: string
   suggestion: string; specialApproval: boolean; createdAt: string; lastFedAt: string
   affection: number; level: number; feedCount: number; playCount: number
   ratingAvg: number | null; ratingCount: number; satiety: number

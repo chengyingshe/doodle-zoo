@@ -17,6 +17,7 @@ create table if not exists public.animals (
   species_label text not null,
   habitat text not null,
   image_url text not null,
+  frames jsonb,
   artist_name text not null default '访客',
   device_id text,
   score int not null default 0,

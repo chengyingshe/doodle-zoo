@@ -14,12 +14,13 @@ import sys
 ROOT = os.path.expanduser("~/workspace/doodle-zoo-deploy")
 PROJECT_ID = "prj_xztiVAEr5bps2ylV5GJkdNOmBWVM"
 TEAM_ID = "team_g8TtHHn4GdkXotKyLzkLzHF7"
-CHANGED = ["api/_lib.ts"]
+CHANGED = ["api/_lib.ts", "api/generateFrames.ts", "src/App.tsx", "src/api.ts", "src/data.ts"]  # 2026-11-30: AI action frames (phase 3)
 FILES = [
     "api/_lib.ts",
     "api/addKeeperPoints.ts",
     "api/admitAnimal.ts",
     "api/collectFood.ts",
+    "api/generateFrames.ts",
     "api/image/[name].ts",
     "api/interactAnimal.ts",
     "api/listAnimals.ts",

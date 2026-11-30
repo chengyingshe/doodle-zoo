@@ -24,6 +24,9 @@ const BROADCASTS = [
 ]
 
 const BLOB = 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/'
+// Transparent decor (v2): ?v=2 busts the browser cache after the 2026-11-30
+// background-removal re-upload, so visitors never see the old opaque rectangles.
+const scene = (name: string) => `${BLOB}${name}?v=2`
 
 /** Lightweight CSS/emoji stage dressing per habitat (transform-only animations, mobile-safe). */
 function StageDecor({ habitat, dark }: { habitat: string; dark: boolean }) {
@@ -120,9 +123,16 @@ export default function App() {
   const [customFriend, setCustomFriend] = useState('')
 
   const posRef = useRef<Record<number, Pos>>({})
-  const [, setTick] = useState(0)
+  const stageRef = useRef<HTMLElement | null>(null)
+  const [tick, setTick] = useState(0)
   const playedPairs = useRef<Record<string, number>>({})
   const scaredRef = useRef<Record<number, number>>({})
+  // Action frames (phase 3): movement tracking for the walk cycle, and the
+  // eat-frame window after a feeding.
+  const prevPosRef = useRef<Record<number, { x: number; y: number }>>({})
+  const movingRef = useRef<Record<number, boolean>>({})
+  const lastMoveRef = useRef<Record<number, number>>({})
+  const eatingUntilRef = useRef<Record<number, number>>({})
 
   const customFriends = useCallback(() => {
     const m: Record<string, string[]> = {}
@@ -186,11 +196,75 @@ export default function App() {
     return a.customKind === 'plant' ? '浇水/晒太阳' : '喂食'
   }
 
+  // Pick which image to show for an animal on stage: the AI action frame
+  // matching its current state, falling back to the original doodle.
+  function frameFor(a: Animal): string {
+    const f = a.frames
+    if (!f) return a.imageUrl
+    const now = Date.now()
+    if (f.eat && (eatingUntilRef.current[a.id] || 0) > now) return f.eat
+    if (f.sleep && dark && now - (lastMoveRef.current[a.id] || 0) > 20000) return f.sleep
+    if ((f.walk1 || f.walk2) && movingRef.current[a.id]) {
+      return tick % 2 === 0 ? (f.walk1 || (f.walk2 as string)) : (f.walk2 || (f.walk1 as string))
+    }
+    return a.imageUrl
+  }
+
+  // ---- collision: keep animals from stacking on top of each other ----
+  // Positions are in % of the stage, but an animal is a fixed 84px disc, so
+  // the gap must be measured in screen pixels, not %: on a phone the stage
+  // is ~360px wide and a 4.5% gap is only ~16px, so % distances still looked
+  // stacked (the first version of this had exactly that bug). MIN_PX (90) is
+  // one disc + a small gap, measured against the real stage size. The game
+  // distances below are px too, scaled to match the old % values on a
+  // ~900px desktop stage: chase 200 (was 22), flee 170 (was 18), catch 100
+  // (was 5), friends 120 (was 8). Catch (100) stays just above the
+  // separation floor (90) so lions can still catch rabbits. Plants are
+  // rooted and never move.
+  const MIN_PX = 90
+  function stagePx(): { w: number; h: number } {
+    const r = stageRef.current?.getBoundingClientRect()
+    return { w: r?.width || 800, h: r?.height || 520 }
+  }
+  function separatePositions(list: Animal[], w: number, h: number) {
+    const movers = list.filter((a) => a.customKind !== 'plant')
+    for (let i = 0; i < movers.length; i++) {
+      for (let j = i + 1; j < movers.length; j++) {
+        const a = posRef.current[movers[i].id]
+        const b = posRef.current[movers[j].id]
+        if (!a || !b) continue
+        const dxPx = ((b.x - a.x) / 100) * w
+        const dyPx = ((b.y - a.y) / 100) * h
+        const d = Math.hypot(dxPx, dyPx)
+        if (d >= MIN_PX) continue
+        const push = (MIN_PX - d) / 2
+        const nx = d < 0.01 ? 1 : dxPx / d
+        const ny = d < 0.01 ? 0 : dyPx / d
+        a.x = Math.max(2, Math.min(92, a.x - ((nx * push) / w) * 100))
+        a.y = Math.max(2, Math.min(78, a.y - ((ny * push) / h) * 100))
+        b.x = Math.max(2, Math.min(92, b.x + ((nx * push) / w) * 100))
+        b.y = Math.max(2, Math.min(78, b.y + ((ny * push) / h) * 100))
+      }
+    }
+  }
+
+  // Would (x, y) put this animal within MIN_PX of another animal?
+  function collidesAt(x: number, y: number, selfId: number, list: Animal[], w: number, h: number): boolean {
+    for (const o of list) {
+      if (o.id === selfId || o.customKind === 'plant') continue
+      const op = posRef.current[o.id]
+      if (!op) continue
+      if (Math.hypot(((op.x - x) / 100) * w, ((op.y - y) / 100) * h) < MIN_PX) return true
+    }
+    return false
+  }
+
   // ---- simulation tick ----
   useEffect(() => {
     const t = setInterval(() => {
       const now = Date.now()
       const shown = animals.filter((a) => a.habitat === habitat)
+      const { w: sw, h: sh } = stagePx()
       const friends = customFriends()
       for (const a of shown) {
         let p = posRef.current[a.id]
@@ -212,16 +286,16 @@ export default function App() {
           if (other.id === a.id || other.customKind === 'plant') continue
           const op = posRef.current[other.id]
           if (!op) continue
-          const d = Math.hypot(op.x - p.x, op.y - p.y)
-          if (isPreyOf(a.species, other.species) && d < 22) {
+          const d = Math.hypot(((op.x - p.x) / 100) * sw, ((op.y - p.y) / 100) * sh)
+          if (isPreyOf(a.species, other.species) && d < 200) {
             // a hunts other
             p.tx = op.x; p.ty = op.y; speed = 2.6
-            if (d < 5) {
+            if (d < 100) {
               scaredRef.current[other.id] = now + 20000
               setBroadcast(`园长：哎呀！${a.name}又在追${other.name}啦，${other.name}吓坏了，快去安抚它！`)
             }
           }
-          if (isPreyOf(other.species, a.species) && d < 18) {
+          if (isPreyOf(other.species, a.species) && d < 170) {
             // a flees
             p.tx = Math.max(2, Math.min(92, p.x + (p.x - op.x) * 2))
             p.ty = Math.max(2, Math.min(75, p.y + (p.y - op.y) * 2))
@@ -229,7 +303,7 @@ export default function App() {
             p.scaredUntil = Math.max(p.scaredUntil, now + 8000)
           }
           // friends play together
-          if (areFriends(a.species, other.species, friends) && d < 8) {
+          if (areFriends(a.species, other.species, friends) && d < 120) {
             const key = [a.id, other.id].sort().join('-')
             if (now - (playedPairs.current[key] || 0) > 120000) {
               playedPairs.current[key] = now
@@ -241,8 +315,30 @@ export default function App() {
         if (now < (scaredRef.current[a.id] || 0)) { p.scaredUntil = scaredRef.current[a.id]; speed = 0.4 }
         const dx = p.tx - p.x, dy = p.ty - p.y, dist = Math.hypot(dx, dy) || 1
         const step = Math.min(dist, speed)
-        p.x += (dx / dist) * step; p.y += (dy / dist) * step
+        const nx = p.x + (dx / dist) * step
+        const ny = p.y + (dy / dist) * step
+        // Collision: don't walk through other animals — try the full step,
+        // then slide along one axis, else stay put. (Separation alone only
+        // corrects after each tick, so two animals heading for the same spot
+        // kept oscillating into each other and still looked stacked.)
+        if (!collidesAt(nx, ny, a.id, shown, sw, sh)) { p.x = nx; p.y = ny }
+        else if (!collidesAt(nx, p.y, a.id, shown, sw, sh)) { p.x = nx }
+        else if (!collidesAt(p.x, ny, a.id, shown, sw, sh)) { p.y = ny }
         p.dir = dx >= 0 ? 1 : -1
+      }
+      separatePositions(shown, sw, sh)
+      // track movement for action frames: walking vs idle/sleeping
+      for (const a of shown) {
+        const p = posRef.current[a.id]
+        if (!p) continue
+        const prev = prevPosRef.current[a.id]
+        if (prev && Math.hypot(p.x - prev.x, p.y - prev.y) > 0.3) {
+          movingRef.current[a.id] = true
+          lastMoveRef.current[a.id] = now
+        } else {
+          movingRef.current[a.id] = false
+        }
+        prevPosRef.current[a.id] = { x: p.x, y: p.y }
       }
       setTick((t) => t + 1)
     }, 700)
@@ -256,12 +352,20 @@ export default function App() {
       const p = posRef.current[controlled]
       if (!p) return
       const k = e.key.toLowerCase()
-      if (k === 'arrowup' || k === 'w') p.y = Math.max(2, p.y - 4)
-      else if (k === 'arrowdown' || k === 's') p.y = Math.min(78, p.y + 4)
-      else if (k === 'arrowleft' || k === 'a') { p.x = Math.max(2, p.x - 4); p.dir = -1 }
-      else if (k === 'arrowright' || k === 'd') { p.x = Math.min(92, p.x + 4); p.dir = 1 }
+      const { w, h } = stagePx()
+      const list = animals.filter((a) => a.habitat === habitat)
+      // Manual moves respect collision too: a blocked step just doesn't move.
+      const tryKey = (nx: number, ny: number) => {
+        if (!collidesAt(nx, ny, controlled, list, w, h)) { p.x = nx; p.y = ny; return true }
+        return false
+      }
+      if (k === 'arrowup' || k === 'w') tryKey(p.x, Math.max(2, p.y - 4))
+      else if (k === 'arrowdown' || k === 's') tryKey(p.x, Math.min(78, p.y + 4))
+      else if (k === 'arrowleft' || k === 'a') { if (tryKey(Math.max(2, p.x - 4), p.y)) p.dir = -1 }
+      else if (k === 'arrowright' || k === 'd') { if (tryKey(Math.min(92, p.x + 4), p.y)) p.dir = 1 }
       else if (k === ' ') { p.jumping = true; setTimeout(() => { p.jumping = false }, 500) }
       else return
+      separatePositions(list, w, h)
       e.preventDefault()
       setTick((t) => t + 1)
     }
@@ -312,7 +416,35 @@ export default function App() {
       setCustomLabel(''); setCustomDesc(''); setCustomFoods(['grass']); setCustomFriend('')
       setHabitat(d.animal.habitat); setView('zoo'); setFlash(Date.now())
       refresh()
+      if (d.animal.customKind !== 'plant') {
+        showToast(`园长正在给 ${d.animal.name} 画走路、吃东西、睡觉的动作…`)
+        api.generateFrames(d.animal.id, deviceId)
+          .then(() => { refresh(); showToast(`${d.animal.name} 的动作画好啦：走路会换腿、喂食会低头吃、晚上还会睡觉！`) })
+          .catch(() => { /* poller below retries the missing poses */ })
+        pollFrames(d.animal.id)
+      }
     } catch (e) { showToast(e instanceof Error ? e.message : '入园失败') }
+  }
+
+  // If the frame request times out (slow AI), keep polling the animal list
+  // for up to 2 minutes and retry the missing poses once halfway through.
+  function pollFrames(animalId: number) {
+    let n = 0
+    const check = async () => {
+      n++
+      try {
+        const d = await api.list(deviceId) as { animals: Animal[] }
+        const a = d.animals.find((x) => x.id === animalId)
+        if (a?.frames && Object.keys(a.frames).length > 0) {
+          refresh()
+          return
+        }
+      } catch { /* ignore, retry */ }
+      if (n >= 8) return
+      if (n === 4) api.generateFrames(animalId, deviceId).catch(() => {})
+      setTimeout(check, 15000)
+    }
+    setTimeout(check, 15000)
   }
 
   async function onAnimalClick(a: Animal) {
@@ -336,6 +468,10 @@ export default function App() {
         showToast(`${a.name} 吃了点${foodName}解解馋，只回了 25 点${satietyLabel(a)}`)
       } else {
         showToast(`${a.name} 闻了闻${foodName}，不太爱吃，只吃了两口`)
+      }
+      if (a.customKind !== 'plant') {
+        eatingUntilRef.current[a.id] = Date.now() + 6000
+        setTick((t) => t + 1)
       }
       refresh()
     } catch (e) { showToast(e instanceof Error ? e.message : '喂食失败') }
@@ -467,7 +603,7 @@ export default function App() {
                 onClick={() => { setHabitat(h); setView('zoo'); setFlash(Date.now()) }}>{h}</button>
             ))}
           </div>
-          <div className="mapsign"><img src={`${BLOB}decor-sign.png`} alt="木牌" /><span>入口售票亭旁边的地图牌也是这张图哦</span></div>
+          <div className="mapsign"><img src={scene('decor-sign.png')} alt="木牌" /><span>入口售票亭旁边的地图牌也是这张图哦</span></div>
           {customSpecies.length > 0 && (
             <div>
               <h3>自创种类（{customSpecies.length}）</h3>
@@ -578,16 +714,16 @@ export default function App() {
           </nav>
 
           <section className="plaza">
-            <img src={`${BLOB}decor-fountain.png`} alt="喷泉" className="decor" />
+            <img src={scene('decor-fountain.png')} alt="喷泉" className="decor" />
             <div className="plaza-text"><b>中心广场</b><span>喷泉 · 长椅 · 花坛 · 环形小路</span></div>
-            <img src={`${BLOB}decor-flowerbed.png`} alt="花坛" className="decor" />
-            <img src={`${BLOB}decor-bench.png`} alt="长椅" className="decor" />
-            <img src={`${BLOB}decor-ticket.png`} alt="售票亭" className={`decor ${dark ? 'lit' : ''}`} />
-            <img src={`${BLOB}decor-mushroom.png`} alt="蘑菇丛" className="decor" />
-            <img src={`${BLOB}decor-sign.png`} alt="木牌" className="decor" />
+            <img src={scene('decor-flowerbed.png')} alt="花坛" className="decor" />
+            <img src={scene('decor-bench.png')} alt="长椅" className="decor" />
+            <img src={scene('decor-ticket.png')} alt="售票亭" className={`decor ${dark ? 'lit' : ''}`} />
+            <img src={scene('decor-mushroom.png')} alt="蘑菇丛" className="decor" />
+            <img src={scene('decor-sign.png')} alt="木牌" className="decor" />
           </section>
 
-          <section className={`stage ${flash ? 'flash' : ''} ${dark ? 'night-stage' : ''}`} key={habitat + flash}
+          <section ref={stageRef} className={`stage ${flash ? 'flash' : ''} ${dark ? 'night-stage' : ''}`} key={habitat + flash}
             style={{ backgroundImage: `url(${HABITAT_GROUND[habitat]})` }}>
             <StageDecor habitat={habitat} dark={dark} />
             {dark && (
@@ -596,10 +732,10 @@ export default function App() {
                 <div className="moon">🌕</div>
               </div>
             )}
-            {habitat === '水池' && <img src={`${BLOB}decor-bridge.png`} alt="木桥" className="bridge" />}
+            {habitat === '水池' && <img src={scene('decor-bridge.png')} alt="木桥" className="bridge" />}
             {treeId && (
               <button className="tree" style={{ left: '76%', top: '6%' }} onClick={() => collect({ id: 'apple-tree', label: '苹果树', food: 'apple', emoji: '🍎', habitats: [] })} title="点一下采 1 个苹果">
-                <img src={`${BLOB}decor-apple-tree.png`} alt="苹果树" />
+                <img src={scene('decor-apple-tree.png')} alt="苹果树" />
                 <span>苹果 ×{treeStock}</span>
               </button>
             )}
@@ -613,7 +749,7 @@ export default function App() {
                 <button key={a.id} className={`animal ${controlled === a.id ? 'controlled' : ''} ${p.jumping ? 'jump' : ''} ${isPlant ? 'plant' : ''}`}
                   style={{ left: `${p.x}%`, top: `${p.y}%` }}
                   onClick={() => onAnimalClick(a)} title={`${a.name}（${a.speciesLabel}）`}>
-                  <img src={a.imageUrl} alt={a.name} style={{ transform: `scaleX(${p.dir})` }} />
+                  <img src={frameFor(a)} alt={a.name} style={{ transform: `scaleX(${p.dir})` }} />
                   <span className="aname">{isPlant ? '🌱 ' : ''}{a.name}{a.isCustom ? ' ✨自创' : ''}{a.specialApproval ? ' ★特批' : ''}</span>
                   {scared && !isPlant && <span className="badge scared">！受惊了</span>}
                   {hungry && <span className="badge hungry">{isPlant ? '💧渴了' : '🍎饿'}</span>}

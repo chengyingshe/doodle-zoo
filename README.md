@@ -22,7 +22,7 @@ npm run dev       # 终端 2：前端，http://localhost:5173（/api 代理到 3
 
 | 变量 | 用途 |
 |---|---|
-| `SUB2API_KEY` | AI 审核（`POST /api/reviewDrawing`）调用中转站的 key。中转站 `https://sub2api.chengying-she.top/v1`，模型 `gpt-5.6-sol`。**绝不要把 key 写进代码、README 或任何文件。** |
+| `SUB2API_KEY` | AI 审核（`POST /api/reviewDrawing`）与动作帧生成（`POST /api/generateFrames`，`/images/edits`）调用中转站的 key。中转站 `https://sub2api.chengying-she.top/v1`，审核模型 `gpt-5.6-sol`、生图模型 `gpt-image-2`。**绝不要把 key 写进代码、README 或任何文件。** |
 | `BLOB_READ_WRITE_TOKEN` | Vercel Blob 读写 token。只存图片（动物画），结构化数据已迁到 Supabase。没有它时图片回退存 `data/images/`。 |
 | `SUPABASE_URL` | Supabase 项目地址，如 `https://<ref>.supabase.co`。 |
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase service_role key（服务端专用，绕过 RLS）。后端经 PostgREST 读写 `meta/animals/custom_species/keeper_board/devices/trees/sources` 7 张表，表结构见 `supabase/schema.sql`。没有这两个变量时自动回退本地 `data/`。 |
@@ -55,8 +55,15 @@ BLOB_READ_WRITE_TOKEN=... npm run seed
 | `GET /api/state?deviceId=...` | `{ apples, tasks（今日 3 个：喂 3 只 / 评 2 只 / 好友一起玩，含进度与是否已领）, achievements（已解锁的 9 个成就）, newAchievements, trees（3 棵果树余量）, keeperPoints }` |
 | `POST /api/state` | `{ deviceId, claimTask: "feed" \| "rate" \| "play" }` → 完成任务领 +3 苹果。 |
 | `POST /api/pickApple` | `{ deviceId, treeId: "forest" \| "grassland" \| "rainforest" }` → `{ apples, treeApples, trees }`。每棵树最多 5 个苹果，采完约每 60 秒长回 1 个。 |
+| `POST /api/generateFrames` | `{ animalId, deviceId, poses? }` → `{ frames, generated, failed }`。以动物自己的原画为参照，用 gpt-image-2 `/images/edits` 并行生成动作帧：walk1/walk2（走路两步）、eat（低头吃）、sleep（蜷着睡带 Z），存 Blob `animals/<id>-<pose>.png`，写回动物 `frames` 字段。只接受动物主人的 deviceId（403 否则）；植物 400；已有的帧会跳过，只补缺失的（重试只生成缺的）。单次约 40 秒。 |
 
 饱腹：服务端按 `lastFedAt` 时间戳算，`satiety = 100 - 经过分钟数 / 2`，喂食后重置；低饱腹行为（变慢、走向果树）在前端按状态模拟。
+
+## 三件升级（2026-11-30）
+
+- **装饰图透明底**：广场/栖息地的 9 张装饰物图（售票亭、喷泉、花坛、长椅、蘑菇、木牌、木桥、苹果树、喂食站）原是 RGB 不透明 PNG，贴在场景上像白底矩形。现用本地 rembg `u2netp` 抠图（alpha 拉伸 [30,180]→[0,255]、0.6px 羽化）后传到 Blob 原路径覆盖，前端加 `?v=2` 破缓存。6 张食物来源图（香蕉树、浆果丛、胡萝卜地、鱼塘、花坛原图、坚果树）是完整风景照，故意保持不透明，以圆角卡片形式展示。原图备份在 `public/scenes/backup-opaque-2026-11-30/`。注：gpt-image-2 的 edits 抠图会凭空加光晕、BiRefNet 在本机 6GB 内存上 OOM，都不适用。
+- **碰撞检测**：动物是固定 84px 的圆盘、位置却是舞台百分比坐标，所以碰撞必须按屏幕像素算（第一版用 % 距离 4.5，桌面和手机上都还叠在一起）。现每 700ms 的移动 tick 里：移动时先试算落点，落点会撞上别人就改走单轴、都不行就原地不动（`collidesAt`，不会穿身而过）；tick 末再做一次成对分离兜底（`separatePositions`，最小中心距 90px = 一张圆盘 + 小间隙，按舞台实测尺寸换算回百分比）。捕食/逃跑/好友判定也同步改成像素（追 200、逃 170、抓 100、玩 120），抓 100 略大于分离下限 90 所以狮子仍能抓兔子。植物不参与；键盘手动控制也受同样的碰撞限制。
+- **AI 动作帧**：入园后前端自动调 `POST /api/generateFrames`（约 40 秒，失败时前端 15 秒轮询、2 分钟内重试一次缺失的帧），新动物入园即进园、帧到后自动换上；老动物用 `scripts/backfill_frames.py` 补（同提示词，直接调 edits + Blob + SQL）。播放规则：移动中 walk1/walk2 每 tick 交替；喂食后 6 秒内显示 eat；夜间且 20 秒没动显示 sleep；其余时间原画。帧存在 Supabase `animals.frames`（jsonb）里，经 `Animal.frames` → `publicAnimal` → 前端 `frameFor()`。
 
 ## 玩法实现对照
 

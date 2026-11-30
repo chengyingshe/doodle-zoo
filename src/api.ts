@@ -51,6 +51,8 @@ export const api = {
     call('/api/reviewDrawing', { method: 'POST', body: JSON.stringify({ imageData, species, customLabel: custom?.label, customDescription: custom?.description, customKind: custom?.kind }) }),
   admit: (body: Record<string, unknown>) =>
     call('/api/admitAnimal', { method: 'POST', body: JSON.stringify(body) }),
+  generateFrames: (animalId: number, deviceId: string, poses?: string[]) =>
+    call('/api/generateFrames', { method: 'POST', body: JSON.stringify({ animalId, deviceId, poses }) }),
   rate: (animalId: number, stars: number, deviceId: string, nickname: string) =>
     call('/api/rateAnimal', { method: 'POST', body: JSON.stringify({ animalId, stars, deviceId, nickname }) }),
   interact: (animalId: number, action: string, deviceId: string, nickname: string, foodId?: string) =>
