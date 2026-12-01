@@ -148,14 +148,14 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
     dev = await _user_state(conn, user["id"]) if user else await _device(conn, device_id or "guest")
     tasks = dev["tasks"] or {"feed": 0, "rate": 0, "play": 0}
     claimed = dev.get("tasks_claimed") or []
-    source_rows = await conn.fetch("SELECT id,stock FROM sources")
+    source_rows = await conn.fetch("SELECT id,stock,updated_at FROM sources")
     tree_rows = await conn.fetch("SELECT id,apples FROM trees")
     return {
         "apples": (dev["inventory"] or {}).get("apple", 0), "inventory": dev["inventory"] or {},
         "tasks": [{**task, "progress": tasks.get(task["id"], 0), "claimed": task["id"] in claimed} for task in TASKS],
         "achievements": dev["achievements"] or [], "newAchievements": [],
         "trees": {r["id"]: {"apples": r["apples"]} for r in tree_rows},
-        "sources": {r["id"]: {"stock": r["stock"]} for r in source_rows},
+        "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in source_rows},
         "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
         "animals": [_camel_animal(row, device_id, user["id"] if user else None) for row in await conn.fetch(
             "SELECT * FROM animals WHERE owner_user_id=$1 ORDER BY created_at DESC" if user else
@@ -342,9 +342,9 @@ async def collect_food(request: Request, body: dict[str, Any] = Body(...), user=
             await conn.execute("UPDATE users SET inventory=$2,pick_count=pick_count+1,updated_at=now() WHERE id=$1", user["id"], inventory)
         else:
             await conn.execute("UPDATE devices SET inventory=$2,pick_count=pick_count+1 WHERE device_id=$1", str(device_id), inventory)
-        rows = await conn.fetch("SELECT id,stock FROM sources")
+        rows = await conn.fetch("SELECT id,stock,updated_at FROM sources")
     return {"inventory": inventory, "food": source["food"], "foodLabel": FOOD_LABEL[source["food"]],
-            "stock": row["stock"] - 1, "sources": {r["id"]: {"stock": r["stock"]} for r in rows}}
+            "stock": row["stock"] - 1, "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in rows}}
 
 
 @router.post("/pickApple")

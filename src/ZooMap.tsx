@@ -1,0 +1,143 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { Animal, FoodSourceDef } from './data'
+
+export type DayPhase = 'dawn' | 'day' | 'dusk' | 'night'
+export interface SourceState { stock: number; updated_at?: number }
+interface ZoneRect { x: number; y: number; w: number; h: number; labelX: number; labelY: number }
+
+export const ZONE_RECTS: Record<string, ZoneRect> = {
+  草原: { x: 2, y: 3, w: 30, h: 43, labelX: 4, labelY: 5 },
+  竹林: { x: 35, y: 3, w: 29, h: 43, labelX: 37, labelY: 5 },
+  水池: { x: 67, y: 3, w: 31, h: 43, labelX: 69, labelY: 5 },
+  雪地: { x: 2, y: 53, w: 30, h: 44, labelX: 4, labelY: 55 },
+  林地: { x: 35, y: 53, w: 29, h: 44, labelX: 37, labelY: 55 },
+  雨林: { x: 67, y: 53, w: 31, h: 44, labelX: 69, labelY: 55 },
+}
+
+const PHASE_NAMES: Record<DayPhase, string> = { dawn: '清晨', day: '白天', dusk: '黄昏', night: '夜晚' }
+export function shanghaiTime(now = new Date()): { phase: DayPhase; time: string } {
+  const parts = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now)
+  const hour = Number(parts.find(p => p.type === 'hour')?.value || 0)
+  const minute = Number(parts.find(p => p.type === 'minute')?.value || 0)
+  const value = hour + minute / 60
+  const phase: DayPhase = value >= 5 && value < 8 ? 'dawn' : value >= 8 && value < 17 ? 'day' : value >= 17 && value < 19.5 ? 'dusk' : 'night'
+  return { phase, time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` }
+}
+
+interface Props {
+  animals: Animal[]
+  sources: Record<string, SourceState>
+  mapSources: Record<string, FoodSourceDef[]>
+  sourcePositions: Record<string, { x: number; y: number }>
+  positions: React.MutableRefObject<Record<number, { x: number; y: number; dir: number; scaredUntil: number; jumping: boolean }>>
+  phase: DayPhase
+  time: string
+  flashHabitat: string
+  flash: number
+  birthId: number | null
+  controlled: number | null
+  speech: Record<number, string>
+  frameFor: (animal: Animal) => string
+  onAnimal: (animal: Animal) => void
+  onCollect: (source: FoodSourceDef) => void
+  feedStation: ReactNode
+  habitatRef: (habitat: string, node: HTMLElement | null) => void
+}
+
+export default function ZooMap(props: Props) {
+  const viewport = useRef<HTMLDivElement>(null)
+  const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
+  const viewRef = useRef(view)
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const gesture = useRef({ startX: 0, startY: 0, baseX: 0, baseY: 0, distance: 0, scale: 1, moved: false })
+  const [dragging, setDragging] = useState(false)
+  useEffect(() => { viewRef.current = view }, [view])
+
+  const clamp = (scale: number, x: number, y: number) => {
+    const box = viewport.current?.getBoundingClientRect()
+    if (!box) return { scale, x, y }
+    return { scale, x: Math.min(0, Math.max(box.width * (1 - scale), x)), y: Math.min(0, Math.max(box.height * (1 - scale), y)) }
+  }
+  const zoomAt = (nextScale: number, cx?: number, cy?: number) => {
+    const box = viewport.current?.getBoundingClientRect(); if (!box) return
+    const old = viewRef.current
+    const scale = Math.max(1, Math.min(3, nextScale))
+    const px = cx ?? box.width / 2, py = cy ?? box.height / 2
+    setView(clamp(scale, px - (px - old.x) * scale / old.scale, py - (py - old.y) * scale / old.scale))
+  }
+  const reset = () => setView({ scale: 1, x: 0, y: 0 })
+  const onPointerDown = (e: React.PointerEvent) => {
+    e.currentTarget.setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const pts = [...pointers.current.values()]
+    const g = gesture.current
+    g.moved = false; g.baseX = viewRef.current.x; g.baseY = viewRef.current.y; g.scale = viewRef.current.scale
+    if (pts.length === 1) { g.startX = pts[0].x; g.startY = pts[0].y; setDragging(true) }
+    else { g.distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y); setDragging(true) }
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const pts = [...pointers.current.values()], g = gesture.current
+    if (pts.length === 1) {
+      const dx = pts[0].x - g.startX, dy = pts[0].y - g.startY
+      if (Math.hypot(dx, dy) > 5) g.moved = true
+      setView(clamp(g.scale, g.baseX + dx, g.baseY + dy))
+    } else {
+      const distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
+      if (Math.abs(distance - g.distance) > 5) g.moved = true
+      const box = viewport.current!.getBoundingClientRect(), cx = (pts[0].x + pts[1].x) / 2 - box.left, cy = (pts[0].y + pts[1].y) / 2 - box.top
+      const scale = Math.max(1, Math.min(3, g.scale * distance / Math.max(1, g.distance)))
+      setView(clamp(scale, cx - (cx - g.baseX) * scale / g.scale, cy - (cy - g.baseY) * scale / g.scale))
+    }
+  }
+  const onPointerUp = (e: React.PointerEvent) => { pointers.current.delete(e.pointerId); if (!pointers.current.size) setDragging(false) }
+  const ordered = useMemo(() => [...props.animals].sort((a, b) => {
+    const ar = ZONE_RECTS[a.habitat], br = ZONE_RECTS[b.habitat]
+    return (ar?.y || 0) + (props.positions.current[a.id]?.y || 0) * (ar?.h || 0) / 100 - ((br?.y || 0) + (props.positions.current[b.id]?.y || 0) * (br?.h || 0) / 100)
+  }), [props.animals, props.positions, props.flash])
+
+  return <div className="map-shell">
+    <div ref={viewport} className={`zoo-map-viewport ${dragging ? 'dragging' : ''}`} aria-label="可缩放的涂鸦动物园大地图"
+      onWheel={e => { e.preventDefault(); const box = e.currentTarget.getBoundingClientRect(); zoomAt(viewRef.current.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - box.left, e.clientY - box.top) }}
+      onDoubleClick={e => { if (gesture.current.moved) return; const box = e.currentTarget.getBoundingClientRect(); viewRef.current.scale > 1 ? reset() : zoomAt(2, e.clientX - box.left, e.clientY - box.top) }}
+      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+      onClickCapture={e => { if (gesture.current.moved) { e.preventDefault(); e.stopPropagation(); gesture.current.moved = false } }}>
+      <div className={`zoo-map-canvas phase-${props.phase}`} style={{ transform: `translate3d(${view.x}px,${view.y}px,0) scale(${view.scale})` }}>
+        <img className="map-pixel-base" src="/img/zoo-images/scenes/zoo-map-pixel.png" alt="像素风动物园地图，包含草原、竹林、水池、雪地、林地和雨林" draggable={false}/>
+        <div className="map-atmosphere" aria-hidden />
+        {props.phase === 'night' && <div className="map-night-effects" aria-hidden><span className="map-stars"/>{[18,31,46,59,73,86].map((left,i)=><i key={left} style={{left:`${left}%`,top:`${20+(i%3)*22}%`,animationDelay:`${i*.42}s`}}/>)}</div>}
+        {Object.entries(ZONE_RECTS).map(([name, rect]) => {
+          const count = props.animals.filter(a => a.habitat === name).length
+          return <section key={name} ref={node => props.habitatRef(name, node)} className={`map-zone ${props.flashHabitat === name && props.flash ? 'flash' : ''}`} style={{left:`${rect.x}%`,top:`${rect.y}%`,width:`${rect.w}%`,height:`${rect.h}%`}} aria-label={`${name}栖息地`}>
+            <h3 className="habitat-label">{name}<small>{count} 位居民</small></h3>
+            {props.mapSources[name]?.map(source => {
+              const state = props.sources[source.id] || { stock: 0 }, pos = props.sourcePositions[source.id]
+              const elapsed = Math.max(0, Date.now() - Number(state.updated_at || Date.now()))
+              const growth = state.stock >= 5 ? 100 : Math.min(99, Math.floor(elapsed / 600))
+              return <button key={source.id} className={`map-source ${state.stock < 1 ? 'empty-source' : ''}`} style={{left:`${pos.x}%`,top:`${pos.y}%`}} onClick={()=>props.onCollect(source)} aria-label={`${source.label}，库存 ${state.stock}`}>
+                {source.image ? <img src={source.image} alt="" draggable={false}/> : <span className="source-icon">{source.emoji}</span>}
+                <span className="source-label">{source.emoji}{source.label}<b>×{state.stock}</b></span>
+                <span className="stock-dots" aria-hidden>{[0,1,2,3,4].map(n=><i key={n} className={n<state.stock?'full':''}/>)}</span>
+                {state.stock < 5 && <span className="growth"><i style={{width:`${growth}%`}}/>{growth}%</span>}
+              </button>
+            })}
+          </section>
+        })}
+        {ordered.map(a => {
+          const p = props.positions.current[a.id] || {x:45,y:48,dir:1,scaredUntil:0,jumping:false}, rect = ZONE_RECTS[a.habitat]
+          if (!rect) return null
+          const left = rect.x + rect.w * p.x / 100, top = rect.y + rect.h * p.y / 100
+          const sleeping = props.phase === 'night' && a.customKind !== 'plant'
+          return <button key={a.id} className={`animal map-animal ${p.jumping?'jump':''} ${a.customKind==='plant'?'plant':''} ${props.birthId===a.id&&props.flash?'newborn':''}`} style={{left:`${left}%`,top:`${top}%`,zIndex:20+Math.round(top)}} onClick={()=>props.onAnimal(a)}>
+            <span className="animal-shadow"/><img src={props.frameFor(a)} alt={a.name} style={{transform:`scaleX(${p.dir})`}} draggable={false}/><span className="aname">{a.name}{a.guestCreated&&!a.guestReleased?' · 游客':''}</span>
+            {sleeping&&<span className="sleep-zzz">Zzz</span>}{Date.now()<p.scaredUntil&&<span className="badge scared">！受惊了</span>}{a.satiety<30&&<span className="badge hungry">🍎饿</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}
+          </button>
+        })}
+        {props.feedStation}
+        <div className="map-clock" aria-label={`上海时间${PHASE_NAMES[props.phase]}${props.time}`}><span>{props.phase==='night'?'🌙':props.phase==='dusk'?'🌇':props.phase==='dawn'?'🌅':'☀️'}</span><b>{PHASE_NAMES[props.phase]}</b><time>{props.time}</time></div>
+      </div>
+    </div>
+    <div className="map-controls" aria-label="地图缩放控制"><button onClick={()=>zoomAt(viewRef.current.scale+.35)} aria-label="放大">＋</button><button onClick={()=>zoomAt(viewRef.current.scale-.35)} aria-label="缩小">－</button><button onClick={reset} aria-label="复位">⌂</button></div>
+  </div>
+}

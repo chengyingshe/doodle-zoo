@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import DrawPad from './DrawPad'
 import AnimalPanel from './AnimalPanel'
 import RelationshipGraph from './RelationshipGraph'
+import ZooMap, { shanghaiTime, type DayPhase } from './ZooMap'
 import { api, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus } from './api'
 import { AdminLogin, AdminPage, LoginModal, OAuthCallback, PrivacyPage, ProfilePage, logout } from './AuthUI'
 import {
@@ -15,7 +16,7 @@ interface StateData {
   apples: number; inventory: Record<string, number>
   tasks: { id: string; label: string; target: number; progress: number; claimed: boolean }[]
   achievements: string[]; trees: Record<string, { apples: number }>
-  sources: Record<string, { stock: number }>; keeperPoints: number
+  sources: Record<string, { stock: number; updated_at?: number }>; keeperPoints: number
 }
 interface Review { score: number; verdict: string; comment: string; suggestion: string; passed: boolean }
 
@@ -161,6 +162,9 @@ export default function App() {
   const [showBoard, setShowBoard] = useState(false)
   const [themePref, setThemePrefState] = useState<ThemePref>(getThemePref)
   const dark = isDarkTheme(themePref)
+  const [zooTime, setZooTime] = useState(shanghaiTime)
+  useEffect(() => { const update=()=>setZooTime(shanghaiTime()); const t=setInterval(update, 60000); return ()=>clearInterval(t) }, [])
+  const phase: DayPhase = zooTime.phase
 
   // draw flow
   const [drawStep, setDrawStep] = useState<'draw' | 'info' | 'birth'>('draw')
@@ -290,7 +294,7 @@ export default function App() {
     if (!f) return a.imageUrl
     const now = Date.now()
     if (f.eat && ((eatingUntilRef.current[a.id] || 0) > now || (actionRef.current[a.id] || '').includes('feed'))) return f.eat
-    if (f.sleep && (actionRef.current[a.id] === 'sleep' || (dark && now - (lastMoveRef.current[a.id] || 0) > 20000))) return f.sleep
+    if (f.sleep && (phase === 'night' || actionRef.current[a.id] === 'sleep')) return f.sleep
     if ((f.walk1 || f.walk2) && movingRef.current[a.id]) {
       return tick % 2 === 0 ? (f.walk1 || (f.walk2 as string)) : (f.walk2 || (f.walk1 as string))
     }
@@ -359,13 +363,13 @@ export default function App() {
           if (!p) {
             p = posRef.current[a.id] = { x: 10 + Math.random() * 70, y: 10 + Math.random() * 55, tx: 50, ty: 30, scaredUntil: 0, sleeping: false, jumping: false, dir: 1 }
           }
-        // Plants stay rooted where they were planted.
-        if (a.customKind === 'plant') continue
+        // Plants stay rooted; at night all currently supported species sleep.
+        if (a.customKind === 'plant' || phase === 'night') { movingRef.current[a.id] = false; continue }
         // random new target
         if (Math.hypot(p.tx - p.x, p.ty - p.y) < 3 || Math.random() < 0.05) {
           p.tx = 5 + Math.random() * 80; p.ty = 5 + Math.random() * 60
         }
-        let speed = a.satiety < 30 ? 0.7 : 1.6
+        let speed = (a.satiety < 30 ? 0.7 : 1.6) * (phase === 'dawn' || phase === 'dusk' ? 0.5 : 1)
         // hungry: head to the tree
         const foodTarget = MAP_SOURCES[a.habitat]?.[0]
         if (a.satiety < 30 && foodTarget) { const target = SOURCE_POSITIONS[foodTarget.id]; p.tx = target.x; p.ty = target.y; speed = 1.2 }
@@ -432,7 +436,7 @@ export default function App() {
       setTick((t) => t + 1)
     }, 700)
     return () => clearInterval(t)
-  }, [animals, deviceId, nickname, customFriends])
+  }, [animals, deviceId, nickname, customFriends, phase])
 
   // ---- keyboard control ----
   useEffect(() => {
@@ -688,55 +692,12 @@ export default function App() {
               <div><h2>动物园大地图</h2><p>六个栖息地连成一片，点采集点拿食物，点动物看档案。</p></div>
               <span className="map-inventory">🎒 背包 {inventoryTotal}</span>
             </div>
-            <section className={`zoo-map ${dark ? 'night-map' : ''}`} aria-label="涂鸦动物园大地图">
-              {HABITATS.map((habitatName) => {
-                const habitatAnimals = animals.filter((a) => a.habitat === habitatName)
-                return <article key={habitatName} ref={(node) => { habitatRefs.current[habitatName] = node }}
-                  className={`habitat-zone ${flashHabitat === habitatName && flash ? 'flash' : ''}`}
-                  style={{ backgroundImage: `url(${HABITAT_GROUND[habitatName]})` }}>
-                  <StageDecor habitat={habitatName} dark={dark} />
-                  {dark && <div className="night-overlay" aria-hidden><div className="stars" /></div>}
-                  <h3 className="habitat-label">{habitatName}<small>{habitatAnimals.length} 位居民</small></h3>
-                  {habitatName === '水池' && <img src={scene('decor-bridge.png')} alt="" className="zone-bridge" />}
-                  {MAP_SOURCES[habitatName].map((source) => {
-                    const stock = stateData?.sources?.[source.id]?.stock ?? 0
-                    const pos = SOURCE_POSITIONS[source.id]
-                    return <button key={source.id} className={`map-source ${stock < 1 ? 'empty-source' : ''}`}
-                      style={{ left: `${pos.x}%`, top: `${pos.y}%` }} onClick={() => collect(source)}
-                      title={`${source.label}，剩余 ${stock}`} aria-label={`${source.label}，剩余 ${stock}，点击采集`}>
-                      {source.image ? <img src={source.image} alt="" /> : <span className="source-icon">{source.emoji}</span>}
-                      <span>{source.emoji}{source.label}<b>×{stock}</b></span>
-                    </button>
-                  })}
-                  {habitatAnimals.length === 0 && <p className="zone-empty">等待新朋友入住</p>}
-                  {habitatAnimals.map((a) => {
-                    const p = posRef.current[a.id] || { x: 45, y: 48, dir: 1, scaredUntil: 0, jumping: false, tx: 0, ty: 0 }
-                    const scared = Date.now() < p.scaredUntil
-                    const hungry = a.satiety < 30
-                    const isPlant = a.customKind === 'plant'
-                    return <button key={a.id} className={`animal map-animal ${controlled === a.id ? 'controlled' : ''} ${p.jumping ? 'jump' : ''} ${isPlant ? 'plant' : ''} ${birthId === a.id && flash ? 'newborn' : ''}`}
-                      style={{ left: `${p.x}%`, top: `${p.y}%` }} onClick={() => onAnimalClick(a)} title={`${a.name}（${a.speciesLabel}）`}>
-                      <img src={frameFor(a)} alt={a.name} style={{ transform: `scaleX(${p.dir})` }} />
-                      <span className="aname">{isPlant ? '🌱 ' : ''}{a.name}{a.guestCreated && !a.guestReleased ? ' · 游客' : ''}</span>
-                      {scared && !isPlant && <span className="badge scared">！受惊了</span>}
-                      {hungry && <span className="badge hungry">{isPlant ? '💧渴了' : '🍎饿'}</span>}
-                      {speech[a.id] && <span className="speech">{speech[a.id]}</span>}
-                    </button>
-                  })}
-                </article>
-              })}
-              <aside className="feed-station" aria-label="饲料站">
-                <img src={scene('decor-feed-station.png')} alt="" />
-                <strong>饲料站</strong>
-                <div>{FEED_STATION_SOURCES.map((source) => {
-                  const stock = stateData?.sources?.[source.id]?.stock ?? 0
-                  return <button key={source.id} className={stock < 1 ? 'empty-source' : ''} onClick={() => collect(source)}
-                    title={`${source.label}，剩余 ${stock}`} aria-label={`${source.label}，剩余 ${stock}，点击采集`}>
-                    {source.emoji}<b>×{stock}</b>
-                  </button>
-                })}</div>
-              </aside>
-            </section>
+            <ZooMap animals={animals} sources={stateData?.sources || {}} mapSources={MAP_SOURCES} sourcePositions={SOURCE_POSITIONS}
+              positions={posRef} phase={phase} time={zooTime.time} flashHabitat={flashHabitat} flash={flash} birthId={birthId}
+              controlled={controlled} speech={speech} frameFor={frameFor} onAnimal={onAnimalClick} onCollect={collect}
+              habitatRef={(name,node)=>{habitatRefs.current[name]=node}} feedStation={<aside className="feed-station" aria-label="饲料站">
+                <img src={scene('decor-feed-station.png')} alt=""/><strong>饲料站</strong><div>{FEED_STATION_SOURCES.map(source=>{const stock=stateData?.sources?.[source.id]?.stock??0;return <button key={source.id} className={stock<1?'empty-source':''} onClick={()=>collect(source)}>{source.emoji}<b>×{stock}</b></button>})}</div>
+              </aside>}/>
             <p className="hint map-help">点动物看档案；点食物采集点直接放进背包。{controlled ? ' 正在手动控制动物：WASD/方向键移动，空格跳。' : ''}</p>
           </section>
           {customSpecies.length > 0 && <section className="panel custom-summary"><h2>自创种类（{customSpecies.length}）</h2>{customSpecies.map((c) => <div key={c.id} className="task"><span>✨ {c.label}（{c.kind === 'plant' ? '植物' : '动物'} · 住{c.habitat}）</span><span>{c.description}</span></div>)}</section>}
