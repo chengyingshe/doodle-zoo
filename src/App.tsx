@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import DrawPad from './DrawPad'
-import { api, getDeviceId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, type ThemePref } from './api'
+import AnimalPanel from './AnimalPanel'
+import RelationshipGraph from './RelationshipGraph'
+import { api, getDeviceId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, type ThemePref, type BirthStatus } from './api'
 import {
   SPECIES, HABITATS, HABITAT_GROUND, HABITAT_TREE, PREDATORS, areFriends, isPreyOf,
   ACHIEVEMENTS, badgesFor, FOODS, FOOD_MAP, SUPPLEMENT_FOODS, dietFor, dietLabel, foodEffectFor,
@@ -89,7 +91,10 @@ export default function App() {
   const [popular, setPopular] = useState<Animal[]>([])
   const [stateData, setStateData] = useState<StateData | null>(null)
   const [habitat, setHabitat] = useState<string>('林地')
-  const [view, setView] = useState<'zoo' | 'map' | 'draw'>('zoo')
+  const [view, setView] = useState<'zoo' | 'map' | 'draw' | 'mine' | 'graph'>('zoo')
+  const [panelId, setPanelId] = useState<number | null>(null)
+  const [graphFocus, setGraphFocus] = useState<number | null>(null)
+  const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'retrying'>('connecting')
   const [flash, setFlash] = useState(0)
   const [selected, setSelected] = useState<Animal | null>(null)
   const [controlled, setControlled] = useState<number | null>(null)
@@ -105,19 +110,15 @@ export default function App() {
   const dark = isDarkTheme(themePref)
 
   // draw flow
-  const [drawStep, setDrawStep] = useState<'draw' | 'info' | 'reviewing' | 'result'>('draw')
+  const [drawStep, setDrawStep] = useState<'draw' | 'info' | 'birth'>('draw')
   const [imageData, setImageData] = useState('')
-  const [species, setSpecies] = useState('cat')
   const [petName, setPetName] = useState('')
-  const [review, setReview] = useState<Review | null>(null)
+  const [randomPetName, setRandomPetName] = useState(false)
   const [reviewErr, setReviewErr] = useState('')
-  // custom species form
-  const [customLabel, setCustomLabel] = useState('')
-  const [customDesc, setCustomDesc] = useState('')
-  const [customKind, setCustomKind] = useState<'animal' | 'plant'>('animal')
-  const [customHabitat, setCustomHabitat] = useState('林地')
-  const [customFoods, setCustomFoods] = useState<string[]>(['grass'])
-  const [customFriend, setCustomFriend] = useState('')
+  const [birthId, setBirthId] = useState<number | null>(null)
+  const [birthName, setBirthName] = useState('')
+  const [birthHabitat, setBirthHabitat] = useState('林地')
+  const [birthStatus, setBirthStatus] = useState<BirthStatus | null>(null)
 
   const posRef = useRef<Record<number, Pos>>({})
   const stageRef = useRef<HTMLElement | null>(null)
@@ -130,6 +131,8 @@ export default function App() {
   const movingRef = useRef<Record<number, boolean>>({})
   const lastMoveRef = useRef<Record<number, number>>({})
   const eatingUntilRef = useRef<Record<number, number>>({})
+  const actionRef = useRef<Record<number, string>>({})
+  const [speech, setSpeech] = useState<Record<number, string>>({})
 
   const customFriends = useCallback(() => {
     const m: Record<string, string[]> = {}
@@ -154,6 +157,28 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
+  useEffect(() => {
+    const es = new EventSource('/api/world/stream')
+    es.onopen = () => setSseStatus('live')
+    es.onerror = () => setSseStatus('retrying')
+    es.onmessage = (message) => {
+      try {
+        const event = JSON.parse(message.data)
+        const id = Number(event.actor_id || event.target_id)
+        if (id) {
+          if (event.action) actionRef.current[id] = String(event.action).replace(/^settle_/, '')
+          if (event.speech) { setSpeech((old) => ({ ...old, [id]: event.speech })); window.setTimeout(() => setSpeech((old) => { const next={...old}; delete next[id]; return next }), 8000) }
+          const position = event.delta?.position
+          if (position && posRef.current[id]) { posRef.current[id].x = Number(position.x); posRef.current[id].y = Number(position.y) }
+          if (event.action === 'feed' || event.action === 'visitor_feed' || event.action === 'settle_feed_main') eatingUntilRef.current[id] = Date.now() + 6000
+        }
+        if (event.speech) setBroadcast(`园区现场：${event.speech}`)
+        if (event.action?.startsWith('settle_') || event.action?.startsWith('visitor_')) refresh()
+        setTick((t) => t + 1)
+      } catch { /* EventSource reconnects automatically */ }
+    }
+    return () => es.close()
+  }, [refresh])
   useEffect(() => {
     const t = setInterval(() => setBroadcast(BROADCASTS[Math.floor(Math.random() * BROADCASTS.length)]), 30000)
     return () => clearInterval(t)
@@ -199,8 +224,8 @@ export default function App() {
     const f = a.frames
     if (!f) return a.imageUrl
     const now = Date.now()
-    if (f.eat && (eatingUntilRef.current[a.id] || 0) > now) return f.eat
-    if (f.sleep && dark && now - (lastMoveRef.current[a.id] || 0) > 20000) return f.sleep
+    if (f.eat && ((eatingUntilRef.current[a.id] || 0) > now || (actionRef.current[a.id] || '').includes('feed'))) return f.eat
+    if (f.sleep && (actionRef.current[a.id] === 'sleep' || (dark && now - (lastMoveRef.current[a.id] || 0) > 20000))) return f.sleep
     if ((f.walk1 || f.walk2) && movingRef.current[a.id]) {
       return tick % 2 === 0 ? (f.walk1 || (f.walk2 as string)) : (f.walk2 || (f.walk1 as string))
     }
@@ -305,7 +330,7 @@ export default function App() {
             if (now - (playedPairs.current[key] || 0) > 120000) {
               playedPairs.current[key] = now
               setBroadcast(`园长：${a.name}和${other.name}玩得正开心，头顶都冒出音符啦！`)
-              api.interact(a.id, 'play', deviceId, nickname).then(() => refresh()).catch(() => {})
+              api.event(a.id, 'call', deviceId, nickname).catch(() => {})
             }
           }
         }
@@ -370,79 +395,41 @@ export default function App() {
     return () => window.removeEventListener('keydown', h)
   }, [controlled])
 
-  async function doReview() {
-    if (!petName.trim()) { showToast('先给动物起个名字吧'); return }
-    const existingCustom = customSpecies.find((c) => c.id === species)
-    if (species === 'custom') {
-      if (!customLabel.trim()) { showToast('给自创种类起个名字吧'); return }
-      if (!customDesc.trim()) { showToast('写一句话描述它是什么、长什么样吧'); return }
-      if (!customFoods.length) { showToast('选至少一种它爱吃的食物'); return }
-    }
-    setDrawStep('reviewing'); setReviewErr('')
+  async function startBirth() {
+    if (!randomPetName && !petName.trim()) { showToast('先给动物起名，或点随机名字'); return }
+    setReviewErr(''); setDrawStep('birth'); setBirthStatus(null)
     try {
-      const custom = species === 'custom'
-        ? { label: customLabel.trim(), description: customDesc.trim(), kind: customKind }
-        : existingCustom
-          ? { label: existingCustom.label, description: existingCustom.description, kind: existingCustom.kind }
-          : undefined
-      const r = await api.review(imageData, custom ? 'custom' : species, custom) as Review
-      setReview(r); setDrawStep('result')
+      const result = await api.analyze(imageData, petName.trim(), randomPetName, deviceId, nickname)
+      setBirthId(result.animalId); setBirthName(result.name); setBirthHabitat(result.habitat)
+      setBirthStatus({ animal_id: result.animalId, analysis_status: result.birth.analysis, frames_status: result.birth.frames, relationships_status: result.birth.relationships })
     } catch (e) {
-      setReviewErr(e instanceof Error ? e.message : '审核失败')
+      setReviewErr(e instanceof Error ? e.message : '入园分析失败')
       setDrawStep('info')
     }
   }
 
-  async function admit(special: boolean) {
-    if (!review) return
-    try {
-      const body: Record<string, unknown> = {
-        imageData, species, name: petName.trim(), artistName: nickname || '访客',
-        review, deviceId, specialApproval: special,
-      }
-      if (species === 'custom') {
-        body.custom = {
-          label: customLabel.trim(), description: customDesc.trim(), kind: customKind,
-          habitat: customHabitat, foods: customFoods,
-          friendlyWith: customKind === 'animal' && customFriend ? [customFriend] : [],
-        }
-      }
-      const d = await api.admit(body) as { animal: Animal }
-      showToast(special ? `${d.animal.name} 园长特批入园啦！` : `${d.animal.name} 入园啦！`)
-      setDrawStep('draw'); setImageData(''); setPetName(''); setReview(null)
-      setCustomLabel(''); setCustomDesc(''); setCustomFoods(['grass']); setCustomFriend('')
-      setHabitat(d.animal.habitat); setView('zoo'); setFlash(Date.now())
-      refresh()
-      if (d.animal.customKind !== 'plant') {
-        showToast(`园长正在给 ${d.animal.name} 画走路、吃东西、睡觉的动作…`)
-        api.generateFrames(d.animal.id, deviceId)
-          .then(() => { refresh(); showToast(`${d.animal.name} 的动作画好啦：走路会换腿、喂食会低头吃、晚上还会睡觉！`) })
-          .catch(() => { /* poller below retries the missing poses */ })
-        pollFrames(d.animal.id)
-      }
-    } catch (e) { showToast(e instanceof Error ? e.message : '入园失败') }
-  }
-
-  // If the frame request times out (slow AI), keep polling the animal list
-  // for up to 2 minutes and retry the missing poses once halfway through.
-  function pollFrames(animalId: number) {
-    let n = 0
+  useEffect(() => {
+    if (drawStep !== 'birth' || !birthId) return
+    let stopped = false
+    let timer = 0
     const check = async () => {
-      n++
       try {
-        const d = await api.list(deviceId) as { animals: Animal[] }
-        const a = d.animals.find((x) => x.id === animalId)
-        if (a?.frames && Object.keys(a.frames).length > 0) {
-          refresh()
+        const status = await api.birth(birthId)
+        if (stopped) return
+        setBirthStatus(status)
+        const done = status.frames_status === 'complete' && ['complete', 'partial'].includes(status.relationships_status)
+        if (done) {
+          await refresh(); setHabitat(birthHabitat); setFlash(Date.now())
+          showToast(`${birthName} 出生啦！动作和关系都准备好了`)
+          timer = window.setTimeout(() => { setView('zoo'); setDrawStep('draw'); setImageData(''); setPetName(''); setRandomPetName(false) }, 1200)
           return
         }
-      } catch { /* ignore, retry */ }
-      if (n >= 8) return
-      if (n === 4) api.generateFrames(animalId, deviceId).catch(() => {})
-      setTimeout(check, 15000)
+      } catch { /* transient errors are retried */ }
+      timer = window.setTimeout(check, 2500)
     }
-    setTimeout(check, 15000)
-  }
+    check()
+    return () => { stopped = true; window.clearTimeout(timer) }
+  }, [drawStep, birthId, birthName, birthHabitat, refresh])
 
   async function onAnimalClick(a: Animal) {
     if (feedMode) {
@@ -457,15 +444,9 @@ export default function App() {
   async function feedAnimal(a: Animal, foodId: string) {
     setFeedMode(false)
     try {
-      const d = await api.interact(a.id, 'feed', deviceId, nickname, foodId) as { animal: Animal; leveledUp: boolean; feedEffect: string }
+      await api.event(a.id, 'feed', deviceId, nickname, foodId)
       const foodName = FOOD_MAP[foodId]?.label || foodId
-      if (d.feedEffect === 'main') {
-        showToast(d.leveledUp ? `${a.customKind === 'plant' ? '浇水后' : '喂了'} ${a.name}，它${a.customKind === 'plant' ? '喝饱啦' : '吃得好开心'}，升级啦！` : `${a.name} 吃了${foodName}，${satietyLabel(a)}回满啦！`)
-      } else if (d.feedEffect === 'supplement') {
-        showToast(`${a.name} 吃了点${foodName}解解馋，只回了 25 点${satietyLabel(a)}`)
-      } else {
-        showToast(`${a.name} 闻了闻${foodName}，不太爱吃，只吃了两口`)
-      }
+      showToast(`已把${foodName}送给 ${a.name}，状态会实时更新`)
       if (a.customKind !== 'plant') {
         eatingUntilRef.current[a.id] = Date.now() + 6000
         setTick((t) => t + 1)
@@ -485,10 +466,9 @@ export default function App() {
   async function interact(a: Animal, action: 'feed' | 'play' | 'soothe') {
     try {
       if (action === 'feed') { await feedAnimal(a, modalFood); setSelected(null); return }
-      const d = await api.interact(a.id, action, deviceId, nickname) as { leveledUp: boolean }
-      showToast(action === 'soothe' ? `${a.name} 被安抚好啦` : `${a.name} 玩得好开心`)
-      if (d.leveledUp) showToast(`${a.name} 升级啦！`)
-      refresh()
+      if (action === 'play') await api.event(a.id, 'call', deviceId, nickname)
+      else await api.event(a.id, 'soothe', deviceId, nickname)
+      showToast(action === 'soothe' ? `已安抚 ${a.name}` : `已呼唤 ${a.name} 一起玩`)
     } catch (e) { showToast(e instanceof Error ? e.message : '操作失败') }
   }
 
@@ -511,8 +491,6 @@ export default function App() {
   const shown = animals.filter((a) => a.habitat === habitat)
   const treeId = HABITAT_TREE[habitat]
   const treeStock = treeId && stateData?.sources ? stateData.sources['apple-tree']?.stock ?? 0 : 0
-  const selectedSpecies = SPECIES.find((s) => s.id === species)
-  const selectedCustom = customSpecies.find((c) => c.id === species)
   const inventory = stateData?.inventory || {}
   const inventoryTotal = Object.values(inventory).reduce((s, v) => s + v, 0)
   const habitatSources = sourcesForHabitat(habitat)
@@ -521,10 +499,12 @@ export default function App() {
     <div className="app">
       <header>
         <h1>涂鸦动物园</h1>
-        <p className="sub">大家一起画的动物园 · 画动物、过园长审核、入园一起玩</p>
+        <p className="sub">大家一起画的动物园 · 每一笔都会长成有性格、有关系的生命 <span className={`live ${sseStatus}`}>● {sseStatus === 'live' ? '世界实时连接' : sseStatus === 'retrying' ? '正在重连' : '正在连接'}</span></p>
         <div className="topbar">
           <button className={view === 'zoo' ? 'btn primary' : 'btn'} onClick={() => setView('zoo')}>逛园区</button>
           <button className={view === 'map' ? 'btn primary' : 'btn'} onClick={() => setView('map')}>园区地图</button>
+          <button className={view === 'graph' ? 'btn primary' : 'btn'} onClick={() => { setGraphFocus(null); setView('graph') }}>关系图谱</button>
+          <button className={view === 'mine' ? 'btn primary' : 'btn'} onClick={() => setView('mine')}>我的动物</button>
           <button className={view === 'draw' ? 'btn primary' : 'btn'} onClick={() => setView('draw')}>画动物入园</button>
           <button className={feedMode ? 'btn active' : 'btn'} onClick={() => { setFeedMode(!feedMode); if (!feedMode) { const first = FOODS.find((f) => (inventory[f.id] || 0) > 0); if (first) setFeedFood(first.id) } }}>
             🎒 食物 ×{inventoryTotal}{feedMode ? `（喂：${FOOD_MAP[feedFood]?.emoji || ''}${FOOD_MAP[feedFood]?.label || ''}，点一只动物）` : ''}
@@ -612,91 +592,27 @@ export default function App() {
         </section>
       )}
 
+      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{animals.filter(a=>a.isMine).length===0?<p>这台设备还没有画过动物。</p>:animals.filter(a=>a.isMine).map(a=><button className="my-animal" key={a.id} onClick={()=>setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name}</b><small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small></span><i>打开面板 →</i></button>)}</section>}
+
+      {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={(id)=>{const a=animals.find(x=>x.id===id);if(a)setSelected(a)}}/>}
+
       {view === 'draw' && (
-        <section className="panel">
-          <h2>画一只动物（也可以画自创种类！）</h2>
+        <section className="panel birth-flow">
+          <h2>画一个新朋友</h2>
+          <p className="hint">不用选种类，也没有分数门槛。园长会从你的画里认识它。</p>
           {drawStep === 'draw' && <DrawPad onDone={(d) => { setImageData(d); setDrawStep('info') }} />}
-          {drawStep === 'info' && (
-            <div className="info-form">
-              <img src={imageData} alt="你的画" className="preview" />
-              <label>它是什么？
-                <select value={species} onChange={(e) => setSpecies(e.target.value)}>
-                  {SPECIES.map((s) => <option key={s.id} value={s.id}>{s.label}（住{s.habitat}）</option>)}
-                  {customSpecies.length > 0 && (
-                    <optgroup label="已有的自创种类">
-                      {customSpecies.map((c) => <option key={c.id} value={c.id}>✨ {c.label}（{c.kind === 'plant' ? '植物' : '动物'} · 住{c.habitat}）</option>)}
-                    </optgroup>
-                  )}
-                  <option value="custom">✨ 自创种类（20 种里没有的，自己定义）</option>
-                </select>
-              </label>
-              {species === 'custom' && (
-                <div className="custom-form">
-                  <label>自创种类叫什么 <input value={customLabel} onChange={(e) => setCustomLabel(e.target.value)} placeholder="例如：彩虹独角兽 / 会唱歌的花" maxLength={12} /></label>
-                  <label>一句话描述它（它是什么、长什么样，园长会按这个打分）
-                    <input value={customDesc} onChange={(e) => setCustomDesc(e.target.value)} placeholder="例如：长着彩虹翅膀的小马，喜欢在雨后出现" maxLength={120} />
-                  </label>
-                  <label>它是动物还是植物？
-                    <span className="row">
-                      <button type="button" className={customKind === 'animal' ? 'btn primary' : 'btn'} onClick={() => setCustomKind('animal')}>🐾 动物</button>
-                      <button type="button" className={customKind === 'plant' ? 'btn primary' : 'btn'} onClick={() => { setCustomKind('plant'); if (!customFoods.length) setCustomFoods(['watergrass']) }}>🌱 植物（花、草、树）</button>
-                    </span>
-                  </label>
-                  <label>住哪个栖息地？
-                    <select value={customHabitat} onChange={(e) => setCustomHabitat(e.target.value)}>
-                      {HABITATS.map((h) => <option key={h} value={h}>{h}</option>)}
-                    </select>
-                  </label>
-                  <label>它爱吃什么？（可多选，喂对回满饱腹；植物喂食就是浇水/晒太阳）
-                    <span className="food-pick">
-                      {FOODS.map((f) => (
-                        <button type="button" key={f.id} className={customFoods.includes(f.id) ? 'food-chip on' : 'food-chip'}
-                          onClick={() => setCustomFoods(customFoods.includes(f.id) ? customFoods.filter((x) => x !== f.id) : [...customFoods, f.id].slice(0, 4))}>
-                          {f.emoji}{f.label}
-                        </button>
-                      ))}
-                    </span>
-                  </label>
-                  {customKind === 'animal' && (
-                    <label>它和谁是好友？（可选，只支持“友好”或“无关系”，默认谁都不捕食）
-                      <select value={customFriend} onChange={(e) => setCustomFriend(e.target.value)}>
-                        <option value="">无关系</option>
-                        {SPECIES.map((s) => <option key={s.id} value={s.id}>和{s.label}友好</option>)}
-                      </select>
-                    </label>
-                  )}
-                  {customKind === 'plant' && <p className="hint">植物入园后会扎根在栖息地里当景观、带名字牌，不会乱跑，也不会被捕食。</p>}
-                </div>
-              )}
-              {selectedCustom && <p className="hint">✨ 自创种类：{selectedCustom.description}（{selectedCustom.kind === 'plant' ? '植物' : '动物'} · 住{selectedCustom.habitat} · 爱吃 {dietLabel(selectedCustom.id, selectedCustom.foods)}）</p>}
-              <label>给它起个名字 <input value={petName} onChange={(e) => setPetName(e.target.value)} placeholder="例如：唧唧" maxLength={20} /></label>
-              <label>你的昵称 <input value={nickname} onChange={(e) => { setNick(e.target.value); setNickname(e.target.value) }} placeholder="访客" /></label>
-              {reviewErr && <p className="err">{reviewErr}</p>}
-              <div className="row">
-                <button className="btn" onClick={() => setDrawStep('draw')}>回去重画</button>
-                <button className="btn primary" onClick={doReview}>请园长审核</button>
-              </div>
-            </div>
-          )}
-          {drawStep === 'reviewing' && <p>园长正在认真看画……（最多等 60 秒）</p>}
-          {drawStep === 'result' && review && (
-            <div className="review-card">
-              <img src={`/img/zoo-images/scenes/keeper-portrait.png`} alt="园长" className="keeper" />
-              <h3>园长打分：{review.score} 分{review.passed ? ' · 通过！' : ' · 还差一点'}</h3>
-              <p><b>{review.verdict}</b></p>
-              <p>{review.comment}</p>
-              <p>建议：{review.suggestion}</p>
-              {selectedSpecies && <p>住进：{selectedSpecies.habitat}</p>}
-              {selectedCustom && <p>住进：{selectedCustom.habitat}（自创种类 {selectedCustom.label}）</p>}
-              {species === 'custom' && <p>住进：{customHabitat}（自创种类 {customLabel} · {customKind === 'plant' ? '植物' : '动物'}）</p>}
-              <div className="row">
-                {review.passed
-                  ? <button className="btn primary" onClick={() => admit(false)}>入园！</button>
-                  : <><button className="btn primary" onClick={() => admit(true)}>园长特批入园</button>
-                    <button className="btn" onClick={() => setDrawStep('draw')}>回去重画</button></>}
-              </div>
-            </div>
-          )}
+          {drawStep === 'info' && <div className="info-form">
+            <img src={imageData} alt="你的画" className="preview" />
+            <label>给它起个名字
+              <span className="name-row"><input value={petName} disabled={randomPetName} onChange={(e) => setPetName(e.target.value)} placeholder="例如：唧唧" maxLength={20}/><button className={randomPetName?'btn active':'btn'} onClick={()=>{setRandomPetName(!randomPetName);if(!randomPetName)setPetName('')}}>🎲 随机名字</button></span>
+            </label>
+            <label>你的昵称 <input value={nickname} onChange={(e)=>{setNick(e.target.value);setNickname(e.target.value)}} placeholder="访客"/></label>
+            {reviewErr&&<p className="err">{reviewErr}</p>}
+            <div className="row"><button className="btn" onClick={()=>setDrawStep('draw')}>回去重画</button><button className="btn primary" onClick={startBirth}>让它出生</button></div>
+          </div>}
+          {drawStep === 'birth' && <div className="birth-progress"><img src={imageData} alt="正在出生的动物" className="preview"/><h3>{birthName?`${birthName} 正在来到动物园…`:'园长正在认识它…'}</h3>{[
+            ['analysis_status','分析画面与性格','正在分析它的样子和性格…'],['frames_status','生成动作图','正在为它生成动作图…'],['relationships_status','认识园中伙伴','正在判断它和大家的关系…']
+          ].map(([key,label,waiting])=>{const status=(birthStatus as any)?.[key]||'pending';const done=status==='complete'||status==='partial';return <div className={`birth-step ${done?'done':status==='running'?'running':''}`} key={key}><span>{done?'✓':status==='running'?'◌':'○'}</span><div><b>{label}</b><small>{done?'完成':waiting}</small></div></div>})}{birthStatus?.frames_status==='partial'&&birthId&&<button className="btn small" onClick={()=>api.retryFrames(birthId)}>重试缺少的动作图</button>}</div>}
         </section>
       )}
 
@@ -751,6 +667,7 @@ export default function App() {
                   {scared && !isPlant && <span className="badge scared">！受惊了</span>}
                   {hungry && <span className="badge hungry">{isPlant ? '💧渴了' : '🍎饿'}</span>}
                   {a.satiety >= 30 && !scared && <span className="mood">{a.level >= 2 ? '★' : ''}</span>}
+                  {speech[a.id] && <span className="speech">{speech[a.id]}</span>}
                   <span className="sat">{satietyLabel(a)} {a.satiety}</span>
                 </button>
               )
@@ -837,7 +754,7 @@ export default function App() {
                 {selected.myStars > 0 && <span>（每设备每只限一次）</span>}
               </div>
             )}
-            {selected.isMine && <p>这是你画的动物，不能给自己打分哦。</p>}
+            {selected.isMine && <p><b>这是我画的动物</b> · <button className="btn small" onClick={()=>{setPanelId(selected.id);setSelected(null)}}>直达我的动物面板</button></p>}
             <label className="feed-pick">用哪种食物{selected.customKind === 'plant' ? '养护' : '喂'}？
               <select value={modalFood} onChange={(e) => setModalFood(e.target.value)}>
                 {FOODS.map((f) => (
@@ -858,6 +775,7 @@ export default function App() {
         </div>
       )}
 
+      {panelId !== null && <AnimalPanel animalId={panelId} deviceId={deviceId} onClose={()=>setPanelId(null)} onGraph={(id)=>{setPanelId(null);setGraphFocus(id);setView('graph')}}/>}
       {toast && <div className="toast">{toast}</div>}
       <footer>涂鸦动物园 · 画画、评分、喂食、一起玩 —— 你的动物会一直住在这里。</footer>
     </div>
