@@ -20,40 +20,25 @@ jobs:
           chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H 124.222.161.23 >> ~/.ssh/known_hosts
 
+      # The deploy key is restricted server-side (forced command) to running
+      # /home/ubuntu/zoo-deploy.sh; the script fetches the tag over SSH,
+      # checks it out, rebuilds the stack, and health-checks it. A non-zero
+      # exit from the script fails this step.
       - name: Deploy tag on server
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
-          ssh -i ~/.ssh/id_ed25519 ubuntu@124.222.161.23 "TAG='$TAG' bash -s" <<'REMOTE'
-          set -euo pipefail
-          ENV_FILE=/home/ubuntu/.zoo-prod.env
-          REPO=/home/ubuntu/zoo
-          [ -f "$ENV_FILE" ] || { echo "ERROR: production env file is missing" >&2; exit 1; }
-          [ "$(stat -c '%a' "$ENV_FILE")" = "600" ] || { echo "ERROR: production env file must have mode 600" >&2; exit 1; }
-          for key in POSTGRES_PASSWORD MINIO_ROOT_USER MINIO_ROOT_PASSWORD LLM_API_KEY IMAGE_API_KEY; do
-            grep -qE "^${key}=.+" "$ENV_FILE" || { echo "ERROR: required variable ${key} is missing or empty" >&2; exit 1; }
-          done
-          cd "$REPO"
-          fetched=0
-          for attempt in 1 2 3; do
-            if git -c http.version=HTTP/1.1 fetch origin --tags; then fetched=1; break; fi
-            if [ "$attempt" -lt 3 ]; then sleep 30; fi
-          done
-          [ "$fetched" = 1 ] || { echo "ERROR: git fetch failed after 3 attempts" >&2; exit 1; }
-          git checkout -f "$TAG"
-          docker compose config -q
-          docker compose up -d --build
-          REMOTE
+          ssh -i ~/.ssh/id_ed25519 ubuntu@124.222.161.23 "deploy ${{ github.ref_name }}"
 
-      - name: Verify backend health
+      - name: Verify public site
         run: |
-          for attempt in $(seq 1 18); do
-            if ssh -i ~/.ssh/id_ed25519 ubuntu@124.222.161.23 \
-              'docker compose -f /home/ubuntu/zoo/docker-compose.yml exec -T backend python -c "import urllib.request; urllib.request.urlopen(\"http://localhost:8000/health\")"'; then
-              echo "backend health OK"
+          for attempt in $(seq 1 10); do
+            state=$(curl -s -o /dev/null -w '%{http_code}' 'https://zoo.maxime-she.site/api/state?deviceId=ci-health-check' || echo 000)
+            graph=$(curl -s -o /dev/null -w '%{http_code}' 'https://zoo.maxime-she.site/api/world/graph' || echo 000)
+            echo "attempt $attempt state=$state graph=$graph"
+            if [ "$state" = "200" ] && [ "$graph" = "200" ]; then
+              echo "public site OK"
               exit 0
             fi
-            sleep 10
+            sleep 15
           done
-          echo "backend health check failed" >&2
+          echo "public site check failed" >&2
           exit 1
