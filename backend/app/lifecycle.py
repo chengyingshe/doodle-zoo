@@ -50,15 +50,31 @@ async def delete_animal(app: Any, animal_id: int) -> bool:
     return True
 
 
+async def release_guest_animal(app: Any, animal_id: int) -> bool:
+    """Release guest ownership while keeping the animal and all of its resources."""
+    result = await app.state.pool.execute(
+        """UPDATE animals SET guest_released=true,guest_session_id=NULL
+           WHERE id=$1 AND guest_created=true AND guest_released=false""",
+        animal_id,
+    )
+    if result.endswith(" 0"):
+        return False
+    await app.state.redis.publish(
+        "world:events", json.dumps({"type": "animal_released", "animalId": animal_id})
+    )
+    return True
+
+
 async def cleanup_expired_guests(app: Any) -> int:
     ids = await app.state.pool.fetch(
-        "SELECT id FROM animals WHERE ephemeral=true AND last_heartbeat_at < now()-interval '10 minutes' ORDER BY id"
+        """SELECT id FROM animals WHERE guest_created=true AND guest_released=false
+           AND last_heartbeat_at < now()-interval '10 minutes' ORDER BY id"""
     )
-    removed = 0
+    released = 0
     for row in ids:
         try:
-            removed += bool(await delete_animal(app, row["id"]))
+            released += bool(await release_guest_animal(app, row["id"]))
         except Exception:
-            # One malformed animal must not stop cleanup of the rest of the batch.
+            # One malformed animal must not stop release of the rest of the batch.
             continue
-    return removed
+    return released

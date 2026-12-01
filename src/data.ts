@@ -153,7 +153,7 @@ export interface Animal {
   affection: number; level: number; feedCount: number; playCount: number
   ratingAvg: number | null; ratingCount: number; satiety: number
   myStars: number; isMine: boolean
-  ephemeral?: boolean; ownerUserId?: number | null
+  guestCreated?: boolean; guestReleased?: boolean; claimable?: boolean; ownerUserId?: number | null
   isCustom?: boolean; customKind?: 'animal' | 'plant'; customDescription?: string
   customFoods?: string[]; customSpeciesId?: string
 }

@@ -194,7 +194,7 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh, user])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
-  const hasGuestAnimal = animals.some(a => a.isMine && a.ephemeral)
+  const hasGuestAnimal = animals.some(a => a.isMine && a.guestCreated)
   useEffect(() => {
     if (!hasGuestAnimal || user) return
     api.heartbeat().catch(() => {})
@@ -220,6 +220,7 @@ export default function App() {
         }
         if (event.speech) setBroadcast(`园区现场：${event.speech}`)
         if (event.type === 'animal_removed') { const removed=Number(event.animalId); setAnimals(old=>old.filter(a=>a.id!==removed)); refresh() }
+        if (event.type === 'animal_released') refresh()
         if (event.action?.startsWith('settle_') || event.action?.startsWith('visitor_')) refresh()
         setTick((t) => t + 1)
       } catch { /* EventSource reconnects automatically */ }
@@ -654,7 +655,7 @@ export default function App() {
         </section>
       )}
 
-      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&animals.some(a=>a.isMine&&a.ephemeral)&&<div className="guest-banner">这是游客动物，关闭页面后会消失，<button onClick={()=>setShowLogin(true)}>登录后可永久保存</button></div>}{animals.filter(a=>a.isMine).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有画过动物。'}</p>:animals.filter(a=>a.isMine).map(a=><button className="my-animal" key={a.id} onClick={()=>setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.ephemeral&&<em className="guest-tag">游客</em>}</b><small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small></span><i>打开面板 →</i></button>)}</section>}
+      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&animals.some(a=>a.isMine&&a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；不登录的话，你离开后它会留在动物园里，但不再属于你。 <button onClick={()=>setShowLogin(true)}>登录</button></div>}{!user&&animals.some(a=>a.claimable)&&<div className="guest-banner">你的游客动物还住在动物园里，登录即可认领它。 <button onClick={()=>setShowLogin(true)}>登录认领</button></div>}{animals.filter(a=>a.isMine).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有属于你的动物。'}</p>:animals.filter(a=>a.isMine).map(a=><button className="my-animal" key={a.id} onClick={()=>setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.guestReleased&&<em className="guest-tag">游客</em>}</b><small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small></span><i>打开面板 →</i></button>)}</section>}
 
       {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={(id)=>{const a=animals.find(x=>x.id===id);if(a)setSelected(a)}}/>}
 
@@ -725,7 +726,7 @@ export default function App() {
                   style={{ left: `${p.x}%`, top: `${p.y}%` }}
                   onClick={() => onAnimalClick(a)} title={`${a.name}（${a.speciesLabel}）`}>
                   <img src={frameFor(a)} alt={a.name} style={{ transform: `scaleX(${p.dir})` }} />
-                  <span className="aname">{isPlant ? '🌱 ' : ''}{a.name}{a.ephemeral ? ' · 游客' : ''}{a.isCustom ? ' ✨自创' : ''}{a.specialApproval ? ' ★特批' : ''}</span>
+                  <span className="aname">{isPlant ? '🌱 ' : ''}{a.name}{a.guestCreated && !a.guestReleased ? ' · 游客' : ''}{a.isCustom ? ' ✨自创' : ''}{a.specialApproval ? ' ★特批' : ''}</span>
                   {scared && !isPlant && <span className="badge scared">！受惊了</span>}
                   {hungry && <span className="badge hungry">{isPlant ? '💧渴了' : '🍎饿'}</span>}
                   {a.satiety >= 30 && !scared && <span className="mood">{a.level >= 2 ? '★' : ''}</span>}

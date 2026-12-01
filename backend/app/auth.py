@@ -372,7 +372,7 @@ async def unlink(provider: str, request: Request, user: Annotated[dict, Depends(
 
 @router.get("/admin/overview")
 async def admin_overview(request: Request, _admin: Annotated[dict, Depends(get_current_admin)]):
-    row=await request.app.state.pool.fetchrow("SELECT (SELECT count(*) FROM users) users_total,(SELECT count(*) FROM animals) animals_total,(SELECT count(*) FROM users WHERE created_at>=date_trunc('day',now())) today_new_users,(SELECT count(*) FROM animals WHERE ephemeral) ephemeral_animals")
+    row=await request.app.state.pool.fetchrow("SELECT (SELECT count(*) FROM users) users_total,(SELECT count(*) FROM animals) animals_total,(SELECT count(*) FROM users WHERE created_at>=date_trunc('day',now())) today_new_users,(SELECT count(*) FROM animals WHERE guest_created AND owner_user_id IS NULL) unclaimed_guest_animals")
     return dict(row)
 
 
@@ -398,7 +398,7 @@ async def toggle_user(user_id: int, request: Request, admin: Annotated[dict, Dep
 @router.get("/admin/animals")
 async def admin_animals(request: Request, _admin: Annotated[dict, Depends(get_current_admin)], page: int=1, page_size: int=20):
     page=max(1,page); page_size=min(100,max(1,page_size)); total=await request.app.state.pool.fetchval("SELECT count(*) FROM animals")
-    rows=await request.app.state.pool.fetch("SELECT a.id,a.name,a.species_label,a.image_url,a.artist_name,a.ephemeral,a.owner_user_id,a.created_at,u.email owner_email FROM animals a LEFT JOIN users u ON u.id=a.owner_user_id ORDER BY a.created_at DESC LIMIT $1 OFFSET $2",page_size,(page-1)*page_size)
+    rows=await request.app.state.pool.fetch("SELECT a.id,a.name,a.species_label,a.image_url,a.artist_name,a.guest_created,a.guest_released,a.owner_user_id,a.created_at,u.email owner_email FROM animals a LEFT JOIN users u ON u.id=a.owner_user_id ORDER BY a.created_at DESC LIMIT $1 OFFSET $2",page_size,(page-1)*page_size)
     return {"items":[dict(x) for x in rows],"total":total,"page":page,"page_size":page_size}
 
 

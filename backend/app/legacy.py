@@ -69,7 +69,7 @@ def _week_key(now: date | None = None) -> str:
     return f"{year}-W{week:02d}"
 
 
-def _camel_animal(row: asyncpg.Record, device_id: str | None = None) -> dict[str, Any]:
+def _camel_animal(row: asyncpg.Record, device_id: str | None = None, user_id: int | None = None) -> dict[str, Any]:
     data = dict(row)
     owner = data.pop("device_id", None)
     ratings = data.pop("ratings", None) or {}
@@ -83,13 +83,16 @@ def _camel_animal(row: asyncpg.Record, device_id: str | None = None) -> dict[str
         "feed_count": "feedCount", "play_count": "playCount", "rating_avg": "ratingAvg",
         "rating_count": "ratingCount", "is_custom": "isCustom", "custom_kind": "customKind",
         "custom_description": "customDescription", "custom_foods": "customFoods", "custom_species_id": "customSpeciesId",
-        "owner_user_id": "ownerUserId", "guest_session_id": "guestSessionId", "last_heartbeat_at": "lastHeartbeatAt",
+        "owner_user_id": "ownerUserId", "guest_created": "guestCreated", "guest_released": "guestReleased",
+        "guest_session_id": "guestSessionId", "last_heartbeat_at": "lastHeartbeatAt",
     }
     hidden = {"attrs", "traits", "diet", "image_key"}
     result = {mapping.get(k, k): v for k, v in data.items() if k not in hidden}
     result["satiety"] = satiety
-    result["myStars"] = int(ratings.get(device_id, 0)) if device_id else 0
-    result["isMine"] = bool(device_id and owner == device_id)
+    rating_key = f"user:{user_id}" if user_id else device_id
+    result["myStars"] = int(ratings.get(rating_key, 0)) if rating_key else 0
+    result["isMine"] = bool((user_id and data.get("owner_user_id") == user_id) or (device_id and owner == device_id and data.get("guest_created") and not data.get("guest_released")))
+    result["claimable"] = bool(device_id and owner == device_id and data.get("guest_created") and data.get("guest_released") and data.get("owner_user_id") is None)
     return result
 
 
@@ -154,9 +157,11 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
         "trees": {r["id"]: {"apples": r["apples"]} for r in tree_rows},
         "sources": {r["id"]: {"stock": r["stock"]} for r in source_rows},
         "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
-        "animals": [_camel_animal(row, device_id) for row in await conn.fetch(
+        "animals": [_camel_animal(row, device_id, user["id"] if user else None) for row in await conn.fetch(
             "SELECT * FROM animals WHERE owner_user_id=$1 ORDER BY created_at DESC" if user else
-            "SELECT * FROM animals WHERE device_id=$1 OR (ephemeral=true AND guest_session_id=$2) ORDER BY created_at DESC",
+            """SELECT * FROM animals WHERE (guest_created=true AND guest_released=false AND guest_session_id=$2)
+               OR (device_id=$1 AND guest_created=true AND guest_released=true AND owner_user_id IS NULL)
+               ORDER BY created_at DESC""",
             *([user["id"]] if user else [device_id, guest_session_id]))],
         "user": user_public(user) if user else None,
     }
@@ -271,14 +276,14 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
             await _add_board(conn, nickname, points)
         event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,$1,$2,$3) RETURNING *", f"visitor_{action}", int(animal_id), event_delta)
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", int(animal_id))
-        inventory = (await conn.fetchval("SELECT inventory FROM devices WHERE device_id=$1", device_id)) if device_id else None
+        inventory = (await conn.fetchval("SELECT inventory FROM users WHERE id=$1", user["id"])) if user else ((await conn.fetchval("SELECT inventory FROM devices WHERE device_id=$1", device_id)) if device_id else None)
     payload = dict(event); payload["ts"] = payload["ts"].isoformat()
     await request.app.state.harness.publish(payload)
     from .main import settle_environment
     settle_kind = f"feed_{feed_effect}" if action == "feed" else ("pet" if action == "soothe" else None)
     if settle_kind:
         asyncio.create_task(settle_environment(int(animal_id), settle_kind, event["id"]))
-    return {"animal": _camel_animal(animal, device_id), "inventory": inventory,
+    return {"animal": _camel_animal(animal, device_id, user["id"] if user else None), "inventory": inventory,
             "apples": inventory.get("apple", 0) if inventory else None, "leveledUp": False,
             "feedEffect": feed_effect, "feedFood": feed_food}
 
@@ -290,14 +295,14 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
     except (TypeError, ValueError):
         raise HTTPException(400, "stars 须为 1-5 的整数，且需 deviceId")
     device_id = str(body.get("deviceId") or "")
-    if not device_id or stars < 1 or stars > 5:
-        raise HTTPException(400, "stars 须为 1-5 的整数，且需 deviceId")
+    if (not user and not device_id) or stars < 1 or stars > 5:
+        raise HTTPException(400, "stars 须为 1-5 的整数，游客还需 deviceId")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1 FOR UPDATE", animal_id)
         if not animal:
             raise HTTPException(404, "找不到这只动物")
         guest_session_id = str(body.get("guestSessionId") or "")
-        if (user and animal["owner_user_id"] == user["id"]) or (not user and animal["ephemeral"] and guest_session_id and animal["guest_session_id"] == guest_session_id):
+        if (user and animal["owner_user_id"] == user["id"]) or (not user and animal["guest_created"] and not animal["guest_released"] and guest_session_id and animal["guest_session_id"] == guest_session_id):
             raise HTTPException(403, "不能给自己的动物打分")
         rating_key = f"user:{user['id']}" if user else device_id
         ratings = dict(animal["ratings"] or {})
@@ -315,36 +320,39 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
             await conn.execute("UPDATE devices SET rate_count=rate_count+1,five_star_count=five_star_count+$2,tasks=$3,keeper_points=keeper_points+3 WHERE device_id=$1", device_id, 1 if stars == 5 else 0, tasks)
         await _add_board(conn, str(body.get("nickname") or ""), 3)
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", animal_id)
-    return {"animal": _camel_animal(animal, device_id)}
+    return {"animal": _camel_animal(animal, device_id, user["id"] if user else None)}
 
 
 @router.post("/collectFood")
-async def collect_food(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def collect_food(request: Request, body: dict[str, Any] = Body(...), user=Depends(get_current_user_optional)) -> dict[str, Any]:
     device_id, source_id = body.get("deviceId"), str(body.get("sourceId") or "")
     source = SOURCE_MAP.get(source_id)
-    if not device_id or not source:
-        raise HTTPException(400, "需要 deviceId 和合法的 sourceId")
+    if (not user and not device_id) or not source:
+        raise HTTPException(400, "游客需要 deviceId，并需提供合法的 sourceId")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         await _ensure_and_refresh_sources(conn)
         row = await conn.fetchrow("SELECT * FROM sources WHERE id=$1 FOR UPDATE", source_id)
         if not row or row["stock"] < 1:
             raise HTTPException(409, f"这里的{FOOD_LABEL[source['food']]}采完啦，等一会儿再长出来")
-        dev = await _device(conn, str(device_id), lock=True)
+        dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, str(device_id), lock=True)
         inventory = dict(dev["inventory"] or {}); inventory[source["food"]] = inventory.get(source["food"], 0) + 1
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
         await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, now_ms)
-        await conn.execute("UPDATE devices SET inventory=$2,pick_count=pick_count+1 WHERE device_id=$1", str(device_id), inventory)
+        if user:
+            await conn.execute("UPDATE users SET inventory=$2,pick_count=pick_count+1,updated_at=now() WHERE id=$1", user["id"], inventory)
+        else:
+            await conn.execute("UPDATE devices SET inventory=$2,pick_count=pick_count+1 WHERE device_id=$1", str(device_id), inventory)
         rows = await conn.fetch("SELECT id,stock FROM sources")
     return {"inventory": inventory, "food": source["food"], "foodLabel": FOOD_LABEL[source["food"]],
             "stock": row["stock"] - 1, "sources": {r["id"]: {"stock": r["stock"]} for r in rows}}
 
 
 @router.post("/pickApple")
-async def pick_apple(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+async def pick_apple(request: Request, body: dict[str, Any] = Body(...), user=Depends(get_current_user_optional)) -> dict[str, Any]:
     device_id, tree_id = body.get("deviceId"), str(body.get("treeId") or "")
-    if not device_id or tree_id not in TREE_IDS:
-        raise HTTPException(400, "需要 deviceId 和合法的 treeId")
-    result = await collect_food(request, {"deviceId": device_id, "sourceId": "apple-tree"})
+    if (not user and not device_id) or tree_id not in TREE_IDS:
+        raise HTTPException(400, "游客需要 deviceId，并需提供合法的 treeId")
+    result = await collect_food(request, {"deviceId": device_id, "sourceId": "apple-tree"}, user)
     async with request.app.state.pool.acquire() as conn:
         trees = {r["id"]: {"apples": r["apples"]} for r in await conn.fetch("SELECT id,apples FROM trees")}
     return {"apples": result["inventory"].get("apple", 0), "inventory": result["inventory"],

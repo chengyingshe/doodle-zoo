@@ -39,10 +39,18 @@ CREATE TABLE IF NOT EXISTS oauth_accounts (
 CREATE INDEX IF NOT EXISTS oauth_accounts_user_idx ON oauth_accounts(user_id);
 
 ALTER TABLE animals ADD COLUMN IF NOT EXISTS owner_user_id bigint REFERENCES users(id) ON DELETE SET NULL;
-ALTER TABLE animals ADD COLUMN IF NOT EXISTS ephemeral boolean NOT NULL DEFAULT false;
+ALTER TABLE animals ADD COLUMN IF NOT EXISTS guest_created boolean NOT NULL DEFAULT false;
 ALTER TABLE animals ADD COLUMN IF NOT EXISTS guest_session_id text;
+ALTER TABLE animals ADD COLUMN IF NOT EXISTS guest_released boolean NOT NULL DEFAULT false;
 ALTER TABLE animals ADD COLUMN IF NOT EXISTS last_heartbeat_at timestamptz;
+-- Upgrade databases briefly deployed with the old draft column without losing data.
+DO $$ BEGIN
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='animals' AND column_name='ephemeral') THEN
+    EXECUTE 'UPDATE animals SET guest_created=ephemeral WHERE ephemeral=true AND guest_created=false';
+  END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS animals_owner_user_idx ON animals(owner_user_id);
-CREATE INDEX IF NOT EXISTS animals_ephemeral_heartbeat_idx ON animals(ephemeral, last_heartbeat_at);
+CREATE INDEX IF NOT EXISTS animals_guest_lifecycle_idx ON animals(guest_created, guest_released, last_heartbeat_at);
+CREATE INDEX IF NOT EXISTS animals_device_idx ON animals(device_id);
 
 COMMIT;
