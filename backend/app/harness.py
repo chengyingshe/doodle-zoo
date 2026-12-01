@@ -1,25 +1,54 @@
 import asyncio
 import json
+import math
 import os
 import random
 from datetime import date, datetime, timezone
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from agentscope.agent import Agent
 from agentscope.credential import OpenAICredential
 from agentscope.formatter import OpenAIMultiAgentFormatter
-from agentscope.message import Msg, TextBlock
 from agentscope.model import OpenAIChatModel
 from agentscope.state import AgentState
-from pydantic import BaseModel, Field
 
-from .core import PAIR_RULES, clamp, render_prompt, state_default
+from .core import clamp, llm_json, render_prompt, state_default
+
+SHANGHAI = ZoneInfo("Asia/Shanghai")
+ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
+INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
+HABITAT_BOUNDS = {name: (7, 92, 12, 82) for name in ("草原", "竹林", "水池", "雪地", "林地", "雨林")}
+HABITAT_POINTS = {
+    "草原": {"food": (20, 70), "water": (88, 76), "rest": (13, 24)},
+    "竹林": {"food": (80, 70), "water": (91, 78), "rest": (18, 22)},
+    "水池": {"food": (76, 68), "water": (24, 58), "rest": (82, 24)},
+    "雪地": {"food": (28, 66), "water": (87, 20), "rest": (18, 76)},
+    "林地": {"food": (82, 70), "water": (91, 18), "rest": (18, 72)},
+    "雨林": {"food": (24, 68), "water": (8, 18), "rest": (82, 72)},
+}
 
 
-class Action(BaseModel):
-    action: str = Field(pattern="^(move|play|sleep|interact|rest)$")
-    target_id: int | None = None
-    speech: str = ""
+def local_now() -> datetime:
+    return datetime.now(SHANGHAI)
+
+
+def fallback_plan(traits: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+    traits = traits or {}
+    social = float(traits.get("sociability", 5) or 5)
+    playful = float(traits.get("playfulness", 5) or 5)
+    afternoon = "social" if social >= 5 else ("walk" if playful >= 4 else "rest")
+    return [
+        {"start": "00:00", "end": "05:59", "activity": "sleep", "label": "睡觉"},
+        {"start": "06:00", "end": "07:29", "activity": "drink", "label": "晨起饮水"},
+        {"start": "07:30", "end": "10:29", "activity": "forage", "label": "觅食"},
+        {"start": "10:30", "end": "12:29", "activity": "walk", "label": "散步"},
+        {"start": "12:30", "end": "14:29", "activity": "rest", "label": "午休"},
+        {"start": "14:30", "end": "17:29", "activity": afternoon, "label": ACTIVITY_LABELS[afternoon]},
+        {"start": "17:30", "end": "19:29", "activity": "forage", "label": "傍晚觅食"},
+        {"start": "19:30", "end": "21:29", "activity": "social", "label": "晚间社交"},
+        {"start": "21:30", "end": "23:59", "activity": "sleep", "label": "睡觉"},
+    ]
 
 
 class AnimalHarness:
@@ -31,8 +60,6 @@ class AnimalHarness:
         credential = OpenAICredential(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
         self.model = OpenAIChatModel(credential=credential, model=os.environ.get("LLM_CHAT_MODEL") or os.environ["LLM_MODEL"], stream=False, formatter=OpenAIMultiAgentFormatter(), client_kwargs={"timeout": 90})
         self.interval = max(10.0, float(os.getenv("WORLD_DECISION_MINUTES", "3")) * 60)
-        self.budget = int(os.getenv("WORLD_DAILY_TOKEN_BUDGET", "0") or 0)
-        self.usage = {"date": date.today().isoformat(), "calls": 0, "input_tokens": 0, "output_tokens": 0}
 
     async def restore(self):
         rows = await self.pool.fetch("""SELECT a.id,a.name,a.habitat,p.traits_base,p.attrs_base,p.traits_now,p.attrs_now,p.backstory,p.voice,p.rendered_prompt,s.state
@@ -42,6 +69,7 @@ class AnimalHarness:
             await self.add_agent(dict(row))
             snapshot.setdefault(str(row["id"]), state_default(row["habitat"]))
         await self.save_snapshot(snapshot)
+        await self.run_daily_cognition()
 
     async def add_agent(self, data: dict[str, Any]):
         aid = int(data.get("animal_id") or data["id"])
@@ -50,8 +78,7 @@ class AnimalHarness:
         if raw_state:
             try: state = AgentState.model_validate(dict(raw_state))
             except Exception: state = None
-        persona = data
-        prompt = data.get("rendered_prompt") or render_prompt(data.get("name", f"动物{aid}"), persona)
+        prompt = data.get("rendered_prompt") or render_prompt(data.get("name", f"动物{aid}"), data)
         self.agents[aid] = Agent(name=data.get("name", f"动物{aid}"), system_prompt=prompt, model=self.model, state=state)
         self.locks.setdefault(aid, asyncio.Lock())
 
@@ -66,73 +93,200 @@ class AnimalHarness:
 
     async def publish(self, event: dict[str, Any]):
         await self.redis.publish("world:events", json.dumps(event, ensure_ascii=False, default=str))
-
-    def budget_ok(self) -> bool:
-        today = date.today().isoformat()
-        if self.usage["date"] != today: self.usage = {"date": today, "calls": 0, "input_tokens": 0, "output_tokens": 0}
-        return not self.budget or self.usage["input_tokens"] + self.usage["output_tokens"] < self.budget
-
-    async def decide(self, aid: int, snapshot: dict[str, Any]) -> Action:
-        own = snapshot[str(aid)]
-        neighbors = [{"id": int(k), "action": v.get("action"), "habitat": v.get("habitat")} for k, v in snapshot.items() if k != str(aid) and v.get("habitat") == own.get("habitat")]
-        async with self.pool.acquire() as conn:
-            p = await conn.fetchrow("SELECT traits_now,attrs_now FROM personas WHERE animal_id=$1", aid)
-            edges = await conn.fetch("SELECT * FROM relationships WHERE (a_id=$1 OR b_id=$1) AND (a_id=ANY($2::bigint[]) OR b_id=ANY($2::bigint[]))", aid, [n["id"] for n in neighbors] or [0])
-        perception = {"state": own.get("state"), "current_traits": dict(p["traits_now"]) if p else {}, "current_attrs": dict(p["attrs_now"]) if p else {}, "neighbors": neighbors, "relationships": [dict(x) for x in edges]}
-        msg = Msg(name="world", role="user", content=[TextBlock(type="text", text="当前世界感知：" + json.dumps(perception, ensure_ascii=False) + "。选择一个简短行动。")])
-        reply = await self.agents[aid].reply(msg, structured_schema=Action)
-        usage = reply.usage.model_dump() if reply.usage else {}
-        self.usage["calls"] += 1
-        self.usage["input_tokens"] += int(usage.get("input_tokens", 0) or usage.get("prompt_tokens", 0) or 0)
-        self.usage["output_tokens"] += int(usage.get("output_tokens", 0) or usage.get("completion_tokens", 0) or 0)
-        await self.persist_agent(aid, usage)
-        return Action.model_validate(reply.structured_output)
+        if event.get("id"):
+            try: await self.remember_event(event)
+            except Exception as exc: print("memory capture failed:", type(exc).__name__, flush=True)
 
     async def persist_agent(self, aid: int, usage: dict[str, Any] | None = None):
         agent = self.agents.get(aid)
-        if not agent: return
-        state = json.loads(agent.state.model_dump_json())
+        state = json.loads(agent.state.model_dump_json()) if agent else {}
         await self.pool.execute("""INSERT INTO agent_states(animal_id,state,usage,updated_at) VALUES($1,$2::jsonb,$3::jsonb,now())
-          ON CONFLICT(animal_id) DO UPDATE SET state=EXCLUDED.state,usage=agent_states.usage||EXCLUDED.usage,updated_at=now()""", aid, state, (usage or {}))
+          ON CONFLICT(animal_id) DO UPDATE SET state=EXCLUDED.state,usage=agent_states.usage||EXCLUDED.usage,updated_at=now()""", aid, state, usage or {})
 
     async def write_event(self, actor_id: int | None, action: str, target_id: int | None = None, speech: str | None = None, delta: dict | None = None):
-        row = await self.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING *", actor_id, action, target_id, speech, (delta or {}))
+        row = await self.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING *", actor_id, action, target_id, speech, delta or {})
         event = dict(row); event["ts"] = event["ts"].isoformat()
         await self.publish(event)
         return event
 
-    async def tick(self):
+    async def remember_event(self, event: dict[str, Any]):
+        action = str(event.get("action") or "")
+        actor, target = event.get("actor_id"), event.get("target_id")
+        participants = [int(x) for x in {actor, target} if x is not None]
+        if action == "animal_born": participants = [r["id"] for r in await self.pool.fetch("SELECT id FROM animals")]
+        if not participants: return
+        names = {r["id"]: r["name"] for r in await self.pool.fetch("SELECT id,name FROM animals WHERE id=ANY($1::bigint[])", participants)}
+        delta = event.get("delta") or {}
+        visitor = str(delta.get("nickname") or "游客")
+        food = str(delta.get("foodLabel") or delta.get("foodId") or "食物")
+        if action in {"visitor_feed", "feed"}: text, importance = f"被{visitor}喂了{food}", 7
+        elif action in {"visitor_pet", "pet", "visitor_soothe"}: text, importance = f"被{visitor}温柔地抚摸了", 6
+        elif action.startswith("rating") or action == "visitor_rate": text, importance = "收到了游客的新评分", 6
+        elif action in {"play", "encounter_play"}: text, importance = "和伙伴玩了一会儿", 8
+        elif action in {"encounter_yield", "encounter_confront"}: text, importance = f"与另一只动物相遇并{('退让' if 'yield' in action else '短暂对峙')}", 8
+        elif action == "self_forage": text, importance = "在栖息地的采集点找到了一点食物", 3
+        elif action == "drink": text, importance = "去水边喝了水", 2
+        elif action in {"rest", "sleep"}: text, importance = "在熟悉的休息点安静休息", 1
+        elif action == "animal_born": text, importance = "注意到一位新伙伴来到园里", 6
+        else: return
+        for aid in participants:
+            other = target if aid == actor else actor
+            other_name = names.get(other, "伙伴")
+            personal = text.replace("伙伴", other_name).replace("另一只动物", other_name)
+            await self.pool.execute("""INSERT INTO animal_memories(animal_id,event_id,happened_at,importance,content,metadata)
+              VALUES($1,$2,COALESCE($3::timestamptz,now()),$4,$5,$6::jsonb) ON CONFLICT(animal_id,event_id) DO NOTHING""",
+              aid, event["id"], datetime.fromisoformat(event["ts"]) if isinstance(event.get("ts"), str) else event.get("ts"), importance, personal, {"action": action, "otherId": other})
+
+    async def generate_plan(self, aid: int, force: bool = False) -> dict[str, Any]:
+        today = local_now().date()
+        if not force:
+            existing = await self.pool.fetchrow("SELECT plan,source FROM daily_plans WHERE animal_id=$1 AND plan_date=$2", aid, today)
+            if existing: return {"plan": existing["plan"], "source": existing["source"]}
+        row = await self.pool.fetchrow("""SELECT a.name,a.species_label,a.habitat,p.traits_now,p.attrs_now,p.backstory,
+          COALESCE((SELECT jsonb_agg(x) FROM (SELECT content,importance,happened_at FROM animal_memories WHERE animal_id=a.id ORDER BY happened_at DESC LIMIT 6) x),'[]') memories
+          FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1""", aid)
+        if not row: return {"plan": [], "source": "rules"}
+        plan, source, usage = fallback_plan(dict(row["traits_now"])), "rules", {}
+        prompt = "为动物生成今天作息。结合性格、属性、栖息地和最近记忆。覆盖00:00-23:59，只用forage/drink/walk/social/rest/sleep。严格返回JSON：{plan:[{start:'HH:MM',end:'HH:MM',activity:'...',label:'简短中文'}]}，6到10段。"
+        try:
+            result, usage = await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps(dict(row),ensure_ascii=False,default=str)}], model_env="LLM_CHAT_MODEL")
+            candidate = result.get("plan")
+            if isinstance(candidate, list) and 6 <= len(candidate) <= 10 and all(x.get("activity") in ACTIVITY_LABELS for x in candidate):
+                plan, source = candidate, "llm"
+        except Exception: pass
+        await self.pool.execute("""INSERT INTO daily_plans(animal_id,plan_date,plan,source,usage) VALUES($1,$2,$3::jsonb,$4,$5::jsonb)
+          ON CONFLICT(animal_id,plan_date) DO UPDATE SET plan=EXCLUDED.plan,source=EXCLUDED.source,usage=EXCLUDED.usage,updated_at=now()""", aid, today, plan, source, usage)
+        return {"plan": plan, "source": source}
+
+    async def ensure_daily_plans(self):
+        ids = await self.pool.fetch("SELECT id FROM animals ORDER BY id")
+        for row in ids:
+            await self.generate_plan(row["id"])
+
+    async def run_daily_cognition(self):
+        await self.ensure_daily_plans()
+        ids = await self.pool.fetch("SELECT id FROM animals ORDER BY id")
+        for row in ids:
+            await self.reflect(row["id"])
+
+    async def reflect(self, aid: int, force: bool = False) -> dict[str, Any]:
+        today = local_now().date()
+        if not force:
+            old = await self.pool.fetchrow("SELECT * FROM animal_reflections WHERE animal_id=$1 AND reflection_date=$2", aid, today)
+            if old: return dict(old)
+        animal = await self.pool.fetchrow("SELECT a.name,p.traits_now,p.backstory FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1", aid)
+        memories = await self.pool.fetch("SELECT content,importance,metadata,happened_at FROM animal_memories WHERE animal_id=$1 AND happened_at>=now()-interval '24 hours' ORDER BY happened_at DESC LIMIT 20", aid)
+        rels = await self.pool.fetch("""SELECT r.*,a.name other_name,a.id other_id FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.last_interaction_at DESC NULLS LAST LIMIT 6""", aid)
+        thought, target_id, impression, affinity_delta, mood_delta, source, usage = "今天很平静，想按自己的节奏探索园子。", None, "", 0.0, 0.0, "rules", {}
+        if memories:
+            thought = f"最近{memories[0]['content']}，心里还留着一点感觉。"
+        prompt = "根据动物近24小时记忆做一次反思。返回JSON：thought(1-2句最近心情/想法), target_id(印象变化对象id或null), impression(一句印象或空), affinity_delta(-0.03到0.03), mood_delta(-2到2)。不要编造记忆。"
+        try:
+            payload = {"animal": dict(animal) if animal else {}, "memories": [dict(x) for x in memories], "relationships": [dict(x) for x in rels]}
+            result, usage = await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False,default=str)}], model_env="LLM_CHAT_MODEL")
+            thought = str(result.get("thought") or thought)[:300]
+            valid_targets = {r["other_id"] for r in rels}; candidate = result.get("target_id")
+            target_id = int(candidate) if candidate and int(candidate) in valid_targets else None
+            impression = str(result.get("impression") or "")[:300]
+            affinity_delta = clamp(float(result.get("affinity_delta", 0)), -.03, .03) if target_id else 0
+            mood_delta = clamp(float(result.get("mood_delta", 0)), -2, 2)
+            source = "llm"
+        except Exception: pass
+        await self.pool.execute("""INSERT INTO animal_reflections(animal_id,reflection_date,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT(animal_id,reflection_date) DO NOTHING""", aid,today,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
         snapshot = await self.get_snapshot()
+        if str(aid) in snapshot:
+            state = snapshot[str(aid)].setdefault("state", {}); state["mood"] = clamp(float(state.get("mood",70))+mood_delta,0,100)
+            await self.save_snapshot(snapshot)
+        if target_id:
+            a,b=sorted((aid,target_id))
+            await self.pool.execute("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),summary=CASE WHEN $4='' THEN summary ELSE $4 END WHERE a_id=$1 AND b_id=$2",a,b,affinity_delta,impression)
+        return {"thought":thought,"source":source}
+
+    def current_activity(self, plan: list[dict[str, Any]]) -> str:
+        hm = local_now().strftime("%H:%M")
+        for item in plan:
+            if str(item.get("start","00:00")) <= hm <= str(item.get("end","23:59")):
+                return str(item.get("activity","walk"))
+        return "walk"
+
+    def destination(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int) -> tuple[dict[str,float], int|None]:
+        habitat = own.get("habitat", "林地"); points = HABITAT_POINTS.get(habitat, HABITAT_POINTS["林地"]); target_id = None
+        if activity == "forage": x,y=points["food"]
+        elif activity == "drink": x,y=points["water"]
+        elif activity in {"rest","sleep"}: x,y=points["rest"]
+        elif activity == "social":
+            peers=[(int(k),v) for k,v in snapshot.items() if int(k)!=aid and v.get("habitat")==habitat]
+            if peers: target_id,target=min(peers,key=lambda kv: math.dist((own["position"]["x"],own["position"]["y"]),(kv[1]["position"]["x"],kv[1]["position"]["y"]))); x,y=target["position"]["x"],target["position"]["y"]
+            else: activity="walk"; x,y=self.random_point(habitat)
+        else: x,y=self.random_point(habitat)
+        return {"x":float(x)+random.uniform(-2,2),"y":float(y)+random.uniform(-2,2)},target_id
+
+    def random_point(self, habitat: str) -> tuple[float,float]:
+        x1,x2,y1,y2=HABITAT_BOUNDS.get(habitat,HABITAT_BOUNDS["林地"]); return random.uniform(x1,x2),random.uniform(y1,y2)
+
+    async def complete_activity(self, aid: int, own: dict[str, Any], activity: str):
+        state=own.setdefault("state",{}); event_action=activity
+        if activity=="forage": state["satiety"]=clamp(float(state.get("satiety",75))+4,0,100); event_action="self_forage"
+        elif activity=="drink": state["mood"]=clamp(float(state.get("mood",70))+2,0,100)
+        elif activity in {"rest","sleep"}: state["energy"]=clamp(float(state.get("energy",80))+(7 if activity=="rest" else 12),0,100)
+        else: return
+        await self.write_event(aid,event_action,delta={"source":"autonomous","state":state})
+
+    async def process_encounters(self, snapshot: dict[str, Any]):
+        ids=sorted(int(k) for k in snapshot)
+        for i,aid in enumerate(ids):
+            for bid in ids[i+1:]:
+                wa,wb=snapshot[str(aid)],snapshot[str(bid)]
+                if wa.get("habitat")!=wb.get("habitat") or math.dist((wa["position"]["x"],wa["position"]["y"]),(wb["position"]["x"],wb["position"]["y"]))>5: continue
+                a,b=sorted((aid,bid)); rel=await self.pool.fetchrow("SELECT * FROM relationships WHERE a_id=$1 AND b_id=$2 AND (last_interaction_at IS NULL OR last_interaction_at<now()-interval '10 minutes')",a,b)
+                if not rel: continue
+                kind=str(rel["kind"]); affinity=float(rel["affinity"]); trust=float(rel["trust"])
+                if kind in {"亲近","玩伴"} or affinity>.25: interaction,icon,da,dt="encounter_play","❤️",.02,.015
+                elif kind=="敬畏": interaction,icon,da,dt="encounter_yield","↩️",.005,.005
+                elif kind in {"较劲","捕食本能"} or affinity<-.2: interaction,icon,da,dt="encounter_confront","💢",-.015,-.01
+                else: continue
+                for world in (wa,wb): world["interaction"]={"type":interaction,"icon":icon,"until":(datetime.now(timezone.utc).timestamp()+12)}; world["intentIcon"]=icon
+                if interaction=="encounter_yield":
+                    dx=wa["position"]["x"]-wb["position"]["x"] or 1; dy=wa["position"]["y"]-wb["position"]["y"] or 1; wa["destination"]={"x":clamp(wa["position"]["x"]+dx*2,2,98),"y":clamp(wa["position"]["y"]+dy*2,5,90)}
+                updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
+                await self.write_event(aid,interaction,bid,delta={"relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
+
+    async def tick(self):
+        snapshot=await self.get_snapshot(); today=local_now().date()
+        plans={r["animal_id"]:r["plan"] for r in await self.pool.fetch("SELECT animal_id,plan FROM daily_plans WHERE plan_date=$1",today)}
         for aid in list(self.agents):
-            if str(aid) not in snapshot: continue
-            own = snapshot[str(aid)]
-            state = own.setdefault("state", {})
-            state["satiety"] = clamp(float(state.get("satiety", 75)) - .5, 0, 100)
-            state["energy"] = clamp(float(state.get("energy", 80)) - .25, 0, 100)
-            state["vigilance"] = clamp(float(state.get("vigilance", 20)) - .5, 0, 100)
-            action = Action(action="sleep" if state["energy"] < 25 else random.choice(["move", "rest"]))
-            if self.budget_ok():
-                try: action = await self.decide(aid, snapshot)
-                except Exception: pass
-            own["action"] = action.action
-            if action.action == "move": own["position"] = {"x": random.randint(5, 95), "y": random.randint(5, 85)}
-            if action.action == "sleep": state["energy"] = clamp(state["energy"] + 12, 0, 100)
-            own["updated_at"] = datetime.now(timezone.utc).isoformat()
-            await self.write_event(aid, action.action, action.target_id, action.speech, {"state": state})
-        await self.save_snapshot(snapshot)
-        await self.snapshot_daily(snapshot)
+            own=snapshot.get(str(aid));
+            if not own: continue
+            state=own.setdefault("state",{}); state["satiety"]=clamp(float(state.get("satiety",75))-.35,0,100); state["energy"]=clamp(float(state.get("energy",80))-.2,0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
+            if own.get("interaction") and float(own["interaction"].get("until",0)) < datetime.now(timezone.utc).timestamp(): own.pop("interaction",None)
+            planned=self.current_activity(plans.get(aid) or fallback_plan())
+            activity="forage" if state["satiety"]<30 else "rest" if state["energy"]<20 else planned
+            if own.get("intent")!=activity or not own.get("destination"):
+                dest,target=self.destination(activity,own,snapshot,aid); own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"destination":dest,"targetId":target,"phase":"moving"})
+            if activity=="social" and own.get("targetId") and str(own["targetId"]) in snapshot:
+                t=snapshot[str(own["targetId"])]["position"]; own["destination"]={"x":t["x"],"y":t["y"]}
+            pos,dest=own.setdefault("position",{"x":50,"y":50}),own["destination"]; dx,dy=dest["x"]-pos["x"],dest["y"]-pos["y"]; distance=math.hypot(dx,dy)
+            if distance>2:
+                step=min(6,distance); pos["x"]+=dx/distance*step; pos["y"]+=dy/distance*step; own["action"]="move"; own["phase"]="moving"
+            else:
+                own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
+                last=own.get("completedIntentAt",{}); now_ts=datetime.now(timezone.utc).timestamp()
+                if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity); last[activity]=now_ts; own["completedIntentAt"]=last
+            own["updated_at"]=datetime.now(timezone.utc).isoformat()
+        await self.process_encounters(snapshot); await self.save_snapshot(snapshot); await self.snapshot_daily(snapshot)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
         async with self.pool.acquire() as conn:
             for key, world in snapshot.items():
-                p = await conn.fetchrow("SELECT traits_now,attrs_now FROM personas WHERE animal_id=$1", int(key))
-                if p: await conn.execute("""INSERT INTO attr_snapshots(animal_id,snapshot_date,state,traits_now,attrs_now) VALUES($1,current_date,$2::jsonb,$3::jsonb,$4::jsonb)
-                  ON CONFLICT(animal_id,snapshot_date) DO UPDATE SET state=EXCLUDED.state,traits_now=EXCLUDED.traits_now,attrs_now=EXCLUDED.attrs_now""", int(key), world.get("state", {}), dict(p["traits_now"]), dict(p["attrs_now"]))
+                p=await conn.fetchrow("SELECT traits_now,attrs_now FROM personas WHERE animal_id=$1",int(key))
+                if p: await conn.execute("""INSERT INTO attr_snapshots(animal_id,snapshot_date,state,traits_now,attrs_now) VALUES($1,(now() AT TIME ZONE 'Asia/Shanghai')::date,$2::jsonb,$3::jsonb,$4::jsonb)
+                  ON CONFLICT(animal_id,snapshot_date) DO UPDATE SET state=EXCLUDED.state,traits_now=EXCLUDED.traits_now,attrs_now=EXCLUDED.attrs_now""",int(key),world.get("state",{}),dict(p["traits_now"]),dict(p["attrs_now"]))
 
     async def loop(self):
         while not self.stop.is_set():
             try: await self.tick()
             except asyncio.CancelledError: raise
-            except Exception: pass
-            try: await asyncio.wait_for(self.stop.wait(), self.interval)
+            except Exception as exc: print("world tick failed:",type(exc).__name__,flush=True)
+            try: await asyncio.wait_for(self.stop.wait(),self.interval)
             except asyncio.TimeoutError: pass

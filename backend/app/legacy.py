@@ -319,7 +319,9 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
         else:
             await conn.execute("UPDATE devices SET rate_count=rate_count+1,five_star_count=five_star_count+$2,tasks=$3,keeper_points=keeper_points+3 WHERE device_id=$1", device_id, 1 if stars == 5 else 0, tasks)
         await _add_board(conn, str(body.get("nickname") or ""), 3)
+        event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,'visitor_rate',$1,$2::jsonb) RETURNING *", animal_id, {"stars": stars, "nickname": str(body.get("nickname") or "游客")})
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", animal_id)
+    payload = dict(event); payload["ts"] = payload["ts"].isoformat(); await request.app.state.harness.publish(payload)
     return {"animal": _camel_animal(animal, device_id, user["id"] if user else None)}
 
 

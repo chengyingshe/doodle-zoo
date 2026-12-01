@@ -190,6 +190,7 @@ export default function App() {
   const lastMoveRef = useRef<Record<number, number>>({})
   const eatingUntilRef = useRef<Record<number, number>>({})
   const actionRef = useRef<Record<number, string>>({})
+  const [intents, setIntents] = useState<Record<number, { icon: string; label: string; interaction?: string }>>({})
   const [speech, setSpeech] = useState<Record<number, string>>({})
 
   const customFriends = useCallback(() => {
@@ -215,6 +216,23 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh, user])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
+  const syncWorld = useCallback(async () => {
+    try {
+      const data = await api.worldSnapshot()
+      const next: Record<number, { icon: string; label: string; interaction?: string }> = {}
+      for (const [rawId, world] of Object.entries(data.animals || {})) {
+        const id = Number(rawId), position = world.position
+        if (position) {
+          const p = posRef.current[id] || (posRef.current[id] = { x: Number(position.x), y: Number(position.y), tx: Number(position.x), ty: Number(position.y), scaredUntil: 0, sleeping: false, jumping: false, dir: 1 })
+          p.x = Number(position.x); p.y = Number(position.y); p.tx = Number(world.destination?.x ?? p.x); p.ty = Number(world.destination?.y ?? p.y)
+        }
+        actionRef.current[id] = String(world.action || 'rest')
+        next[id] = { icon: String(world.intentIcon || '🐾'), label: String(world.intentLabel || world.intent || '散步'), interaction: world.interaction?.icon }
+      }
+      setIntents(next); setTick(t => t + 1)
+    } catch { /* keep last world snapshot */ }
+  }, [])
+  useEffect(() => { syncWorld(); const t=setInterval(syncWorld, 5000); return ()=>clearInterval(t) }, [syncWorld])
   const hasGuestAnimal = animals.some(a => a.isMine && a.guestCreated)
   useEffect(() => {
     if (!hasGuestAnimal || user) return
@@ -293,7 +311,7 @@ export default function App() {
     const f = a.frames
     if (!f) return a.imageUrl
     const now = Date.now()
-    if (f.eat && ((eatingUntilRef.current[a.id] || 0) > now || (actionRef.current[a.id] || '').includes('feed'))) return f.eat
+    if (f.eat && ((eatingUntilRef.current[a.id] || 0) > now || ['eat','self_forage'].includes(actionRef.current[a.id] || '') || (actionRef.current[a.id] || '').includes('feed'))) return f.eat
     if (f.sleep && (phase === 'night' || actionRef.current[a.id] === 'sleep')) return f.sleep
     if ((f.walk1 || f.walk2) && movingRef.current[a.id]) {
       return tick % 2 === 0 ? (f.walk1 || (f.walk2 as string)) : (f.walk2 || (f.walk1 as string))
@@ -363,6 +381,9 @@ export default function App() {
           if (!p) {
             p = posRef.current[a.id] = { x: 10 + Math.random() * 70, y: 10 + Math.random() * 55, tx: 50, ty: 30, scaredUntil: 0, sleeping: false, jumping: false, dir: 1 }
           }
+        // Server intent snapshots own autonomous animals; keep the legacy local
+        // wanderer only as an offline fallback until the first snapshot arrives.
+        if (intents[a.id]) { movingRef.current[a.id] = actionRef.current[a.id] === 'move'; continue }
         // Plants stay rooted; at night all currently supported species sleep.
         if (a.customKind === 'plant' || phase === 'night') { movingRef.current[a.id] = false; continue }
         // random new target
@@ -418,7 +439,7 @@ export default function App() {
         else if (!collidesAt(p.x, ny, a.id, shown, sw, sh)) { p.y = ny }
         p.dir = dx >= 0 ? 1 : -1
       }
-      separatePositions(shown, sw, sh)
+      separatePositions(shown.filter(a => !intents[a.id]), sw, sh)
       // track movement for action frames: walking vs idle/sleeping
       for (const a of shown) {
         const p = posRef.current[a.id]
@@ -436,7 +457,7 @@ export default function App() {
       setTick((t) => t + 1)
     }, 700)
     return () => clearInterval(t)
-  }, [animals, deviceId, nickname, customFriends, phase])
+  }, [animals, deviceId, nickname, customFriends, phase, intents])
 
   // ---- keyboard control ----
   useEffect(() => {
@@ -694,7 +715,7 @@ export default function App() {
             </div>
             <ZooMap animals={animals} sources={stateData?.sources || {}} mapSources={MAP_SOURCES} sourcePositions={SOURCE_POSITIONS}
               positions={posRef} phase={phase} time={zooTime.time} flashHabitat={flashHabitat} flash={flash} birthId={birthId}
-              controlled={controlled} speech={speech} frameFor={frameFor} onAnimal={onAnimalClick} onCollect={collect}
+              controlled={controlled} speech={speech} intents={intents} frameFor={frameFor} onAnimal={onAnimalClick} onCollect={collect}
               habitatRef={(name,node)=>{habitatRefs.current[name]=node}} feedStation={<aside className="feed-station" aria-label="饲料站">
                 <img src={scene('decor-feed-station.png')} alt=""/><strong>饲料站</strong><div>{FEED_STATION_SOURCES.map(source=>{const stock=stateData?.sources?.[source.id]?.stock??0;return <button key={source.id} className={stock<1?'empty-source':''} onClick={()=>collect(source)}>{source.emoji}<b>×{stock}</b></button>})}</div>
               </aside>}/>

@@ -5,7 +5,12 @@ export default function RelationshipGraph({ focusId, onAnimal }: { focusId?: num
   const [data, setData] = useState<any>({ nodes: [], edges: [] })
   const [selectedEdge, setSelectedEdge] = useState<any>(null)
   const [selectedNode, setSelectedNode] = useState<number | null>(focusId || null)
-  useEffect(() => { api.graph().then(setData).catch(() => {}) }, [])
+  useEffect(() => {
+    const load=()=>api.graph().then(setData).catch(()=>{})
+    load(); const es=new EventSource('/api/world/stream')
+    es.onmessage=e=>{try{const event=JSON.parse(e.data);if(String(event.action||'').startsWith('encounter_'))load()}catch{/* reconnect automatically */}}
+    return()=>es.close()
+  }, [])
   useEffect(() => { if (focusId) setSelectedNode(focusId) }, [focusId])
   const nodeMap = useMemo(() => new Map<number, any>(data.nodes.map((x:any)=>[x.id,x])), [data])
   const edges = selectedNode ? data.edges.filter((e:any)=>e.a_id===selectedNode||e.b_id===selectedNode) : data.edges

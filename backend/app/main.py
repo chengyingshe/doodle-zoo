@@ -57,6 +57,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(app.state.harness.loop())
     scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
     scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
+    scheduler.add_job(app.state.harness.run_daily_cognition, "cron", hour=5, minute=0, id="daily-animal-cognition", max_instances=1, coalesce=True)
     scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
     scheduler.start()
     app.state.scheduler = scheduler
@@ -238,6 +239,8 @@ async def analyze(background: BackgroundTasks, image: UploadFile = File(...), na
             await conn.execute("INSERT INTO birth_jobs(animal_id,analysis_status,usage) VALUES($1,'complete',$2::jsonb)", animal_id, {"analysis": usage})
     snap = await app.state.harness.get_snapshot(); snap[str(animal_id)] = state_default(result["habitat"]); await app.state.harness.save_snapshot(snap)
     await app.state.harness.add_agent({"id":animal_id,"name":chosen,"rendered_prompt":prompt,"traits_base":result["traits"],"attrs_base":result["attrs"],"backstory":result["backstory"],"voice":result["voice"]})
+    await app.state.harness.generate_plan(animal_id)
+    await app.state.harness.write_event(animal_id, "animal_born", delta={"habitat": result["habitat"]})
     background.add_task(complete_birth, animal_id)
     return {"animalId": animal_id, "name": chosen, **result, "admitted": True, "birth": {"analysis":"complete","frames":"pending","relationships":"pending"}}
 
@@ -293,6 +296,11 @@ async def birth(aid:int):
 @app.post("/api/animals/{aid}/frames/retry")
 async def retry_frames(aid:int, background:BackgroundTasks):
     background.add_task(generate_frames,aid); return {"queued":True,"animalId":aid}
+
+
+@app.get("/api/world/snapshot")
+async def world_snapshot():
+    return {"animals": await app.state.harness.get_snapshot(), "serverTime": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/world/stream")
@@ -369,8 +377,10 @@ async def mind_data(aid:int):
     p=await app.state.pool.fetchrow("SELECT a.id,a.name,a.species,a.species_label,a.habitat,a.image_url,p.* FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1",aid)
     if not p: raise HTTPException(404,"找不到这只动物")
     rels=await app.state.pool.fetch("""SELECT r.*,a.id other_id,a.name other_name FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.affinity DESC""",aid)
-    memories=await app.state.pool.fetch("SELECT id,ts,actor_id,action,target_id,speech FROM world_events WHERE actor_id=$1 OR target_id=$1 ORDER BY ts DESC LIMIT 10",aid)
-    return {"animal":{"id":p["id"],"name":p["name"],"species":p["species"],"speciesLabel":p["species_label"],"habitat":p["habitat"],"imageUrl":p["image_url"]},"traits":p["traits_base"],"attrs":p["attrs_base"],"diet":p["diet"],"backstory":p["backstory"],"voice":p["voice"],"keeperComment":p["keeper_comment"],"relationships":[dict(x) for x in rels],"recentMemories":[dict(x) for x in memories]}
+    memories=await app.state.pool.fetch("SELECT id,happened_at AS ts,importance,content,metadata FROM animal_memories WHERE animal_id=$1 ORDER BY happened_at DESC LIMIT 5",aid)
+    reflection=await app.state.pool.fetchrow("SELECT thought,target_id,impression,reflection_date FROM animal_reflections WHERE animal_id=$1 ORDER BY reflection_date DESC LIMIT 1",aid)
+    plan=await app.state.pool.fetchrow("SELECT plan,source,plan_date FROM daily_plans WHERE animal_id=$1 AND plan_date=(now() AT TIME ZONE 'Asia/Shanghai')::date",aid)
+    return {"animal":{"id":p["id"],"name":p["name"],"species":p["species"],"speciesLabel":p["species_label"],"habitat":p["habitat"],"imageUrl":p["image_url"]},"traits":p["traits_base"],"attrs":p["attrs_base"],"diet":p["diet"],"backstory":p["backstory"],"voice":p["voice"],"keeperComment":p["keeper_comment"],"relationships":[dict(x) for x in rels],"recentMemories":[dict(x) for x in memories],"reflection":dict(reflection) if reflection else None,"todayPlan":dict(plan) if plan else None}
 
 
 @app.get("/api/animals/{aid}/mind")
