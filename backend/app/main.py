@@ -1,5 +1,4 @@
 import asyncio
-import hmac
 import json
 import os
 import uuid
@@ -10,7 +9,7 @@ from typing import Any
 import asyncpg
 import redis.asyncio as redis
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -19,8 +18,10 @@ from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, TRAITS, analyze_
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
+from .auth import (AuthError, auth_error_handler, get_current_admin, router as auth_router,
+                   seed_admin)
 
-REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL", "LLM_VISION_MODEL", "IMAGE_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL", "REDIS_URL", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET", "ADMIN_TOKEN")
+REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL", "LLM_VISION_MODEL", "IMAGE_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL", "REDIS_URL", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET", "JWT_SECRET", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_USERNAME")
 RELATIONSHIP_MAJOR_EVENTS = {"chase_caught", "chase_escape", "conflict", "befriend", "predation", "捕食", "结交", "冲突"}
 
 
@@ -45,6 +46,8 @@ async def lifespan(app: FastAPI):
                         sql = sql.replace("ON CONFLICT (id) DO UPDATE SET next_id = 1, next_custom_id = 1;", "ON CONFLICT (id) DO NOTHING;")
                     await conn.execute(sql)
     app.state.redis = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    await seed_admin(app.state.pool)
+    app.state.delete_animal = delete_animal
     app.state.harness = AnimalHarness(app.state.pool, app.state.redis)
     app.state.legacy_review_handler = legacy_review
     app.state.legacy_admit_handler = legacy_admit
@@ -53,6 +56,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(app.state.harness.loop())
     scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
     scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
+    scheduler.add_job(cleanup_ephemeral_animals, "interval", minutes=1, id="ephemeral-animal-cleanup", max_instances=1, coalesce=True)
     scheduler.start()
     app.state.scheduler = scheduler
     try: yield
@@ -64,19 +68,13 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Doodle Zoo API", version="2.0.0", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST"], allow_headers=["*"])
+app.add_exception_handler(AuthError, auth_error_handler)
+app.include_router(auth_router)
+app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
 
 @app.get("/health")
 async def health(): return {"status": "ok"}
-
-
-async def require_admin(x_admin_token: str | None = Header(None)):
-    expected = os.environ["ADMIN_TOKEN"]
-    if not x_admin_token:
-        raise HTTPException(401, "需要管理密钥")
-    if not hmac.compare_digest(x_admin_token, expected):
-        raise HTTPException(403, "管理密钥不正确")
 
 
 class VisitIn(BaseModel):
@@ -113,7 +111,7 @@ async def public_visit_stats():
     return await _public_visit_stats()
 
 
-@app.get("/api/admin/analytics/stats", dependencies=[Depends(require_admin)])
+@app.get("/api/admin/analytics/stats", dependencies=[Depends(get_current_admin)])
 async def admin_visit_stats():
     stats = await _public_visit_stats()
     devices_total = await app.state.pool.fetchval("SELECT count(*) FROM devices")
@@ -344,6 +342,35 @@ async def apply_growth(aid:int,growth:dict,reason:str):
     return changes
 
 
+async def delete_animal(aid: int) -> bool:
+    row = await app.state.pool.fetchrow("SELECT image_key,frames FROM animals WHERE id=$1", aid)
+    if not row:
+        return False
+    keys = [row["image_key"]] + [url.rsplit("/", 1)[-1] if "/" in url else url for url in (row["frames"] or {}).values()]
+    from .core import minio_client
+    client = minio_client()
+    for key in filter(None, keys):
+        try:
+            await asyncio.to_thread(client.remove_object, os.environ["MINIO_BUCKET"], key)
+        except Exception:
+            pass
+    await app.state.pool.execute("DELETE FROM animals WHERE id=$1", aid)
+    snap = await app.state.harness.get_snapshot()
+    snap.pop(str(aid), None)
+    await app.state.harness.save_snapshot(snap)
+    await app.state.redis.publish("world:events", json.dumps({"type": "animal_removed", "animalId": aid}))
+    return True
+
+
+async def cleanup_ephemeral_animals():
+    rows = await app.state.pool.fetch("SELECT id FROM animals WHERE ephemeral AND last_heartbeat_at < now() - interval '10 minutes'")
+    for row in rows:
+        try:
+            await delete_animal(row["id"])
+        except Exception:
+            continue
+
+
 async def run_daily_regression():
     run_id = await app.state.pool.fetchval("INSERT INTO job_runs(job_name,status) VALUES('daily_growth_regression','running') RETURNING id")
     processed = changed = 0
@@ -407,17 +434,17 @@ async def rewrite_relationship_summary(aid:int,bid:int,kind:str,old_affinity:flo
     return True
 
 
-@app.post("/api/admin/settle/daily-regression", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/settle/daily-regression", dependencies=[Depends(get_current_admin)])
 async def manual_daily_regression():
     return {"settled": True, **await run_daily_regression()}
 
 
-@app.post("/api/admin/settle/environment/{aid}", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/settle/environment/{aid}", dependencies=[Depends(get_current_admin)])
 async def manual_environment(aid:int,kind:str="sunny"):
     await settle_environment(aid,kind); return {"settled":True,"kind":kind}
 
 
-@app.post("/api/admin/settle/pair/{aid}/{bid}", dependencies=[Depends(require_admin)])
+@app.post("/api/admin/settle/pair/{aid}/{bid}", dependencies=[Depends(get_current_admin)])
 async def manual_pair(aid:int,bid:int,kind:str="play"):
     rule=PAIR_RULES.get(kind)
     if not rule: raise HTTPException(400,"未知互动")
