@@ -22,6 +22,37 @@ export function isDarkTheme(pref: ThemePref): boolean {
   return pref === 'dark' || (pref === 'system' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches)
 }
 
+export interface VisitStats {
+  total_visits: number
+  today_visits: number
+}
+
+export async function trackVisit(path: string): Promise<VisitStats | null> {
+  const marker = `tracked:${path}`
+  if (sessionStorage.getItem(marker)) {
+    try {
+      const response = await fetch('/api/analytics/stats/public')
+      return response.ok ? await response.json() as VisitStats : null
+    } catch { return null }
+  }
+  sessionStorage.setItem(marker, '1')
+  const body = JSON.stringify({ visitor_id: getDeviceId(), path })
+  try {
+    const response = await fetch('/api/analytics/track', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    })
+    if (!response.ok) throw new Error(`访问统计失败 ${response.status}`)
+    return await response.json() as VisitStats
+  } catch {
+    try {
+      navigator.sendBeacon('/api/analytics/track', new Blob([body], { type: 'application/json' }))
+    } catch { /* analytics must never disrupt the app */ }
+    return null
+  }
+}
+
 async function call<T = any>(path: string, init?: RequestInit): Promise<T> {
   const headers = new Headers(init?.headers)
   if (init?.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')

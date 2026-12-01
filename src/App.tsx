@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import DrawPad from './DrawPad'
 import AnimalPanel from './AnimalPanel'
 import RelationshipGraph from './RelationshipGraph'
-import { api, getDeviceId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, type ThemePref, type BirthStatus } from './api'
+import { api, getDeviceId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, type VisitStats, type ThemePref, type BirthStatus } from './api'
 import {
   SPECIES, HABITATS, HABITAT_GROUND, HABITAT_TREE, PREDATORS, areFriends, isPreyOf,
   ACHIEVEMENTS, badgesFor, FOODS, FOOD_MAP, SUPPLEMENT_FOODS, dietFor, dietLabel, foodEffectFor,
@@ -100,6 +100,7 @@ export default function App() {
   const [stateData, setStateData] = useState<StateData | null>(null)
   const [habitat, setHabitat] = useState<string>('林地')
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname))
+  const [visitStats, setVisitStats] = useState<VisitStats | null>(null)
   useEffect(() => {
     const onPop = () => setView(viewFromPath(window.location.pathname))
     window.addEventListener('popstate', onPop)
@@ -108,6 +109,7 @@ export default function App() {
   useEffect(() => {
     const p = PATH_FOR_VIEW[view]
     if (window.location.pathname !== p) window.history.pushState(null, '', p)
+    trackVisit(p).then((stats) => { if (stats) setVisitStats(stats) })
   }, [view])
   const [panelId, setPanelId] = useState<number | null>(null)
   const [graphFocus, setGraphFocus] = useState<number | null>(null)
@@ -794,7 +796,10 @@ export default function App() {
 
       {panelId !== null && <AnimalPanel animalId={panelId} deviceId={deviceId} onClose={()=>setPanelId(null)} onGraph={(id)=>{setPanelId(null);setGraphFocus(id);setView('graph')}}/>}
       {toast && <div className="toast">{toast}</div>}
-      <footer>涂鸦动物园 · 画画、评分、喂食、一起玩 —— 你的动物会一直住在这里。</footer>
+      <footer>
+        <div>涂鸦动物园 · 画画、评分、喂食、一起玩 —— 你的动物会一直住在这里。</div>
+        {visitStats && <div className="visit-stats">总访问量 {visitStats.total_visits.toLocaleString()} · 今日访问 {visitStats.today_visits.toLocaleString()}</div>}
+      </footer>
     </div>
   )
 }
