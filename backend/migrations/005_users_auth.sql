@@ -20,6 +20,7 @@ CREATE TABLE IF NOT EXISTS users (
   achievements text[] NOT NULL DEFAULT '{}',
   tasks_date text NOT NULL DEFAULT '',
   tasks jsonb NOT NULL DEFAULT '{"feed":0,"rate":0,"play":0}'::jsonb,
+  tasks_claimed text[] NOT NULL DEFAULT '{}',
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
   CONSTRAINT users_role_check CHECK (role IN ('user', 'admin'))

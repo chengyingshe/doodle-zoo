@@ -12,13 +12,7 @@ from typing import Any
 import asyncpg
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
-try:
-    from .auth import get_current_user_optional, user_public
-except ImportError:
-    async def get_current_user_optional():
-        return None
-    def user_public(user):
-        return dict(user) if user else None
+from .auth import get_current_user_optional, user_public
 
 router = APIRouter(prefix="/api", tags=["legacy"])
 
@@ -142,9 +136,8 @@ async def _user_state(conn: asyncpg.Connection, user_id: int, *, lock: bool = Fa
     data = dict(row)
     today = datetime.now(timezone.utc).date().isoformat()
     if data["tasks_date"] != today:
-        data["tasks_date"], data["tasks"] = today, {"feed": 0, "rate": 0, "play": 0}
-        await conn.execute("UPDATE users SET tasks_date=$2,tasks=$3,updated_at=now() WHERE id=$1", user_id, today, data["tasks"])
-    data["tasks_claimed"] = []
+        data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "play": 0}, []
+        await conn.execute("UPDATE users SET tasks_date=$2,tasks=$3,tasks_claimed=$4,updated_at=now() WHERE id=$1", user_id, today, data["tasks"], data["tasks_claimed"])
     return data
 
 
@@ -216,7 +209,7 @@ async def legacy_state_post(request: Request, body: dict[str, Any] = Body(...), 
             inventory[food] = inventory.get(food, 0) + 1
         claimed.append(task["id"])
         if user:
-            await conn.execute("UPDATE users SET inventory=$2,updated_at=now() WHERE id=$1", user["id"], inventory)
+            await conn.execute("UPDATE users SET inventory=$2,tasks_claimed=$3,updated_at=now() WHERE id=$1", user["id"], inventory, claimed)
         else:
             await conn.execute("UPDATE devices SET inventory=$2,tasks_claimed=$3 WHERE device_id=$1", str(device_id), inventory, claimed)
     return {"inventory": inventory, "apples": inventory.get("apple", 0), "claimed": task["id"]}

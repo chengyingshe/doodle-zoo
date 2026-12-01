@@ -132,6 +132,10 @@ def user_out(user: dict, linked: list[str] | None = None) -> dict:
             "linked_providers": linked or [], "created_at": user["created_at"]}
 
 
+# Compatibility name used by the legacy state router.
+user_public = user_out
+
+
 def auth_response(user: dict) -> dict:
     return {"access_token": create_token(user), "refresh_token": create_token(user, True), "user": user_out(user)}
 
