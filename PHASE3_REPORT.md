@@ -49,7 +49,7 @@
 
 ## 6. Git
 
-- 本期提交 SHA：5371701（报告补写 SHA 后以最终提交 SHA 为准）。
+- 前端实现提交 SHA：ee09307；本报告补记提交的最终 SHA 见交付消息与 `git log -1`。
 - 推送目标：`git@github.com:chengyingshe/doodle-zoo.git main`。
 
 PHASE3 DONE
