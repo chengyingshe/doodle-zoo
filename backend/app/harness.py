@@ -136,6 +136,15 @@ class AnimalHarness:
             await self.pool.execute("""INSERT INTO animal_memories(animal_id,event_id,happened_at,importance,content,metadata)
               VALUES($1,$2,COALESCE($3::timestamptz,now()),$4,$5,$6::jsonb) ON CONFLICT(animal_id,event_id) DO NOTHING""",
               aid, event["id"], datetime.fromisoformat(event["ts"]) if isinstance(event.get("ts"), str) else event.get("ts"), importance, personal, {"action": action, "otherId": other})
+            if importance >= 5:
+                # A significant memory can arrive after the daily fallback reflection. Replace
+                # that stale fallback deterministically, without spending another LLM call.
+                await self.pool.execute("""UPDATE animal_reflections SET
+                  thought=$3, source='rules'
+                  WHERE animal_id=$1 AND reflection_date=$2
+                    AND (thought LIKE '%没有留下可供反思的新记忆%'
+                      OR thought='今天很平静，想按自己的节奏探索园子。')""",
+                  aid, local_now().date(), f"最近{personal}，心里还留着一点感觉。")
 
     async def generate_plan(self, aid: int, force: bool = False) -> dict[str, Any]:
         today = local_now().date()
@@ -173,7 +182,15 @@ class AnimalHarness:
         today = local_now().date()
         if not force:
             old = await self.pool.fetchrow("SELECT * FROM animal_reflections WHERE animal_id=$1 AND reflection_date=$2", aid, today)
-            if old: return dict(old)
+            if old:
+                fallback = "没有留下可供反思的新记忆" in old["thought"] or old["thought"] == "今天很平静，想按自己的节奏探索园子。"
+                if fallback:
+                    memory = await self.pool.fetchrow("SELECT content FROM animal_memories WHERE animal_id=$1 AND importance>=5 ORDER BY happened_at DESC LIMIT 1", aid)
+                    if memory:
+                        thought = f"最近{memory['content']}，心里还留着一点感觉。"
+                        await self.pool.execute("UPDATE animal_reflections SET thought=$3 WHERE animal_id=$1 AND reflection_date=$2", aid, today, thought)
+                        return {**dict(old), "thought": thought}
+                return dict(old)
         animal = await self.pool.fetchrow("SELECT a.name,p.traits_now,p.backstory FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1", aid)
         memories = await self.pool.fetch("SELECT content,importance,metadata,happened_at FROM animal_memories WHERE animal_id=$1 AND happened_at>=now()-interval '24 hours' ORDER BY happened_at DESC LIMIT 20", aid)
         rels = await self.pool.fetch("""SELECT r.*,a.name other_name,a.id other_id FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.last_interaction_at DESC NULLS LAST LIMIT 6""", aid)

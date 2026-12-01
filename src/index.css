@@ -109,15 +109,16 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin: 20px 
 .phase-dawn .map-atmosphere { background:rgba(255,179,95,.15); }
 .phase-day .map-atmosphere { background:transparent; }
 .phase-dusk .map-atmosphere { background:rgba(211,81,24,.24); }
-.phase-night .map-atmosphere { background:rgba(10,25,75,.48); }
+.phase-night .map-atmosphere { background:linear-gradient(180deg,rgba(4,12,48,.72),rgba(8,20,65,.64) 55%,rgba(3,10,40,.7)); }
 .map-zone { position:absolute; z-index:10; pointer-events:none; }
 .map-zone > * { pointer-events:auto; }
 .map-zone.flash { animation:habitatFlash 1s ease 3; }
 .map-night-effects { position:absolute; inset:0; z-index:9; pointer-events:none; }
-.map-stars { position:absolute; inset:0; background-image:radial-gradient(2px 2px at 8% 10%,#fff,transparent),radial-gradient(1px 1px at 20% 23%,#fff,transparent),radial-gradient(2px 2px at 38% 8%,#ffe8a3,transparent),radial-gradient(1px 1px at 53% 19%,#fff,transparent),radial-gradient(2px 2px at 68% 7%,#fff,transparent),radial-gradient(1px 1px at 84% 22%,#fff,transparent),radial-gradient(2px 2px at 95% 12%,#fff,transparent); animation:twinkle 3s ease-in-out infinite; }
+.map-stars { position:absolute; inset:0; opacity:.95; filter:drop-shadow(0 0 2px #bfdbfe); background-image:radial-gradient(3px 3px at 8% 10%,#fff 35%,transparent 65%),radial-gradient(2px 2px at 20% 23%,#fff 35%,transparent 70%),radial-gradient(3px 3px at 38% 8%,#ffe8a3 35%,transparent 65%),radial-gradient(2px 2px at 53% 19%,#fff 35%,transparent 70%),radial-gradient(3px 3px at 68% 7%,#fff 35%,transparent 65%),radial-gradient(2px 2px at 84% 22%,#fff 35%,transparent 70%),radial-gradient(3px 3px at 95% 12%,#fff 35%,transparent 65%),radial-gradient(2px 2px at 13% 39%,#dbeafe 35%,transparent 70%),radial-gradient(2px 2px at 45% 34%,#fff 35%,transparent 70%),radial-gradient(2px 2px at 76% 41%,#ffe8a3 35%,transparent 70%); animation:mapTwinkle 3s ease-in-out infinite; }
 .map-night-effects i { position:absolute; width:6px; height:6px; border-radius:50%; background:#d9f99d; box-shadow:0 0 9px 3px #bef264; animation:fireflyFloat 5s ease-in-out infinite,twinkle 1.5s ease-in-out infinite; }
 @keyframes fireflyFloat { 50% { transform:translate(18px,-16px); } }
-.map-clock { position:absolute; z-index:90; left:1.5%; top:2%; display:grid; grid-template-columns:auto auto; gap:0 5px; align-items:center; padding:6px 10px; border:3px solid #5b351c; border-radius:3px; background:#c98c45; color:#2b190e; box-shadow:3px 3px 0 rgba(31,20,10,.55); font-family:monospace; pointer-events:none; }
+@keyframes mapTwinkle { 0%,100% { opacity:.72; } 50% { opacity:1; } }
+.map-clock { position:absolute; z-index:90; left:50%; top:2%; transform:translateX(-50%); display:grid; grid-template-columns:auto auto; gap:0 5px; align-items:center; padding:6px 10px; border:3px solid #5b351c; border-radius:3px; background:#c98c45; color:#2b190e; box-shadow:3px 3px 0 rgba(31,20,10,.55); font-family:monospace; pointer-events:none; }
 .map-clock span { grid-row:1/3; }.map-clock b,.map-clock time { line-height:1.1; font-size:11px; }
 .map-controls { position:absolute; z-index:100; right:10px; bottom:10px; display:flex; flex-direction:column; gap:5px; }
 .map-controls button { width:38px; height:38px; border:2px solid #fff4c6; border-radius:8px; background:rgba(61,45,28,.9); color:#fff; font-size:22px; font-weight:bold; cursor:pointer; box-shadow:0 2px 5px #0007; }

@@ -391,7 +391,7 @@ async def mind(aid:int): return await mind_data(aid)
 async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, user=Depends(get_current_user_optional)):
     pub=await mind_data(aid)
     owner=await app.state.pool.fetchrow("SELECT device_id,owner_user_id,guest_created,guest_released,guest_session_id FROM animals WHERE id=$1",aid)
-    is_owner = bool(owner and ((user and owner["owner_user_id"] == user["id"]) or (owner["guest_created"] and not owner["guest_released"] and guestSessionId and owner["guest_session_id"] == guestSessionId)))
+    is_owner = bool(owner and ((user and owner["owner_user_id"] == user["id"]) or (owner["guest_created"] and not owner["guest_released"] and ((guestSessionId and owner["guest_session_id"] == guestSessionId) or (deviceId and owner["device_id"] == deviceId)))))
     if not is_owner: return {"access":"public",**pub}
     p=await app.state.pool.fetchrow("SELECT traits_base,traits_now,attrs_base,attrs_now FROM personas WHERE animal_id=$1",aid)
     snap=await app.state.harness.get_snapshot(); yesterday=await app.state.pool.fetchrow("SELECT state FROM attr_snapshots WHERE animal_id=$1 AND snapshot_date<current_date ORDER BY snapshot_date DESC LIMIT 1",aid)

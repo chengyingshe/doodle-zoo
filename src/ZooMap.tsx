@@ -67,32 +67,45 @@ export default function ZooMap(props: Props) {
     setView(clamp(scale, px - (px - old.x) * scale / old.scale, py - (py - old.y) * scale / old.scale))
   }
   const reset = () => setView({ scale: 1, x: 0, y: 0 })
+  const beginDrag = (node: HTMLDivElement) => {
+    const g = gesture.current
+    if (g.moved) return
+    g.moved = true
+    setDragging(true)
+    for (const id of pointers.current.keys()) {
+      try { node.setPointerCapture(id) } catch { /* pointer may already have ended */ }
+    }
+  }
   const onPointerDown = (e: React.PointerEvent) => {
-    e.currentTarget.setPointerCapture(e.pointerId)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const pts = [...pointers.current.values()]
     const g = gesture.current
     g.moved = false; g.baseX = viewRef.current.x; g.baseY = viewRef.current.y; g.scale = viewRef.current.scale
-    if (pts.length === 1) { g.startX = pts[0].x; g.startY = pts[0].y; setDragging(true) }
-    else { g.distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y); setDragging(true) }
+    if (pts.length === 1) { g.startX = pts[0].x; g.startY = pts[0].y }
+    else { g.distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) }
   }
-  const onPointerMove = (e: React.PointerEvent) => {
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!pointers.current.has(e.pointerId)) return
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     const pts = [...pointers.current.values()], g = gesture.current
     if (pts.length === 1) {
       const dx = pts[0].x - g.startX, dy = pts[0].y - g.startY
-      if (Math.hypot(dx, dy) > 5) g.moved = true
+      if (!g.moved && Math.hypot(dx, dy) <= 5) return
+      beginDrag(e.currentTarget)
       setView(clamp(g.scale, g.baseX + dx, g.baseY + dy))
     } else {
       const distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
-      if (Math.abs(distance - g.distance) > 5) g.moved = true
+      if (!g.moved && Math.abs(distance - g.distance) <= 5) return
+      beginDrag(e.currentTarget)
       const box = viewport.current!.getBoundingClientRect(), cx = (pts[0].x + pts[1].x) / 2 - box.left, cy = (pts[0].y + pts[1].y) / 2 - box.top
       const scale = Math.max(1, Math.min(3, g.scale * distance / Math.max(1, g.distance)))
       setView(clamp(scale, cx - (cx - g.baseX) * scale / g.scale, cy - (cy - g.baseY) * scale / g.scale))
     }
   }
-  const onPointerUp = (e: React.PointerEvent) => { pointers.current.delete(e.pointerId); if (!pointers.current.size) setDragging(false) }
+  const onPointerUp = (e: React.PointerEvent) => {
+    pointers.current.delete(e.pointerId)
+    if (!pointers.current.size) setDragging(false)
+  }
   const ordered = useMemo(() => [...props.animals].sort((a, b) => {
     const ar = ZONE_RECTS[a.habitat], br = ZONE_RECTS[b.habitat]
     return (ar?.y || 0) + (props.positions.current[a.id]?.y || 0) * (ar?.h || 0) / 100 - ((br?.y || 0) + (props.positions.current[b.id]?.y || 0) * (br?.h || 0) / 100)
