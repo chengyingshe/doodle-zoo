@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import DrawPad from './DrawPad'
 import AnimalPanel from './AnimalPanel'
 import RelationshipGraph from './RelationshipGraph'
-import { api, getDeviceId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, type VisitStats, type ThemePref, type BirthStatus } from './api'
+import { api, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus } from './api'
+import { AdminLogin, AdminPage, LoginModal, OAuthCallback, PrivacyPage, ProfilePage, logout } from './AuthUI'
 import {
   SPECIES, HABITATS, HABITAT_GROUND, HABITAT_TREE, PREDATORS, areFriends, isPreyOf,
   ACHIEVEMENTS, badgesFor, FOODS, FOOD_MAP, SUPPLEMENT_FOODS, dietFor, dietLabel, foodEffectFor,
@@ -81,9 +82,9 @@ function StageDecor({ habitat, dark }: { habitat: string; dark: boolean }) {
   )
 }
 
-type View = 'zoo' | 'map' | 'draw' | 'mine' | 'graph'
-const PATH_FOR_VIEW: Record<View, string> = { zoo: '/', map: '/map', draw: '/draw', mine: '/mine', graph: '/graph' }
-const VIEW_FOR_PATH: Record<string, View> = { '/': 'zoo', '/map': 'map', '/draw': 'draw', '/mine': 'mine', '/graph': 'graph' }
+type View = 'zoo' | 'map' | 'draw' | 'mine' | 'graph' | 'profile' | 'admin' | 'admin-login' | 'privacy' | 'oauth-github' | 'oauth-google'
+const PATH_FOR_VIEW: Record<View, string> = { zoo: '/', map: '/map', draw: '/draw', mine: '/mine', graph: '/graph', profile: '/profile', admin: '/admin', 'admin-login': '/admin/login', privacy: '/privacy', 'oauth-github': '/auth/github/callback', 'oauth-google': '/auth/google/callback' }
+const VIEW_FOR_PATH: Record<string, View> = Object.fromEntries(Object.entries(PATH_FOR_VIEW).map(([view,path])=>[path,view])) as Record<string,View>
 function viewFromPath(path: string): View {
   const clean = path.replace(/\/+$/, '') || '/'
   return VIEW_FOR_PATH[clean] ?? 'zoo'
@@ -91,6 +92,11 @@ function viewFromPath(path: string): View {
 
 export default function App() {
   const [deviceId] = useState(getDeviceId)
+  const [user, setUser] = useState<User | null>(null)
+  const [showLogin, setShowLogin] = useState(() => window.location.pathname === '/login')
+  const [loginMessage, setLoginMessage] = useState('')
+  const [accountOpen, setAccountOpen] = useState(false)
+  const accountRef = useRef<HTMLDivElement>(null)
   const [nickname, setNick] = useState(getNickname())
   const [animals, setAnimals] = useState<Animal[]>([])
   const [customSpecies, setCustomSpecies] = useState<CustomSpecies[]>([])
@@ -102,7 +108,19 @@ export default function App() {
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname))
   const [visitStats, setVisitStats] = useState<VisitStats | null>(null)
   useEffect(() => {
-    const onPop = () => setView(viewFromPath(window.location.pathname))
+    if (getAccessToken()) authApi.me().then(u => { setUser(u); setNick(u.nickname) }).catch(() => setUser(null))
+    const authChange = () => { if (!getAccessToken()) setUser(null) }
+    window.addEventListener('zoo-auth-change', authChange)
+    return () => window.removeEventListener('zoo-auth-change', authChange)
+  }, [])
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (accountRef.current && !accountRef.current.contains(e.target as Node)) setAccountOpen(false) }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAccountOpen(false) }
+    document.addEventListener('mousedown', close); document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc) }
+  }, [])
+  useEffect(() => {
+    const onPop = () => { setView(viewFromPath(window.location.pathname)); setShowLogin(window.location.pathname === '/login') }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -174,8 +192,17 @@ export default function App() {
     } catch { /* ignore */ }
   }, [deviceId])
 
-  useEffect(() => { refresh() }, [refresh])
+  useEffect(() => { refresh() }, [refresh, user])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
+  const hasGuestAnimal = animals.some(a => a.isMine && a.ephemeral)
+  useEffect(() => {
+    if (!hasGuestAnimal || user) return
+    api.heartbeat().catch(() => {})
+    const t = setInterval(() => api.heartbeat().catch(() => {}), 30000)
+    const end = () => navigator.sendBeacon('/api/guest/session-end', new Blob([JSON.stringify({ guestSessionId: getGuestSessionId() })], { type: 'application/json' }))
+    window.addEventListener('beforeunload', end)
+    return () => { clearInterval(t); window.removeEventListener('beforeunload', end) }
+  }, [hasGuestAnimal, user])
   useEffect(() => {
     const es = new EventSource('/api/world/stream')
     es.onopen = () => setSseStatus('live')
@@ -192,6 +219,7 @@ export default function App() {
           if (event.action === 'feed' || event.action === 'visitor_feed' || event.action === 'settle_feed_main') eatingUntilRef.current[id] = Date.now() + 6000
         }
         if (event.speech) setBroadcast(`园区现场：${event.speech}`)
+        if (event.type === 'animal_removed') { const removed=Number(event.animalId); setAnimals(old=>old.filter(a=>a.id!==removed)); refresh() }
         if (event.action?.startsWith('settle_') || event.action?.startsWith('visitor_')) refresh()
         setTick((t) => t + 1)
       } catch { /* EventSource reconnects automatically */ }
@@ -422,8 +450,9 @@ export default function App() {
       setBirthId(result.animalId); setBirthName(result.name); setBirthHabitat(result.habitat)
       setBirthStatus({ animal_id: result.animalId, analysis_status: result.birth.analysis, frames_status: result.birth.frames, relationships_status: result.birth.relationships })
     } catch (e) {
-      setReviewErr(e instanceof Error ? e.message : '入园分析失败')
-      setDrawStep('info')
+      const message = e instanceof Error ? e.message : '入园分析失败'
+      setReviewErr(message); setDrawStep('info')
+      if (e instanceof ApiError && e.status === 403 && message.includes('游客')) { setLoginMessage(message); setShowLogin(true) }
     }
   }
 
@@ -507,6 +536,12 @@ export default function App() {
     } catch (e) { showToast(e instanceof Error ? e.message : '领取失败') }
   }
 
+  async function loggedIn(u: User) {
+    setUser(u); setNick(u.nickname); setNickname(u.nickname)
+    try { await api.adoptGuest(deviceId) } catch { /* adoption may legitimately find nothing */ }
+    await refresh()
+  }
+
   const shown = animals.filter((a) => a.habitat === habitat)
   const treeId = HABITAT_TREE[habitat]
   const treeStock = treeId && stateData?.sources ? stateData.sources['apple-tree']?.stock ?? 0 : 0
@@ -532,7 +567,8 @@ export default function App() {
           <button className="btn" onClick={() => setShowAch(!showAch)}>成就墙</button>
           <button className="btn" onClick={() => setShowBoard(!showBoard)}>饲养员榜</button>
           <button className="btn" onClick={cycleTheme} title="点一下切换：跟随系统 / 夜间 / 白天">{themeLabel}</button>
-          <label className="nick">我是 <input value={nickname} onChange={(e) => { setNick(e.target.value); setNickname(e.target.value) }} placeholder="访客" /></label>
+          {!user && <button className="btn primary" onClick={() => setShowLogin(true)}>登录</button>}
+          {user ? <div className="account-menu" ref={accountRef}><button className="account-trigger" onClick={()=>setAccountOpen(!accountOpen)}>{user.avatar_url||user.avatarUrl?<img src={user.avatar_url||user.avatarUrl||''} alt=""/>:<span>{user.nickname.slice(0,1)}</span>}<b>{user.nickname}</b></button>{accountOpen&&<div className="account-dropdown"><button onClick={()=>{setView('profile');setAccountOpen(false)}}>个人信息</button>{user.role==='admin'&&<button onClick={()=>{setView('admin');setAccountOpen(false)}}>管理后台</button>}<button onClick={logout}>退出登录</button></div>}</div> : <label className="nick">我是 <input value={nickname} onChange={(e) => { setNick(e.target.value); setNickname(e.target.value) }} placeholder="访客" /></label>}
         </div>
         {feedMode && (
           <div className="food-strip">
@@ -589,6 +625,13 @@ export default function App() {
         </section>
       )}
 
+      {view === 'profile' && <ProfilePage user={user} onUser={setUser} onAnimal={setPanelId}/>}
+      {view === 'admin-login' && <AdminLogin onSuccess={loggedIn}/>}
+      {view === 'admin' && <AdminPage user={user}/>}
+      {view === 'privacy' && <PrivacyPage/>}
+      {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
+      {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
+
       {view === 'map' && (
         <section className="panel mapview">
           <h2>园区地图 · 点一个区域跳过去</h2>
@@ -611,7 +654,7 @@ export default function App() {
         </section>
       )}
 
-      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{animals.filter(a=>a.isMine).length===0?<p>这台设备还没有画过动物。</p>:animals.filter(a=>a.isMine).map(a=><button className="my-animal" key={a.id} onClick={()=>setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name}</b><small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small></span><i>打开面板 →</i></button>)}</section>}
+      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&animals.some(a=>a.isMine&&a.ephemeral)&&<div className="guest-banner">这是游客动物，关闭页面后会消失，<button onClick={()=>setShowLogin(true)}>登录后可永久保存</button></div>}{animals.filter(a=>a.isMine).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有画过动物。'}</p>:animals.filter(a=>a.isMine).map(a=><button className="my-animal" key={a.id} onClick={()=>setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.ephemeral&&<em className="guest-tag">游客</em>}</b><small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small></span><i>打开面板 →</i></button>)}</section>}
 
       {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={(id)=>{const a=animals.find(x=>x.id===id);if(a)setSelected(a)}}/>}
 
@@ -682,7 +725,7 @@ export default function App() {
                   style={{ left: `${p.x}%`, top: `${p.y}%` }}
                   onClick={() => onAnimalClick(a)} title={`${a.name}（${a.speciesLabel}）`}>
                   <img src={frameFor(a)} alt={a.name} style={{ transform: `scaleX(${p.dir})` }} />
-                  <span className="aname">{isPlant ? '🌱 ' : ''}{a.name}{a.isCustom ? ' ✨自创' : ''}{a.specialApproval ? ' ★特批' : ''}</span>
+                  <span className="aname">{isPlant ? '🌱 ' : ''}{a.name}{a.ephemeral ? ' · 游客' : ''}{a.isCustom ? ' ✨自创' : ''}{a.specialApproval ? ' ★特批' : ''}</span>
                   {scared && !isPlant && <span className="badge scared">！受惊了</span>}
                   {hungry && <span className="badge hungry">{isPlant ? '💧渴了' : '🍎饿'}</span>}
                   {a.satiety >= 30 && !scared && <span className="mood">{a.level >= 2 ? '★' : ''}</span>}
@@ -795,9 +838,10 @@ export default function App() {
       )}
 
       {panelId !== null && <AnimalPanel animalId={panelId} deviceId={deviceId} onClose={()=>setPanelId(null)} onGraph={(id)=>{setPanelId(null);setGraphFocus(id);setView('graph')}}/>}
+      {showLogin && <LoginModal message={loginMessage} onClose={()=>{setShowLogin(false);setLoginMessage('');if(location.pathname==='/login')history.replaceState(null,'','/')}} onSuccess={loggedIn}/>}
       {toast && <div className="toast">{toast}</div>}
       <footer>
-        <div>涂鸦动物园 · 画画、评分、喂食、一起玩 —— 你的动物会一直住在这里。</div>
+        <div>涂鸦动物园 · 画画、评分、喂食、一起玩 · <a href="/privacy" onClick={e=>{e.preventDefault();setView('privacy')}}>隐私说明</a></div>
         {visitStats && <div className="visit-stats">总访问量 {visitStats.total_visits.toLocaleString()} · 今日访问 {visitStats.today_visits.toLocaleString()}</div>}
       </footer>
     </div>

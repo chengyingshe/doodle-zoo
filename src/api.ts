@@ -1,115 +1,97 @@
-export function getDeviceId(): string {
-  let id = localStorage.getItem('doodle-zoo-device')
-  if (!id) {
-    id = 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36)
-    localStorage.setItem('doodle-zoo-device', id)
-  }
+const ACCESS_KEY = 'zoo-access'
+const REFRESH_KEY = 'zoo-refresh'
+const GUEST_KEY = 'zoo-guest-session'
+
+export function getAccessToken() { return localStorage.getItem(ACCESS_KEY) }
+export function getRefreshToken() { return localStorage.getItem(REFRESH_KEY) }
+export function setTokens(access: string, refresh?: string) {
+  localStorage.setItem(ACCESS_KEY, access)
+  if (refresh) localStorage.setItem(REFRESH_KEY, refresh)
+  window.dispatchEvent(new Event('zoo-auth-change'))
+}
+export function clearTokens() {
+  localStorage.removeItem(ACCESS_KEY); localStorage.removeItem(REFRESH_KEY)
+  window.dispatchEvent(new Event('zoo-auth-change'))
+}
+export function getGuestSessionId(): string {
+  let id = sessionStorage.getItem(GUEST_KEY)
+  if (!id) { id = `guest-${crypto.randomUUID?.() || Math.random().toString(36).slice(2)}`; sessionStorage.setItem(GUEST_KEY, id) }
   return id
 }
 
-export function getNickname(): string {
-  return localStorage.getItem('doodle-zoo-nickname') || '访客'
+export function getDeviceId(): string {
+  let id = localStorage.getItem('doodle-zoo-device')
+  if (!id) { id = 'dev-' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); localStorage.setItem('doodle-zoo-device', id) }
+  return id
 }
+export function getNickname(): string { return localStorage.getItem('doodle-zoo-nickname') || '访客' }
 export function setNickname(n: string) { localStorage.setItem('doodle-zoo-nickname', n) }
-
 export type ThemePref = 'light' | 'dark' | 'system'
-export function getThemePref(): ThemePref {
-  const t = localStorage.getItem('doodle-zoo-theme')
-  return t === 'light' || t === 'dark' || t === 'system' ? t : 'system'
-}
+export function getThemePref(): ThemePref { const t = localStorage.getItem('doodle-zoo-theme'); return t === 'light' || t === 'dark' || t === 'system' ? t : 'system' }
 export function setThemePref(t: ThemePref) { localStorage.setItem('doodle-zoo-theme', t) }
-export function isDarkTheme(pref: ThemePref): boolean {
-  return pref === 'dark' || (pref === 'system' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches)
-}
+export function isDarkTheme(pref: ThemePref): boolean { return pref === 'dark' || (pref === 'system' && typeof window !== 'undefined' && window.matchMedia('(prefers-color-scheme: dark)').matches) }
 
-export interface VisitStats {
-  total_visits: number
-  today_visits: number
-}
+export interface User { id: number; email: string; nickname: string; avatar_url?: string | null; avatarUrl?: string | null; role: string; is_active?: boolean; has_password?: boolean; must_change_password?: boolean; linked?: string[] | Record<string, boolean> }
+export interface AuthResult { access_token: string; refresh_token: string; user: User; needs_email_binding?: false }
+export interface OAuthPending { needs_email_binding: true; pending_token: string; suggested_email?: string | null }
+export class ApiError extends Error { constructor(message: string, public status: number, public data: any) { super(message) } }
 
-export async function trackVisit(path: string): Promise<VisitStats | null> {
-  const marker = `tracked:${path}`
-  if (sessionStorage.getItem(marker)) {
-    try {
-      const response = await fetch('/api/analytics/stats/public')
-      return response.ok ? await response.json() as VisitStats : null
-    } catch { return null }
-  }
-  sessionStorage.setItem(marker, '1')
-  const body = JSON.stringify({ visitor_id: getDeviceId(), path })
-  try {
-    const response = await fetch('/api/analytics/track', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    })
-    if (!response.ok) throw new Error(`访问统计失败 ${response.status}`)
-    return await response.json() as VisitStats
-  } catch {
-    try {
-      navigator.sendBeacon('/api/analytics/track', new Blob([body], { type: 'application/json' }))
-    } catch { /* analytics must never disrupt the app */ }
-    return null
-  }
+let refreshPromise: Promise<boolean> | null = null
+async function refreshAccess(): Promise<boolean> {
+  const token = getRefreshToken(); if (!token) return false
+  if (!refreshPromise) refreshPromise = fetch('/api/v1/auth/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ refresh_token: token }) })
+    .then(async r => { if (!r.ok) return false; const d = await r.json(); setTokens(d.access_token, d.refresh_token); return true })
+    .catch(() => false).finally(() => { refreshPromise = null })
+  return refreshPromise
 }
-
-async function call<T = any>(path: string, init?: RequestInit): Promise<T> {
-  const headers = new Headers(init?.headers)
-  if (init?.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+export async function apiFetch<T = any>(path: string, init: RequestInit = {}, retry = true): Promise<T> {
+  const headers = new Headers(init.headers)
+  if (init.body && !(init.body instanceof FormData)) headers.set('Content-Type', 'application/json')
+  const token = getAccessToken(); if (token) headers.set('Authorization', `Bearer ${token}`)
   const res = await fetch(path, { ...init, headers })
+  if (res.status === 401 && retry && await refreshAccess()) return apiFetch<T>(path, init, false)
   const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.detail || data.error || `请求失败 ${res.status}`)
+  if (!res.ok) { if (res.status === 401) clearTokens(); throw new ApiError(data.error || data.detail || `请求失败 ${res.status}`, res.status, data) }
   return data as T
 }
 
-function dataUrlFile(dataUrl: string): File {
-  const [head, encoded] = dataUrl.split(',')
-  const mime = head.match(/data:([^;]+)/)?.[1] || 'image/png'
-  const raw = atob(encoded)
-  const bytes = new Uint8Array(raw.length)
-  for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i)
-  return new File([bytes], 'drawing.png', { type: mime })
+export interface VisitStats { total_visits: number; today_visits: number }
+export async function trackVisit(path: string): Promise<VisitStats | null> {
+  const marker = `tracked:${path}`
+  if (sessionStorage.getItem(marker)) { try { const r=await fetch('/api/analytics/stats/public'); return r.ok?await r.json():null } catch{return null} }
+  sessionStorage.setItem(marker,'1'); const body=JSON.stringify({visitor_id:getDeviceId(),path})
+  try { const r=await fetch('/api/analytics/track',{method:'POST',headers:{'Content-Type':'application/json'},body}); if(!r.ok)throw 0; return await r.json() }
+  catch { try { navigator.sendBeacon('/api/analytics/track',new Blob([body],{type:'application/json'})) } catch{} return null }
 }
-
-export interface BirthResponse {
-  animalId: number
-  name: string
-  habitat: string
-  species: string
-  species_label: string
-  birth: { analysis: string; frames: string; relationships: string }
+function dataUrlFile(dataUrl:string):File { const [head,encoded]=dataUrl.split(',');const raw=atob(encoded);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);return new File([bytes],'drawing.png',{type:head.match(/data:([^;]+)/)?.[1]||'image/png'}) }
+export interface BirthResponse { animalId:number;name:string;habitat:string;species:string;species_label:string;birth:{analysis:string;frames:string;relationships:string} }
+export interface BirthStatus { animal_id:number;analysis_status:string;frames_status:string;relationships_status:string;errors?:Record<string,unknown>;completed_at?:string|null }
+const guest = () => getGuestSessionId()
+export const authApi = {
+  me: () => apiFetch<User>('/api/v1/auth/me'), sendCode: (email:string) => apiFetch('/api/v1/auth/send-code',{method:'POST',body:JSON.stringify({email})}),
+  verifyCode: (email:string,code:string) => apiFetch<AuthResult>('/api/v1/auth/verify-code',{method:'POST',body:JSON.stringify({email,code})}),
+  emailLogin: (email:string,password:string) => apiFetch<AuthResult>('/api/v1/auth/email-login',{method:'POST',body:JSON.stringify({email,password})}),
+  changePassword: (old_password:string,new_password:string) => apiFetch('/api/v1/auth/change-password',{method:'POST',body:JSON.stringify({old_password,new_password})}),
+  resetPassword: (email:string,code:string,new_password:string) => apiFetch('/api/v1/auth/reset-password',{method:'POST',body:JSON.stringify({email,code,new_password})}),
+  profile: (nickname:string) => apiFetch<User>('/api/v1/auth/profile',{method:'PUT',body:JSON.stringify({nickname})}),
+  authorize: (provider:string,mode:'login'|'link') => apiFetch<{url:string}>(`/api/v1/auth/oauth/${provider}/authorize?mode=${mode}`),
+  callback: (provider:string,code:string,state:string) => apiFetch<AuthResult|OAuthPending>(`/api/v1/auth/oauth/${provider}/callback`,{method:'POST',body:JSON.stringify({code,state})}),
+  bindEmail: (pending_token:string,email:string,code:string) => apiFetch<AuthResult>('/api/v1/auth/oauth/bind-email',{method:'POST',body:JSON.stringify({pending_token,email,code})}),
+  linked: () => apiFetch<{provider:string;provider_email?:string}[]>('/api/v1/auth/oauth/linked'),
+  unlink: (provider:string) => apiFetch(`/api/v1/auth/oauth/linked/${provider}`,{method:'DELETE'}),
+  adminLogin: (username:string,password:string) => apiFetch<AuthResult>('/api/v1/auth/admin-login',{method:'POST',body:JSON.stringify({username,password})}),
 }
-export interface BirthStatus {
-  animal_id: number
-  analysis_status: string
-  frames_status: string
-  relationships_status: string
-  errors?: Record<string, unknown>
-  completed_at?: string | null
-}
-
+export function acceptAuth(result:AuthResult){ setTokens(result.access_token,result.refresh_token); return result.user }
 export const api = {
-  list: (deviceId: string) => call(`/api/listAnimals?deviceId=${encodeURIComponent(deviceId)}`),
-  state: (deviceId: string) => call(`/api/state?deviceId=${encodeURIComponent(deviceId)}`),
-  analyze: (imageData: string, name: string, randomName: boolean, deviceId: string, artistName: string) => {
-    const form = new FormData()
-    form.append('image', dataUrlFile(imageData))
-    form.append('name', name)
-    form.append('randomName', String(randomName))
-    form.append('deviceId', deviceId)
-    form.append('artistName', artistName || '访客')
-    return call<BirthResponse>('/api/animals/analyze', { method: 'POST', body: form })
-  },
-  birth: (animalId: number) => call<BirthStatus>(`/api/animals/${animalId}/birth`),
-  retryFrames: (animalId: number) => call(`/api/animals/${animalId}/frames/retry`, { method: 'POST' }),
-  panel: (animalId: number, deviceId: string) => call(`/api/animals/${animalId}/panel?deviceId=${encodeURIComponent(deviceId)}`),
-  graph: () => call('/api/world/graph'),
-  event: (animalId: number, action: 'feed' | 'pet' | 'soothe' | 'call', deviceId: string, nickname: string, foodId?: string) =>
-    call('/api/world/events', { method: 'POST', body: JSON.stringify({ animalId, action, deviceId, nickname, foodId }) }),
-  rate: (animalId: number, stars: number, deviceId: string, nickname: string) =>
-    call('/api/rateAnimal', { method: 'POST', body: JSON.stringify({ animalId, stars, deviceId, nickname }) }),
-  collectFood: (deviceId: string, sourceId: string) =>
-    call('/api/collectFood', { method: 'POST', body: JSON.stringify({ deviceId, sourceId }) }),
-  claimTask: (deviceId: string, claimTask: string) =>
-    call('/api/state', { method: 'POST', body: JSON.stringify({ deviceId, claimTask }) }),
+  list:(deviceId:string)=>apiFetch(`/api/listAnimals?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
+  state:(deviceId:string)=>apiFetch(`/api/state?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
+  analyze:(imageData:string,name:string,randomName:boolean,deviceId:string,artistName:string)=>{const f=new FormData();f.append('image',dataUrlFile(imageData));f.append('name',name);f.append('randomName',String(randomName));f.append('deviceId',deviceId);f.append('guestSessionId',guest());f.append('artistName',artistName||'访客');return apiFetch<BirthResponse>('/api/animals/analyze',{method:'POST',body:f})},
+  birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),retryFrames:(id:number)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST'}),
+  panel:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/panel?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),graph:()=>apiFetch('/api/world/graph'),
+  event:(animalId:number,action:'feed'|'pet'|'soothe'|'call',deviceId:string,nickname:string,foodId?:string)=>apiFetch('/api/world/events',{method:'POST',body:JSON.stringify({animalId,action,deviceId,nickname,foodId,guestSessionId:guest()})}),
+  rate:(animalId:number,stars:number,deviceId:string,nickname:string)=>apiFetch('/api/rateAnimal',{method:'POST',body:JSON.stringify({animalId,stars,deviceId,nickname,guestSessionId:guest()})}),
+  collectFood:(deviceId:string,sourceId:string)=>apiFetch('/api/collectFood',{method:'POST',body:JSON.stringify({deviceId,sourceId})}),claimTask:(deviceId:string,claimTask:string)=>apiFetch('/api/state',{method:'POST',body:JSON.stringify({deviceId,claimTask})}),
+  adoptGuest:(deviceId:string)=>apiFetch<{adoptedAnimalId:number|null}>('/api/animals/adopt-guest',{method:'POST',body:JSON.stringify({guestSessionId:guest(),deviceId})}),
+  heartbeat:()=>apiFetch('/api/guest/heartbeat',{method:'POST',body:JSON.stringify({guestSessionId:guest()})}),
 }
+export const adminApi={overview:()=>apiFetch('/api/v1/admin/overview'),users:(q='',page=1)=>apiFetch(`/api/v1/admin/users?q=${encodeURIComponent(q)}&page=${page}`),toggleUser:(id:number)=>apiFetch(`/api/v1/admin/users/${id}/toggle-active`,{method:'POST'}),animals:(page=1)=>apiFetch(`/api/v1/admin/animals?page=${page}`),deleteAnimal:(id:number)=>apiFetch(`/api/v1/admin/animals/${id}`,{method:'DELETE'}),stats:()=>apiFetch('/api/admin/analytics/stats')}
