@@ -81,6 +81,14 @@ function StageDecor({ habitat, dark }: { habitat: string; dark: boolean }) {
   )
 }
 
+type View = 'zoo' | 'map' | 'draw' | 'mine' | 'graph'
+const PATH_FOR_VIEW: Record<View, string> = { zoo: '/', map: '/map', draw: '/draw', mine: '/mine', graph: '/graph' }
+const VIEW_FOR_PATH: Record<string, View> = { '/': 'zoo', '/map': 'map', '/draw': 'draw', '/mine': 'mine', '/graph': 'graph' }
+function viewFromPath(path: string): View {
+  const clean = path.replace(/\/+$/, '') || '/'
+  return VIEW_FOR_PATH[clean] ?? 'zoo'
+}
+
 export default function App() {
   const [deviceId] = useState(getDeviceId)
   const [nickname, setNick] = useState(getNickname())
@@ -91,7 +99,16 @@ export default function App() {
   const [popular, setPopular] = useState<Animal[]>([])
   const [stateData, setStateData] = useState<StateData | null>(null)
   const [habitat, setHabitat] = useState<string>('林地')
-  const [view, setView] = useState<'zoo' | 'map' | 'draw' | 'mine' | 'graph'>('zoo')
+  const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname))
+  useEffect(() => {
+    const onPop = () => setView(viewFromPath(window.location.pathname))
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+  useEffect(() => {
+    const p = PATH_FOR_VIEW[view]
+    if (window.location.pathname !== p) window.history.pushState(null, '', p)
+  }, [view])
   const [panelId, setPanelId] = useState<number | null>(null)
   const [graphFocus, setGraphFocus] = useState<number | null>(null)
   const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'retrying'>('connecting')
