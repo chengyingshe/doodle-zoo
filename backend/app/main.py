@@ -18,8 +18,9 @@ from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, TRAITS, analyze_
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
-from .auth import (AuthError, auth_error_handler, get_current_admin, router as auth_router,
-                   seed_admin)
+from .lifecycle import cleanup_expired_guests, delete_animal
+from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
+                   get_current_user_optional, router as auth_router, seed_admin)
 
 REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL", "LLM_VISION_MODEL", "IMAGE_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL", "REDIS_URL", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET", "JWT_SECRET", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_USERNAME")
 RELATIONSHIP_MAJOR_EVENTS = {"chase_caught", "chase_escape", "conflict", "befriend", "predation", "捕食", "结交", "冲突"}
@@ -47,7 +48,7 @@ async def lifespan(app: FastAPI):
                     await conn.execute(sql)
     app.state.redis = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     await seed_admin(app.state.pool)
-    app.state.delete_animal = delete_animal
+    app.state.delete_animal = lambda aid: delete_animal(app, aid)
     app.state.harness = AnimalHarness(app.state.pool, app.state.redis)
     app.state.legacy_review_handler = legacy_review
     app.state.legacy_admit_handler = legacy_admit
@@ -56,7 +57,7 @@ async def lifespan(app: FastAPI):
     task = asyncio.create_task(app.state.harness.loop())
     scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
     scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
-    scheduler.add_job(cleanup_ephemeral_animals, "interval", minutes=1, id="ephemeral-animal-cleanup", max_instances=1, coalesce=True)
+    scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
     scheduler.start()
     app.state.scheduler = scheduler
     try: yield
@@ -111,6 +112,32 @@ async def public_visit_stats():
     return await _public_visit_stats()
 
 
+@app.get("/api/v1/admin/overview")
+async def admin_overview(admin=Depends(get_current_admin)):
+    row = await app.state.pool.fetchrow("""SELECT
+      (SELECT count(*) FROM users) users_total,
+      (SELECT count(*) FROM animals) animals_total,
+      (SELECT count(*) FROM users WHERE created_at>=current_date) today_users,
+      (SELECT count(*) FROM animals WHERE ephemeral=true) ephemeral_animals""")
+    return dict(row)
+
+
+@app.get("/api/v1/admin/animals")
+async def admin_animals(page: int = 1, page_size: int = 20, admin=Depends(get_current_admin)):
+    page, page_size = max(1, page), min(100, max(1, page_size))
+    total = await app.state.pool.fetchval("SELECT count(*) FROM animals")
+    rows = await app.state.pool.fetch("""SELECT a.*,u.email AS owner_email FROM animals a
+      LEFT JOIN users u ON u.id=a.owner_user_id ORDER BY a.created_at DESC LIMIT $1 OFFSET $2""", page_size, (page-1)*page_size)
+    return {"items": [public_animal(row) for row in rows], "total": total, "page": page, "pageSize": page_size}
+
+
+@app.delete("/api/v1/admin/animals/{aid}")
+async def admin_delete_animal(aid: int, admin=Depends(get_current_admin)):
+    if not await delete_animal(app, aid):
+        raise HTTPException(404, "找不到这只动物")
+    return {"deleted": True, "animalId": aid}
+
+
 @app.get("/api/admin/analytics/stats", dependencies=[Depends(get_current_admin)])
 async def admin_visit_stats():
     stats = await _public_visit_stats()
@@ -134,11 +161,13 @@ async def admin_visit_stats():
             "daily_trend": daily_trend, "top_pages": [dict(row) for row in top_rows]}
 
 
-def public_animal(row, device_id=None):
+def public_animal(row, device_id=None, user_id=None):
     d = dict(row); ratings = d.pop("ratings", {}) or {}; owner = d.pop("device_id", None)
     mapping = {"species_label":"speciesLabel","image_url":"imageUrl","artist_name":"artistName","special_approval":"specialApproval","created_at":"createdAt","last_fed_at":"lastFedAt","feed_count":"feedCount","play_count":"playCount","rating_avg":"ratingAvg","rating_count":"ratingCount","is_custom":"isCustom","custom_kind":"customKind","custom_description":"customDescription","custom_foods":"customFoods","custom_species_id":"customSpeciesId"}
     out = {mapping.get(k,k):v for k,v in d.items() if k not in {"attrs","traits","diet","image_key","satiety_updated_at"}}
-    out["myStars"] = ratings.get(device_id, 0) if device_id else 0; out["isMine"] = bool(device_id and owner == device_id)
+    owner_user_id = d.get("owner_user_id")
+    out["myStars"] = ratings.get(f"user:{user_id}", 0) if user_id else (ratings.get(device_id, 0) if device_id else 0)
+    out["isMine"] = bool((user_id and owner_user_id == user_id) or (device_id and owner == device_id))
     return out
 
 
@@ -161,7 +190,7 @@ async def legacy_admit(body: dict[str, Any]):
     from io import BytesIO
     data, content_type = await _data_url(str(body.get("imageData") or ""))
     upload = UploadFile(file=BytesIO(data), filename="drawing.png", headers={"content-type": content_type})
-    response = await analyze(BackgroundTasks(), upload, str(body.get("name") or ""), False, str(body.get("deviceId") or "legacy"), str(body.get("artistName") or "访客"))
+    response = await analyze(BackgroundTasks(), upload, str(body.get("name") or ""), False, str(body.get("deviceId") or "legacy"), str(body.get("artistName") or "访客"), str(body.get("guestSessionId") or "") or None, None)
     row = await app.state.pool.fetchrow("SELECT * FROM animals WHERE id=$1", response["animalId"])
     asyncio.create_task(complete_birth(response["animalId"]))
     return {"animal": public_animal(row, str(body.get("deviceId") or ""))}
@@ -179,7 +208,17 @@ async def legacy_frames(body: dict[str, Any]):
 
 
 @app.post("/api/animals/analyze")
-async def analyze(background: BackgroundTasks, image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客")):
+async def analyze(background: BackgroundTasks, image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), user=Depends(get_current_user_optional)):
+    user_id = user["id"] if user else None
+    if user and (not artistName or artistName == "访客"):
+        artistName = user.get("nickname") or "访客"
+    if not user:
+        exists = await app.state.pool.fetchval(
+            "SELECT 1 FROM animals WHERE ephemeral=true AND (device_id=$1 OR ($2::text IS NOT NULL AND guest_session_id=$2)) LIMIT 1",
+            deviceId, guestSessionId,
+        )
+        if exists:
+            raise HTTPException(403, "游客只能添加一只动物，登录后可以保存更多")
     data = await image.read()
     if not data or len(data) > 12*1024*1024: raise HTTPException(400, "图片为空或超过 12MB")
     chosen = random_name() if randomName or not (name or "").strip() else name.strip()
@@ -190,8 +229,8 @@ async def analyze(background: BackgroundTasks, image: UploadFile = File(...), na
     async with app.state.pool.acquire() as conn:
         async with conn.transaction():
             animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
-            await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,comment,diet,attrs,traits,image_key,satiety,satiety_updated_at)
-              VALUES($1,$2,$3,$4,$5,$6,$7,$8,'已入园',$9,$10,$11::jsonb,$12::jsonb,$13,75,now())""", animal_id, chosen, result["species"], result["species_label"], result["habitat"], public_url(key), artistName, deviceId, result["keeper_comment"], result["diet"], result["attrs"], result["traits"], key)
+            await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,comment,diet,attrs,traits,image_key,satiety,satiety_updated_at,owner_user_id,ephemeral,guest_session_id,last_heartbeat_at)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,'已入园',$9,$10,$11::jsonb,$12::jsonb,$13,75,now(),$14,$15,$16,CASE WHEN $15 THEN now() ELSE NULL END)""", animal_id, chosen, result["species"], result["species_label"], result["habitat"], public_url(key), artistName, deviceId, result["keeper_comment"], result["diet"], result["attrs"], result["traits"], key, user_id, not bool(user), guestSessionId)
             prompt = render_prompt(chosen, {"traits_base":result["traits"],"attrs_base":result["attrs"],**result})
             await conn.execute("""INSERT INTO personas(animal_id,diet,traits_base,traits_now,attrs_base,attrs_now,backstory,voice,keeper_comment,source_image_key,prompt_version,rendered_prompt)
               VALUES($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8,$9,$10,'v2.2',$11)""", animal_id,result["diet"],result["traits"],now_values(result["traits"]),result["attrs"],now_values(result["attrs"]),result["backstory"],result["voice"],result["keeper_comment"],key,prompt)
@@ -268,9 +307,52 @@ async def stream(request:Request):
     return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
 
+class GuestSessionIn(BaseModel):
+    guestSessionId: str
+
+
+class AdoptGuestIn(GuestSessionIn):
+    deviceId: str | None = None
+
+
+@app.post("/api/guest/heartbeat")
+async def guest_heartbeat(body: GuestSessionIn):
+    result = await app.state.pool.execute(
+        "UPDATE animals SET last_heartbeat_at=now() WHERE ephemeral=true AND guest_session_id=$1", body.guestSessionId
+    )
+    return {"updated": int(result.rsplit(" ", 1)[-1])}
+
+
+@app.post("/api/guest/session-end")
+async def guest_session_end(body: GuestSessionIn):
+    rows = await app.state.pool.fetch("SELECT id FROM animals WHERE ephemeral=true AND guest_session_id=$1", body.guestSessionId)
+    removed = 0
+    for row in rows:
+        removed += bool(await delete_animal(app, row["id"]))
+    return {"removed": removed}
+
+
+@app.post("/api/animals/adopt-guest")
+async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        animal = await conn.fetchrow("""UPDATE animals SET owner_user_id=$1,ephemeral=false,guest_session_id=NULL,last_heartbeat_at=NULL,
+          artist_name=COALESCE(NULLIF($2,''),artist_name) WHERE id=(SELECT id FROM animals WHERE ephemeral=true AND
+          (guest_session_id=$3 OR ($4::text IS NOT NULL AND device_id=$4)) ORDER BY created_at DESC LIMIT 1 FOR UPDATE)
+          RETURNING id""", user["id"], user.get("nickname", ""), body.guestSessionId, body.deviceId)
+        if body.deviceId:
+            fresh = await conn.fetchval("""SELECT keeper_points=0 AND feed_count=0 AND rate_count=0 AND five_star_count=0
+              AND pick_count=0 AND play_count=0 AND soothe_count=0 FROM users WHERE id=$1 FOR UPDATE""", user["id"])
+            if fresh:
+                await conn.execute("""UPDATE users u SET keeper_points=d.keeper_points,inventory=d.inventory,feed_count=d.feed_count,
+                  rate_count=d.rate_count,five_star_count=d.five_star_count,pick_count=d.pick_count,play_count=d.play_count,
+                  soothe_count=d.soothe_count,achievements=d.achievements,tasks_date=d.tasks_date,tasks=d.tasks,updated_at=now()
+                  FROM devices d WHERE u.id=$1 AND d.device_id=$2""", user["id"], body.deviceId)
+    return {"adoptedAnimalId": animal["id"] if animal else None}
+
+
 @app.get("/api/world/graph")
 async def graph():
-    nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url FROM animals ORDER BY id")
+    nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,ephemeral,owner_user_id AS \"ownerUserId\" FROM animals ORDER BY id")
     edges=await app.state.pool.fetch("SELECT a_id,b_id,kind,affinity,trust,summary,last_interaction_at FROM relationships ORDER BY a_id,b_id")
     return {"nodes":[dict(x) for x in nodes],"edges":[dict(x) for x in edges]}
 
@@ -288,9 +370,11 @@ async def mind(aid:int): return await mind_data(aid)
 
 
 @app.get("/api/animals/{aid}/panel")
-async def panel(aid:int,deviceId:str=Query(...)):
-    pub=await mind_data(aid); owner=await app.state.pool.fetchval("SELECT device_id FROM animals WHERE id=$1",aid)
-    if not owner or owner!=deviceId: return {"access":"public",**pub}
+async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, user=Depends(get_current_user_optional)):
+    pub=await mind_data(aid)
+    owner=await app.state.pool.fetchrow("SELECT device_id,owner_user_id,ephemeral,guest_session_id FROM animals WHERE id=$1",aid)
+    is_owner = bool(owner and ((user and owner["owner_user_id"] == user["id"]) or (owner["ephemeral"] and guestSessionId and owner["guest_session_id"] == guestSessionId)))
+    if not is_owner: return {"access":"public",**pub}
     p=await app.state.pool.fetchrow("SELECT traits_base,traits_now,attrs_base,attrs_now FROM personas WHERE animal_id=$1",aid)
     snap=await app.state.harness.get_snapshot(); yesterday=await app.state.pool.fetchrow("SELECT state FROM attr_snapshots WHERE animal_id=$1 AND snapshot_date<current_date ORDER BY snapshot_date DESC LIMIT 1",aid)
     events=await app.state.pool.fetch("SELECT * FROM world_events WHERE actor_id=$1 OR target_id=$1 ORDER BY ts DESC LIMIT 20",aid)
@@ -340,35 +424,6 @@ async def apply_growth(aid:int,growth:dict,reason:str):
             allowed=max(0,cap-float(used)); new=clamp(old+clamp(float(delta),-allowed,allowed),max(0,b-band),min(10,b+band)); now[key]=round(new,3); changes.setdefault(group,{})[key]={"from":old,"to":new,"reason":reason}
         await app.state.pool.execute(f"UPDATE personas SET {group}_now=$2::jsonb,updated_at=now() WHERE animal_id=$1",aid,now)
     return changes
-
-
-async def delete_animal(aid: int) -> bool:
-    row = await app.state.pool.fetchrow("SELECT image_key,frames FROM animals WHERE id=$1", aid)
-    if not row:
-        return False
-    keys = [row["image_key"]] + [url.rsplit("/", 1)[-1] if "/" in url else url for url in (row["frames"] or {}).values()]
-    from .core import minio_client
-    client = minio_client()
-    for key in filter(None, keys):
-        try:
-            await asyncio.to_thread(client.remove_object, os.environ["MINIO_BUCKET"], key)
-        except Exception:
-            pass
-    await app.state.pool.execute("DELETE FROM animals WHERE id=$1", aid)
-    snap = await app.state.harness.get_snapshot()
-    snap.pop(str(aid), None)
-    await app.state.harness.save_snapshot(snap)
-    await app.state.redis.publish("world:events", json.dumps({"type": "animal_removed", "animalId": aid}))
-    return True
-
-
-async def cleanup_ephemeral_animals():
-    rows = await app.state.pool.fetch("SELECT id FROM animals WHERE ephemeral AND last_heartbeat_at < now() - interval '10 minutes'")
-    for row in rows:
-        try:
-            await delete_animal(row["id"])
-        except Exception:
-            continue
 
 
 async def run_daily_regression():
