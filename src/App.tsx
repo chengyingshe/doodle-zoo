@@ -23,10 +23,7 @@ const BROADCASTS = [
   '园长：晚上园区会亮起灯，萤火虫也会出来，记得来看看夜景呀！',
 ]
 
-const BLOB = 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/'
-// Transparent decor (v2): ?v=2 busts the browser cache after the 2026-11-30
-// background-removal re-upload, so visitors never see the old opaque rectangles.
-const scene = (name: string) => `${BLOB}${name}?v=2`
+const scene = (name: string) => `/img/zoo-images/scenes/${name}`
 
 /** Lightweight CSS/emoji stage dressing per habitat (transform-only animations, mobile-safe). */
 function StageDecor({ habitat, dark }: { habitat: string; dark: boolean }) {
@@ -552,7 +549,7 @@ export default function App() {
         {recentArtists.length > 0 && (
           <div className="artists">最近来过的画师：{recentArtists.join('、')}</div>
         )}
-        <div className="broadcast"><img src={`${BLOB}keeper-portrait.png`} alt="园长" /><span>{broadcast}</span></div>
+        <div className="broadcast"><img src={`/img/zoo-images/scenes/keeper-portrait.png`} alt="园长" /><span>{broadcast}</span></div>
       </header>
 
       {showTasks && stateData && (
@@ -597,7 +594,7 @@ export default function App() {
         <section className="panel mapview">
           <h2>园区地图 · 点一个区域跳过去</h2>
           <div className="mapwrap">
-            <img src={`${BLOB}park-map.png`} alt="园区全景地图" />
+            <img src={`/img/zoo-images/scenes/park-map.png`} alt="园区全景地图" />
             {HABITATS.map((h, i) => (
               <button key={h} className="mapbtn" style={{ left: `${8 + (i % 3) * 32}%`, top: `${12 + Math.floor(i / 3) * 38}%` }}
                 onClick={() => { setHabitat(h); setView('zoo'); setFlash(Date.now()) }}>{h}</button>
@@ -684,7 +681,7 @@ export default function App() {
           {drawStep === 'reviewing' && <p>园长正在认真看画……（最多等 60 秒）</p>}
           {drawStep === 'result' && review && (
             <div className="review-card">
-              <img src={`${BLOB}keeper-portrait.png`} alt="园长" className="keeper" />
+              <img src={`/img/zoo-images/scenes/keeper-portrait.png`} alt="园长" className="keeper" />
               <h3>园长打分：{review.score} 分{review.passed ? ' · 通过！' : ' · 还差一点'}</h3>
               <p><b>{review.verdict}</b></p>
               <p>{review.comment}</p>

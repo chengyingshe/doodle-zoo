@@ -1,0 +1,353 @@
+"""Compatibility routes for the pre-migration Vercel API.
+
+PostgreSQL is the source of truth.  Visitor interactions are accepted and
+recorded as world events; the world harness performs dynamic-state changes.
+"""
+from __future__ import annotations
+
+import asyncio
+from datetime import date, datetime, timezone
+from typing import Any
+
+import asyncpg
+from fastapi import APIRouter, Body, HTTPException, Query, Request
+
+router = APIRouter(prefix="/api", tags=["legacy"])
+
+FOODS = [
+    {"id": "meat", "label": "肉", "emoji": "🍖"}, {"id": "fish", "label": "鱼", "emoji": "🐟"},
+    {"id": "bone", "label": "肉骨头", "emoji": "🦴"}, {"id": "carrot", "label": "胡萝卜", "emoji": "🥕"},
+    {"id": "grass", "label": "青草", "emoji": "🌱"}, {"id": "leaf", "label": "树叶", "emoji": "🍃"},
+    {"id": "berry", "label": "浆果", "emoji": "🫐"}, {"id": "banana", "label": "香蕉", "emoji": "🍌"},
+    {"id": "bamboo", "label": "竹子", "emoji": "🎋"}, {"id": "veg", "label": "青菜", "emoji": "🥬"},
+    {"id": "watergrass", "label": "水草", "emoji": "🌿"}, {"id": "nut", "label": "坚果", "emoji": "🌰"},
+    {"id": "seed", "label": "种子", "emoji": "🌾"}, {"id": "bug", "label": "虫子", "emoji": "🐛"},
+    {"id": "apple", "label": "苹果", "emoji": "🍎"}, {"id": "honey", "label": "蜂蜜", "emoji": "🍯"},
+]
+FOOD_LABEL = {item["id"]: item["label"] for item in FOODS}
+DIETS = {
+    "lion": ["meat"], "tiger": ["meat"], "cat": ["fish"], "penguin": ["fish"],
+    "rabbit": ["carrot", "grass"], "deer": ["leaf", "berry"], "zebra": ["grass"],
+    "elephant": ["banana", "leaf"], "giraffe": ["leaf"], "kangaroo": ["grass"],
+    "hippo": ["watergrass"], "panda": ["bamboo"], "turtle": ["veg"], "dog": ["bone"],
+    "monkey": ["banana"], "fox": ["meat", "berry"], "squirrel": ["nut"],
+    "raccoon": ["berry", "fish"], "peacock": ["seed", "berry"], "bird": ["bug", "seed"],
+}
+SUPPLEMENTS = {"apple": ["rabbit", "deer", "monkey", "squirrel", "raccoon"], "honey": ["monkey", "squirrel", "raccoon"]}
+FOOD_SOURCES = [
+    {"id": "apple-tree", "label": "苹果树", "food": "apple", "emoji": "🍎", "habitats": ["林地", "草原", "雨林"]},
+    {"id": "carrot-patch", "label": "胡萝卜地", "food": "carrot", "emoji": "🥕", "habitats": ["林地", "草原"]},
+    {"id": "bamboo-grove", "label": "竹林", "food": "bamboo", "emoji": "🎋", "habitats": ["竹林"]},
+    {"id": "berry-bush", "label": "浆果丛", "food": "berry", "emoji": "🫐", "habitats": ["林地", "雨林"]},
+    {"id": "nut-tree", "label": "坚果树", "food": "nut", "emoji": "🌰", "habitats": ["林地"]},
+    {"id": "fish-pond", "label": "鱼塘", "food": "fish", "emoji": "🐟", "habitats": ["水池"]},
+    {"id": "banana-tree", "label": "香蕉树", "food": "banana", "emoji": "🍌", "habitats": ["雨林"]},
+    {"id": "grass-meadow", "label": "青草地", "food": "grass", "emoji": "🌱", "habitats": ["草原", "林地"]},
+    {"id": "leaf-tree", "label": "大树", "food": "leaf", "emoji": "🍃", "habitats": ["草原", "林地", "雨林"]},
+    {"id": "veg-patch", "label": "青菜地", "food": "veg", "emoji": "🥬", "habitats": ["水池", "草原"]},
+    {"id": "watergrass", "label": "水草丛", "food": "watergrass", "emoji": "🌿", "habitats": ["水池"]},
+    {"id": "seed-feeder", "label": "谷物槽", "food": "seed", "emoji": "🌾", "habitats": ["草原", "雨林"]},
+    {"id": "bug-log", "label": "朽木虫窝", "food": "bug", "emoji": "🐛", "habitats": ["林地", "雨林"]},
+    {"id": "feed-meat", "label": "饲料站·肉块", "food": "meat", "emoji": "🍖", "habitats": ["饲料站"]},
+    {"id": "feed-bone", "label": "饲料站·肉骨头", "food": "bone", "emoji": "🦴", "habitats": ["饲料站"]},
+    {"id": "feed-honey", "label": "饲料站·蜂蜜", "food": "honey", "emoji": "🍯", "habitats": ["饲料站"]},
+]
+SOURCE_MAP = {source["id"]: source for source in FOOD_SOURCES}
+TASKS = [
+    {"id": "feed", "label": "喂 3 只动物（喂对主食才算）", "target": 3},
+    {"id": "rate", "label": "给 2 只动物打分", "target": 2},
+    {"id": "play", "label": "让一对好友一起玩", "target": 1},
+]
+TREE_IDS = ("forest", "grassland", "rainforest")
+
+
+def _week_key(now: date | None = None) -> str:
+    d = now or datetime.now(timezone.utc).date()
+    year, week, _ = d.isocalendar()
+    return f"{year}-W{week:02d}"
+
+
+def _camel_animal(row: asyncpg.Record, device_id: str | None = None) -> dict[str, Any]:
+    data = dict(row)
+    owner = data.pop("device_id", None)
+    ratings = data.pop("ratings", None) or {}
+    updated = data.pop("satiety_updated_at", None)
+    satiety = data.get("satiety")
+    if satiety is not None and updated is not None:
+        satiety = max(0, int(satiety) - int((datetime.now(timezone.utc) - updated).total_seconds() // 120))
+    mapping = {
+        "species_label": "speciesLabel", "image_url": "imageUrl", "artist_name": "artistName",
+        "special_approval": "specialApproval", "created_at": "createdAt", "last_fed_at": "lastFedAt",
+        "feed_count": "feedCount", "play_count": "playCount", "rating_avg": "ratingAvg",
+        "rating_count": "ratingCount", "is_custom": "isCustom", "custom_kind": "customKind",
+        "custom_description": "customDescription", "custom_foods": "customFoods", "custom_species_id": "customSpeciesId",
+    }
+    hidden = {"attrs", "traits", "diet", "image_key"}
+    result = {mapping.get(k, k): v for k, v in data.items() if k not in hidden}
+    result["satiety"] = satiety
+    result["myStars"] = int(ratings.get(device_id, 0)) if device_id else 0
+    result["isMine"] = bool(device_id and owner == device_id)
+    return result
+
+
+async def _device(conn: asyncpg.Connection, device_id: str, *, lock: bool = False) -> dict[str, Any]:
+    await conn.execute("""INSERT INTO devices(device_id) VALUES($1) ON CONFLICT (device_id) DO NOTHING""", device_id)
+    suffix = " FOR UPDATE" if lock else ""
+    row = await conn.fetchrow("SELECT * FROM devices WHERE device_id=$1" + suffix, device_id)
+    assert row
+    data = dict(row)
+    today = datetime.now(timezone.utc).date().isoformat()
+    if data["tasks_date"] != today:
+        data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "play": 0}, []
+        await conn.execute("UPDATE devices SET tasks_date=$2,tasks=$3,tasks_claimed=$4 WHERE device_id=$1", device_id, today, data["tasks"], data["tasks_claimed"])
+    return data
+
+
+async def _add_board(conn: asyncpg.Connection, nickname: str | None, points: float) -> None:
+    if not nickname or points <= 0:
+        return
+    await conn.execute("""INSERT INTO keeper_board(nickname,points,week) VALUES($1,$2,$3)
+        ON CONFLICT(nickname,week) DO UPDATE SET points=keeper_board.points+EXCLUDED.points""", nickname[:20], int(points), _week_key())
+
+
+async def _ensure_and_refresh_sources(conn: asyncpg.Connection) -> None:
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    for source_id in SOURCE_MAP:
+        await conn.execute("INSERT INTO sources(id,stock,updated_at) VALUES($1,5,$2) ON CONFLICT(id) DO NOTHING", source_id, now_ms)
+    for tree_id in TREE_IDS:
+        await conn.execute("INSERT INTO trees(id,apples,updated_at) VALUES($1,5,$2) ON CONFLICT(id) DO NOTHING", tree_id, now_ms)
+    rows = await conn.fetch("SELECT id,stock,updated_at FROM sources FOR UPDATE")
+    for row in rows:
+        grown = max(0, (now_ms - int(row["updated_at"])) // 60000)
+        if grown:
+            await conn.execute("UPDATE sources SET stock=$2,updated_at=$3 WHERE id=$1", row["id"], min(5, row["stock"] + grown), now_ms)
+    apple = await conn.fetchval("SELECT stock FROM sources WHERE id='apple-tree'")
+    await conn.execute("UPDATE trees SET apples=$1", apple if apple is not None else 5)
+
+
+async def _state_payload(conn: asyncpg.Connection, device_id: str) -> dict[str, Any]:
+    dev = await _device(conn, device_id)
+    tasks = dev["tasks"] or {"feed": 0, "rate": 0, "play": 0}
+    claimed = dev["tasks_claimed"] or []
+    source_rows = await conn.fetch("SELECT id,stock FROM sources")
+    tree_rows = await conn.fetch("SELECT id,apples FROM trees")
+    return {
+        "apples": (dev["inventory"] or {}).get("apple", 0), "inventory": dev["inventory"] or {},
+        "tasks": [{**task, "progress": tasks.get(task["id"], 0), "claimed": task["id"] in claimed} for task in TASKS],
+        "achievements": dev["achievements"] or [], "newAchievements": [],
+        "trees": {r["id"]: {"apples": r["apples"]} for r in tree_rows},
+        "sources": {r["id"]: {"stock": r["stock"]} for r in source_rows},
+        "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
+    }
+
+
+@router.get("/listAnimals")
+async def list_animals(request: Request, deviceId: str | None = None) -> dict[str, Any]:
+    async with request.app.state.pool.acquire() as conn:
+        animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals ORDER BY created_at DESC")]
+        species_rows = await conn.fetch("SELECT * FROM custom_species ORDER BY created_at DESC")
+        board_rows = await conn.fetch("SELECT nickname,points FROM keeper_board WHERE week=$1 ORDER BY points DESC LIMIT 10", _week_key())
+    custom_species = [{
+        "id": r["id"], "label": r["label"], "description": r["description"], "kind": r["kind"],
+        "habitat": r["habitat"], "foods": r["foods"], "friendlyWith": r["friendly_with"],
+        "createdBy": r["created_by"], "createdAt": r["created_at"],
+    } for r in species_rows]
+    recent = list(dict.fromkeys(a.get("artistName") for a in animals if a.get("artistName")))[:8]
+    popular = sorted((a for a in animals if a["ratingCount"] >= 3 and a["ratingAvg"] is not None), key=lambda a: a["ratingAvg"], reverse=True)[:10]
+    return {"animals": animals, "customSpecies": custom_species, "recentArtists": recent,
+            "keeperBoard": [dict(r) for r in board_rows], "popular": popular}
+
+
+@router.get("/state")
+async def legacy_state_get(request: Request, deviceId: str = Query(...)) -> dict[str, Any]:
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        await _ensure_and_refresh_sources(conn)
+        return await _state_payload(conn, deviceId)
+
+
+@router.post("/state")
+async def legacy_state_post(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    device_id, claim = body.get("deviceId"), body.get("claimTask")
+    if not device_id:
+        raise HTTPException(400, "需要 deviceId")
+    task = next((t for t in TASKS if t["id"] == claim), None)
+    if not task:
+        raise HTTPException(400, "未知的任务")
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        dev = await _device(conn, str(device_id), lock=True)
+        progress = (dev["tasks"] or {}).get(task["id"], 0)
+        claimed = list(dev["tasks_claimed"] or [])
+        if task["id"] in claimed:
+            raise HTTPException(409, "今天已经领过这个任务的奖励了")
+        if progress < task["target"]:
+            raise HTTPException(409, "任务还没完成")
+        inventory = dict(dev["inventory"] or {})
+        for food in ("apple", "grass", "seed"):
+            inventory[food] = inventory.get(food, 0) + 1
+        claimed.append(task["id"])
+        await conn.execute("UPDATE devices SET inventory=$2,tasks_claimed=$3 WHERE device_id=$1", str(device_id), inventory, claimed)
+    return {"inventory": inventory, "apples": inventory.get("apple", 0), "claimed": task["id"]}
+
+
+@router.post("/interactAnimal")
+async def interact_animal(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    animal_id, action = body.get("animalId"), str(body.get("action", ""))
+    if not animal_id or action not in {"feed", "play", "soothe"}:
+        raise HTTPException(400, "action 须为 feed / play / soothe")
+    device_id = str(body["deviceId"]) if body.get("deviceId") else None
+    nickname = str(body.get("nickname") or "")
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1 FOR UPDATE", int(animal_id))
+        if not animal:
+            raise HTTPException(404, "找不到这只动物")
+        dev = await _device(conn, device_id, lock=True) if device_id else None
+        feed_effect: str | None = None
+        feed_food = ""
+        points = {"feed": 5, "play": 0, "soothe": 4}[action]
+        event_delta: dict[str, Any] = {"source": "visitor", "deviceId": device_id, "nickname": nickname}
+        if action == "feed":
+            if not dev:
+                raise HTTPException(400, "喂食需要 deviceId")
+            feed_food = str(body.get("foodId") or "apple")
+            if feed_food not in FOOD_LABEL:
+                raise HTTPException(400, "未知的食物")
+            inventory = dict(dev["inventory"] or {})
+            if inventory.get(feed_food, 0) < 1:
+                raise HTTPException(409, f"{FOOD_LABEL[feed_food]}不够啦，先去采集")
+            inventory[feed_food] -= 1
+            custom_foods = animal["custom_foods"]
+            mains = custom_foods if custom_foods else DIETS.get(animal["species"], [])
+            feed_effect = "main" if feed_food in mains else ("supplement" if not custom_foods and animal["species"] in SUPPLEMENTS.get(feed_food, []) else "wrong")
+            points = 5 if feed_effect == "main" else 3 if feed_effect == "supplement" else 2
+            tasks = dict(dev["tasks"] or {})
+            if feed_effect == "main":
+                tasks["feed"] = tasks.get("feed", 0) + 1
+            await conn.execute("UPDATE devices SET inventory=$2,feed_count=feed_count+1,tasks=$3,keeper_points=keeper_points+$4 WHERE device_id=$1", device_id, inventory, tasks, points)
+            await conn.execute("UPDATE animals SET feed_count=feed_count+1 WHERE id=$1", int(animal_id))
+            event_delta.update({"foodId": feed_food, "feedEffect": feed_effect})
+        elif action == "play":
+            if dev:
+                tasks = dict(dev["tasks"] or {}); tasks["play"] = tasks.get("play", 0) + 1
+                await conn.execute("UPDATE devices SET play_count=play_count+1,tasks=$2 WHERE device_id=$1", device_id, tasks)
+            await conn.execute("UPDATE animals SET play_count=play_count+1 WHERE id=$1", int(animal_id))
+        elif dev:
+            await conn.execute("UPDATE devices SET soothe_count=soothe_count+1,keeper_points=keeper_points+$2 WHERE device_id=$1", device_id, points)
+        if dev and points:
+            await _add_board(conn, nickname, points)
+        event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,$1,$2,$3) RETURNING *", f"visitor_{action}", int(animal_id), event_delta)
+        animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", int(animal_id))
+        inventory = (await conn.fetchval("SELECT inventory FROM devices WHERE device_id=$1", device_id)) if device_id else None
+    payload = dict(event); payload["ts"] = payload["ts"].isoformat()
+    await request.app.state.harness.publish(payload)
+    from .main import settle_environment
+    settle_kind = f"feed_{feed_effect}" if action == "feed" else ("pet" if action == "soothe" else None)
+    if settle_kind:
+        asyncio.create_task(settle_environment(int(animal_id), settle_kind, event["id"]))
+    return {"animal": _camel_animal(animal, device_id), "inventory": inventory,
+            "apples": inventory.get("apple", 0) if inventory else None, "leveledUp": False,
+            "feedEffect": feed_effect, "feedFood": feed_food}
+
+
+@router.post("/rateAnimal")
+async def rate_animal(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    try:
+        animal_id, stars = int(body.get("animalId")), int(body.get("stars"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "stars 须为 1-5 的整数，且需 deviceId")
+    device_id = str(body.get("deviceId") or "")
+    if not device_id or stars < 1 or stars > 5:
+        raise HTTPException(400, "stars 须为 1-5 的整数，且需 deviceId")
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1 FOR UPDATE", animal_id)
+        if not animal:
+            raise HTTPException(404, "找不到这只动物")
+        if animal["device_id"] == device_id:
+            raise HTTPException(403, "不能给自己的动物打分")
+        ratings = dict(animal["ratings"] or {})
+        if device_id in ratings:
+            raise HTTPException(409, "每只动物每台设备只能打一次分")
+        ratings[device_id] = stars
+        values = list(ratings.values())
+        avg = round(sum(values) / len(values), 1)
+        await conn.execute("UPDATE animals SET ratings=$2,rating_count=$3,rating_avg=$4 WHERE id=$1", animal_id, ratings, len(values), avg)
+        dev = await _device(conn, device_id, lock=True)
+        tasks = dict(dev["tasks"] or {}); tasks["rate"] = tasks.get("rate", 0) + 1
+        await conn.execute("UPDATE devices SET rate_count=rate_count+1,five_star_count=five_star_count+$2,tasks=$3,keeper_points=keeper_points+3 WHERE device_id=$1", device_id, 1 if stars == 5 else 0, tasks)
+        await _add_board(conn, str(body.get("nickname") or ""), 3)
+        animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", animal_id)
+    return {"animal": _camel_animal(animal, device_id)}
+
+
+@router.post("/collectFood")
+async def collect_food(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    device_id, source_id = body.get("deviceId"), str(body.get("sourceId") or "")
+    source = SOURCE_MAP.get(source_id)
+    if not device_id or not source:
+        raise HTTPException(400, "需要 deviceId 和合法的 sourceId")
+    async with request.app.state.pool.acquire() as conn, conn.transaction():
+        await _ensure_and_refresh_sources(conn)
+        row = await conn.fetchrow("SELECT * FROM sources WHERE id=$1 FOR UPDATE", source_id)
+        if not row or row["stock"] < 1:
+            raise HTTPException(409, f"这里的{FOOD_LABEL[source['food']]}采完啦，等一会儿再长出来")
+        dev = await _device(conn, str(device_id), lock=True)
+        inventory = dict(dev["inventory"] or {}); inventory[source["food"]] = inventory.get(source["food"], 0) + 1
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, now_ms)
+        await conn.execute("UPDATE devices SET inventory=$2,pick_count=pick_count+1 WHERE device_id=$1", str(device_id), inventory)
+        rows = await conn.fetch("SELECT id,stock FROM sources")
+    return {"inventory": inventory, "food": source["food"], "foodLabel": FOOD_LABEL[source["food"]],
+            "stock": row["stock"] - 1, "sources": {r["id"]: {"stock": r["stock"]} for r in rows}}
+
+
+@router.post("/pickApple")
+async def pick_apple(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    device_id, tree_id = body.get("deviceId"), str(body.get("treeId") or "")
+    if not device_id or tree_id not in TREE_IDS:
+        raise HTTPException(400, "需要 deviceId 和合法的 treeId")
+    result = await collect_food(request, {"deviceId": device_id, "sourceId": "apple-tree"})
+    async with request.app.state.pool.acquire() as conn:
+        trees = {r["id"]: {"apples": r["apples"]} for r in await conn.fetch("SELECT id,apples FROM trees")}
+    return {"apples": result["inventory"].get("apple", 0), "inventory": result["inventory"],
+            "treeApples": result["stock"], "trees": trees, "sources": result["sources"]}
+
+
+@router.post("/addKeeperPoints")
+async def add_keeper_points(request: Request, body: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    nickname = str(body.get("nickname") or "")[:20]
+    try:
+        points = float(body.get("points"))
+    except (TypeError, ValueError):
+        points = 0
+    if not nickname or points <= 0:
+        raise HTTPException(400, "需要 nickname 和正数 points")
+    week = _week_key()
+    async with request.app.state.pool.acquire() as conn:
+        row = await conn.fetchrow("""INSERT INTO keeper_board(nickname,points,week) VALUES($1,$2,$3)
+            ON CONFLICT(nickname,week) DO UPDATE SET points=keeper_board.points+EXCLUDED.points RETURNING points""", nickname, int(points), week)
+    return {"nickname": nickname, "points": row["points"], "week": week}
+
+
+# The new analyze/birth pipeline owns admission and frame generation. These two
+# aliases intentionally delegate through app.state callables installed by main.
+@router.post("/admitAnimal")
+async def admit_compat(request: Request, body: dict[str, Any] = Body(...)) -> Any:
+    handler = getattr(request.app.state, "legacy_admit_handler", None)
+    if not handler:
+        raise HTTPException(503, "新入园流水线尚未就绪")
+    return await handler(body)
+
+
+@router.post("/generateFrames")
+async def frames_compat(request: Request, body: dict[str, Any] = Body(...)) -> Any:
+    handler = getattr(request.app.state, "legacy_frames_handler", None)
+    if not handler:
+        raise HTTPException(503, "动作帧流水线尚未就绪")
+    return await handler(body)
+
+
+@router.post("/reviewDrawing")
+async def review_compat(request: Request, body: dict[str, Any] = Body(...)) -> Any:
+    handler = getattr(request.app.state, "legacy_review_handler", None)
+    if not handler:
+        raise HTTPException(503, "新分析流水线尚未就绪")
+    return await handler(body)

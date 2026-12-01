@@ -1,0 +1,119 @@
+name: zoo-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    env_file: /home/ubuntu/.zoo-prod.env
+    environment:
+      POSTGRES_DB: zoo
+      POSTGRES_USER: zoo
+    volumes:
+      - /data/disk/projects/zoo-prod/postgres:/var/lib/postgresql/data
+      - ./backend/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U zoo -d zoo"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 512m
+    networks: [zoo-prod-net]
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - /data/disk/projects/zoo-prod/redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    networks: [zoo-prod-net]
+
+  minio:
+    image: minio/minio:latest
+    restart: always
+    env_file: /home/ubuntu/.zoo-prod.env
+    command: server /data --console-address ":9001"
+    volumes:
+      - /data/disk/projects/zoo-prod/minio:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+    networks:
+      zoo-prod-net:
+        aliases: [zoo-minio]
+      traefik-net: {}
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-net
+      - traefik.http.routers.zoo-images.rule=Host(`zoo.maxime-she.site`) && PathPrefix(`/img`)
+      - traefik.http.routers.zoo-images.entrypoints=websecure
+      - traefik.http.routers.zoo-images.tls=true
+      - traefik.http.routers.zoo-images.priority=150
+      - traefik.http.middlewares.zoo-images-strip.stripprefix.prefixes=/img
+      - traefik.http.routers.zoo-images.middlewares=zoo-images-strip
+      - traefik.http.services.zoo-images.loadbalancer.server.port=9000
+
+  backend:
+    build: ./backend
+    restart: always
+    env_file: /home/ubuntu/.zoo-prod.env
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 1g
+    networks: [zoo-prod-net, traefik-net]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-net
+      - traefik.http.routers.zoo-api.rule=Host(`zoo.maxime-she.site`) && PathPrefix(`/api`)
+      - traefik.http.routers.zoo-api.entrypoints=websecure
+      - traefik.http.routers.zoo-api.tls=true
+      - traefik.http.routers.zoo-api.priority=200
+      - traefik.http.services.zoo-api.loadbalancer.server.port=8000
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    restart: always
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+    networks: [zoo-prod-net, traefik-net]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=traefik-net
+      - traefik.http.routers.zoo-frontend.rule=Host(`zoo.maxime-she.site`)
+      - traefik.http.routers.zoo-frontend.entrypoints=websecure
+      - traefik.http.routers.zoo-frontend.tls=true
+      - traefik.http.routers.zoo-frontend.priority=100
+      - traefik.http.services.zoo-frontend.loadbalancer.server.port=80
+
+networks:
+  zoo-prod-net:
+    name: zoo-prod-net
+  traefik-net:
+    external: true

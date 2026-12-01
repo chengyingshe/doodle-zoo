@@ -24,9 +24,9 @@ export const SPECIES: Species[] = [
 
 export const HABITATS = ['草原', '竹林', '水池', '雪地', '林地', '雨林'] as const
 export const HABITAT_GROUND: Record<string, string> = {
-  草原: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/habitat-grassland.png', 竹林: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/habitat-bamboo.png',
-  水池: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/habitat-pond.png', 雪地: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/habitat-snow.png',
-  林地: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/habitat-forest.png', 雨林: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/habitat-rainforest.png',
+  草原: '/img/zoo-images/scenes/habitat-grassland.png', 竹林: '/img/zoo-images/scenes/habitat-bamboo.png',
+  水池: '/img/zoo-images/scenes/habitat-pond.png', 雪地: '/img/zoo-images/scenes/habitat-snow.png',
+  林地: '/img/zoo-images/scenes/habitat-forest.png', 雨林: '/img/zoo-images/scenes/habitat-rainforest.png',
 }
 export const HABITAT_TREE: Record<string, string> = { 林地: 'forest', 草原: 'grassland', 雨林: 'rainforest' }
 
@@ -105,22 +105,22 @@ export function dietLabel(species: string, customFoods?: string[]): string {
 
 export interface FoodSourceDef { id: string; label: string; food: string; emoji: string; habitats: string[]; image?: string }
 export const FOOD_SOURCES: FoodSourceDef[] = [
-  { id: 'apple-tree', label: '苹果树', food: 'apple', emoji: '🍎', habitats: ['林地', '草原', '雨林'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-apple-tree.png' },
-  { id: 'carrot-patch', label: '胡萝卜地', food: 'carrot', emoji: '🥕', habitats: ['林地', '草原'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-carrot-patch.png' },
+  { id: 'apple-tree', label: '苹果树', food: 'apple', emoji: '🍎', habitats: ['林地', '草原', '雨林'], image: '/img/zoo-images/scenes/decor-apple-tree.png' },
+  { id: 'carrot-patch', label: '胡萝卜地', food: 'carrot', emoji: '🥕', habitats: ['林地', '草原'], image: '/img/zoo-images/scenes/decor-carrot-patch.png' },
   { id: 'bamboo-grove', label: '竹林', food: 'bamboo', emoji: '🎋', habitats: ['竹林'] },
-  { id: 'berry-bush', label: '浆果丛', food: 'berry', emoji: '🫐', habitats: ['林地', '雨林'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-berry-bush.png' },
-  { id: 'nut-tree', label: '坚果树', food: 'nut', emoji: '🌰', habitats: ['林地'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-nut-tree.png' },
-  { id: 'fish-pond', label: '鱼塘', food: 'fish', emoji: '🐟', habitats: ['水池'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-fish-pond.png' },
-  { id: 'banana-tree', label: '香蕉树', food: 'banana', emoji: '🍌', habitats: ['雨林'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-banana-tree.png' },
+  { id: 'berry-bush', label: '浆果丛', food: 'berry', emoji: '🫐', habitats: ['林地', '雨林'], image: '/img/zoo-images/scenes/decor-berry-bush.png' },
+  { id: 'nut-tree', label: '坚果树', food: 'nut', emoji: '🌰', habitats: ['林地'], image: '/img/zoo-images/scenes/decor-nut-tree.png' },
+  { id: 'fish-pond', label: '鱼塘', food: 'fish', emoji: '🐟', habitats: ['水池'], image: '/img/zoo-images/scenes/decor-fish-pond.png' },
+  { id: 'banana-tree', label: '香蕉树', food: 'banana', emoji: '🍌', habitats: ['雨林'], image: '/img/zoo-images/scenes/decor-banana-tree.png' },
   { id: 'grass-meadow', label: '青草地', food: 'grass', emoji: '🌱', habitats: ['草原', '林地'] },
   { id: 'leaf-tree', label: '大树', food: 'leaf', emoji: '🍃', habitats: ['草原', '林地', '雨林'] },
   { id: 'veg-patch', label: '青菜地', food: 'veg', emoji: '🥬', habitats: ['水池', '草原'] },
   { id: 'watergrass', label: '水草丛', food: 'watergrass', emoji: '🌿', habitats: ['水池'] },
   { id: 'seed-feeder', label: '谷物槽', food: 'seed', emoji: '🌾', habitats: ['草原', '雨林'] },
   { id: 'bug-log', label: '朽木虫窝', food: 'bug', emoji: '🐛', habitats: ['林地', '雨林'] },
-  { id: 'feed-meat', label: '饲料站·肉块', food: 'meat', emoji: '🍖', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png' },
-  { id: 'feed-bone', label: '饲料站·肉骨头', food: 'bone', emoji: '🦴', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png' },
-  { id: 'feed-honey', label: '饲料站·蜂蜜', food: 'honey', emoji: '🍯', habitats: ['饲料站'], image: 'https://4pigflb5l0wo2k6o.public.blob.vercel-storage.com/scenes/decor-feed-station.png' },
+  { id: 'feed-meat', label: '饲料站·肉块', food: 'meat', emoji: '🍖', habitats: ['饲料站'], image: '/img/zoo-images/scenes/decor-feed-station.png' },
+  { id: 'feed-bone', label: '饲料站·肉骨头', food: 'bone', emoji: '🦴', habitats: ['饲料站'], image: '/img/zoo-images/scenes/decor-feed-station.png' },
+  { id: 'feed-honey', label: '饲料站·蜂蜜', food: 'honey', emoji: '🍯', habitats: ['饲料站'], image: '/img/zoo-images/scenes/decor-feed-station.png' },
 ]
 export function sourcesForHabitat(habitat: string): FoodSourceDef[] {
   return FOOD_SOURCES.filter((s) => s.habitats.includes(habitat))

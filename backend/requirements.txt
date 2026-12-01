@@ -1,0 +1,9 @@
+agentscope==2.0.12
+asyncpg>=0.30,<1
+fastapi>=0.128,<1
+uvicorn[standard]>=0.34,<1
+redis>=5,<7
+minio>=7.2,<8
+httpx>=0.27,<1
+python-multipart>=0.0.20,<1
+apscheduler>=3.11,<4
