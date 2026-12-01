@@ -111,6 +111,7 @@ function viewFromPath(path: string): View {
 export default function App() {
   const [deviceId] = useState(getDeviceId)
   const [user, setUser] = useState<User | null>(null)
+  const [authStatus, setAuthStatus] = useState<'checking' | 'authenticated' | 'anonymous'>(() => getAccessToken() ? 'checking' : 'anonymous')
   const [showLogin, setShowLogin] = useState(() => window.location.pathname === '/login')
   const [loginMessage, setLoginMessage] = useState('')
   const [accountOpen, setAccountOpen] = useState(false)
@@ -125,8 +126,8 @@ export default function App() {
   const [view, setView] = useState<View>(() => viewFromPath(window.location.pathname))
   const [visitStats, setVisitStats] = useState<VisitStats | null>(null)
   useEffect(() => {
-    if (getAccessToken()) authApi.me().then(u => { setUser(u); setNick(u.nickname) }).catch(() => setUser(null))
-    const authChange = () => { if (!getAccessToken()) setUser(null) }
+    if (getAccessToken()) authApi.me().then(u => { setUser(u); setNick(u.nickname); setAuthStatus('authenticated') }).catch(() => { setUser(null); setAuthStatus('anonymous') })
+    const authChange = () => { if (!getAccessToken()) { setUser(null); setAuthStatus('anonymous') } }
     window.addEventListener('zoo-auth-change', authChange)
     return () => window.removeEventListener('zoo-auth-change', authChange)
   }, [])
@@ -590,10 +591,9 @@ export default function App() {
     } catch (e) { showToast(e instanceof Error ? e.message : '领取失败') }
   }
 
-  async function loggedIn(u: User) {
-    setUser(u); setNick(u.nickname); setNickname(u.nickname)
-    try { await api.adoptGuest(deviceId) } catch { /* adoption may legitimately find nothing */ }
-    await refresh()
+  function loggedIn(u: User) {
+    setUser(u); setAuthStatus('authenticated'); setNick(u.nickname); setNickname(u.nickname)
+    void api.adoptGuest(deviceId).then(refresh).catch(() => refresh())
   }
 
   const inventory = stateData?.inventory || {}
@@ -617,7 +617,8 @@ export default function App() {
           <button className="btn" onClick={() => setShowAch(!showAch)}>成就墙</button>
           <button className="btn" onClick={() => setShowBoard(!showBoard)}>饲养员榜</button>
           <button className="btn" onClick={cycleTheme} title="点一下切换：跟随系统 / 夜间 / 白天">{themeLabel}</button>
-          {!user && <button className="btn primary" onClick={() => setShowLogin(true)}>登录</button>}
+          {authStatus === 'checking' && <span className="auth-checking" role="status">正在确认登录状态…</span>}
+          {authStatus === 'anonymous' && <button className="btn primary" onClick={() => setShowLogin(true)}>登录</button>}
           {user ? <div className="account-menu" ref={accountRef}><button className="account-trigger" onClick={()=>setAccountOpen(!accountOpen)}>{user.avatar_url||user.avatarUrl?<img src={user.avatar_url||user.avatarUrl||''} alt=""/>:<span>{user.nickname.slice(0,1)}</span>}<b>{user.nickname}</b></button>{accountOpen&&<div className="account-dropdown"><button onClick={()=>{setView('profile');setAccountOpen(false)}}>个人信息</button>{user.role==='admin'&&<button onClick={()=>{setView('admin');setAccountOpen(false)}}>管理后台</button>}<button onClick={logout}>退出登录</button></div>}</div> : <label className="nick">我是 <input value={nickname} onChange={(e) => { setNick(e.target.value); setNickname(e.target.value) }} placeholder="访客" /></label>}
         </div>
         {feedMode && (
@@ -675,9 +676,9 @@ export default function App() {
         </section>
       )}
 
-      {view === 'profile' && <ProfilePage user={user} onUser={setUser} onAnimal={setPanelId}/>}
-      {view === 'admin-login' && <AdminLogin onSuccess={loggedIn}/>}
-      {view === 'admin' && <AdminPage user={user}/>}
+      {view === 'profile' && <ProfilePage user={user} authStatus={authStatus} onUser={setUser} onAnimal={setPanelId}/>}
+      {view === 'admin-login' && <AdminLogin user={user} authStatus={authStatus} onNavigate={()=>setView('admin')} onSuccess={loggedIn}/>}
+      {view === 'admin' && <AdminPage user={user} authStatus={authStatus}/>}
       {view === 'privacy' && <PrivacyPage/>}
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
