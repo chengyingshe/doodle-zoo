@@ -116,10 +116,45 @@ export default function ZooMap(props: Props) {
     const herb = ['rabbit','deer','zebra','elephant','giraffe','kangaroo','hippo','panda','turtle','horse','sheep']
     return meat.includes(animal.species) ? '🍖' : herb.includes(animal.species) ? '🥬' : '🍎'
   }
-  const ordered = useMemo(() => [...props.animals].sort((a, b) => {
-    const ar = ZONE_RECTS[a.habitat], br = ZONE_RECTS[b.habitat]
-    return (ar?.y || 0) + (props.positions.current[a.id]?.y || 0) * (ar?.h || 0) / 100 - ((br?.y || 0) + (props.positions.current[b.id]?.y || 0) * (br?.h || 0) / 100)
-  }), [props.animals, props.positions, props.flash])
+  // Keep server positions authoritative while deriving a stable display-only layout.
+  // This prevents coincident animals and their nameplates from covering each other.
+  const displayPositions = new Map<number, { left: number; top: number }>()
+  const canvasBox = viewport.current?.getBoundingClientRect()
+  const canvasW = (canvasBox?.width || 900) * view.scale
+  const canvasH = (canvasBox?.height || 600) * view.scale
+  for (const habitat of Object.keys(ZONE_RECTS)) {
+    const rect = ZONE_RECTS[habitat]
+    const residents = props.animals.filter(a => a.habitat === habitat)
+    residents.forEach(a => {
+      const p = props.positions.current[a.id] || { x: 45, y: 48 }
+      displayPositions.set(a.id, { left: rect.x + rect.w * p.x / 100, top: rect.y + rect.h * p.y / 100 })
+    })
+    for (let pass = 0; pass < 5; pass++) residents.forEach((a, i) => residents.slice(i + 1).forEach(b => {
+      const ap = displayPositions.get(a.id)!, bp = displayPositions.get(b.id)!
+      const dx = (bp.left - ap.left) * canvasW / 100, dy = (bp.top - ap.top) * canvasH / 100
+      const distance = Math.hypot(dx, dy), minimum = 74
+      if (distance >= minimum) return
+      const angle = distance < .1 ? ((a.id * 37 + b.id * 17) % 360) * Math.PI / 180 : Math.atan2(dy, dx)
+      const push = (minimum - distance) / 2
+      const px = Math.cos(angle) * push * 100 / canvasW, py = Math.sin(angle) * push * 100 / canvasH
+      ap.left = Math.max(rect.x + 2, Math.min(rect.x + rect.w - 2, ap.left - px)); ap.top = Math.max(rect.y + 3, Math.min(rect.y + rect.h - 3, ap.top - py))
+      bp.left = Math.max(rect.x + 2, Math.min(rect.x + rect.w - 2, bp.left + px)); bp.top = Math.max(rect.y + 3, Math.min(rect.y + rect.h - 3, bp.top + py))
+    }))
+  }
+  const ordered = [...props.animals].sort((a, b) => (displayPositions.get(a.id)?.top || 0) - (displayPositions.get(b.id)?.top || 0))
+  const nearestAnimal = (event: React.MouseEvent, habitat: string) => {
+    const box = viewport.current?.getBoundingClientRect()
+    if (!box) return null
+    let nearest: Animal | null = null, best = 54
+    for (const animal of props.animals.filter(a => a.habitat === habitat)) {
+      const p = displayPositions.get(animal.id); if (!p) continue
+      const x = box.left + view.x + p.left * box.width * view.scale / 100
+      const y = box.top + view.y + p.top * box.height * view.scale / 100
+      const distance = Math.hypot(event.clientX - x, event.clientY - y)
+      if (distance < best) { best = distance; nearest = animal }
+    }
+    return nearest
+  }
 
   return <div className="map-shell">
     <div ref={viewport} className={`zoo-map-viewport ${dragging ? 'dragging' : ''}`} aria-label="可缩放的涂鸦动物园大地图"
@@ -147,11 +182,11 @@ export default function ZooMap(props: Props) {
         {ordered.map(a => {
           const p = props.positions.current[a.id] || {x:45,y:48,dir:1,scaredUntil:0,jumping:false}, rect = ZONE_RECTS[a.habitat]
           if (!rect) return null
-          const left = rect.x + rect.w * p.x / 100, top = rect.y + rect.h * p.y / 100
+          const shown = displayPositions.get(a.id), left = shown?.left ?? rect.x + rect.w * p.x / 100, top = shown?.top ?? rect.y + rect.h * p.y / 100
           const intent = props.intents[a.id], status = meaningfulIntent(intent)
           const sleeping = intent?.label?.includes('睡') && a.customKind !== 'plant'
           const eating = /觅食|吃饭|吃饱/.test(intent?.label || '')
-          return <button key={a.id} aria-label={`打开${a.name}的档案`} className={`animal map-animal ${p.jumping?'jump':''} ${a.customKind==='plant'?'plant':''} ${props.birthId===a.id&&props.flash?'newborn':''}`} style={{left:`${left}%`,top:`${top}%`,zIndex:20+Math.round(top)}} onClick={()=>props.onAnimal(a)}>
+          return <button key={a.id} aria-label={`打开${a.name}的档案`} className={`animal map-animal ${p.jumping?'jump':''} ${a.customKind==='plant'?'plant':''} ${props.birthId===a.id&&props.flash?'newborn':''}`} style={{left:`${left}%`,top:`${top}%`,zIndex:20+Math.round(top)}} onClick={event=>props.onAnimal(nearestAnimal(event,a.habitat)||a)}>
             <span className="animal-shadow"/><img src={props.frameFor(a)} alt={a.name} style={{transform:`scaleX(${p.dir})`}} draggable={false}/><span className="aname">{a.name}{a.guestCreated&&!a.ownerUserId?' · 游客':''}</span>
             {status&&<span className={`intent-bubble ${intent?.interaction?'interaction':''}`} title={intent?.label}>{status}</span>}{sleeping&&<span className="sleep-zzz">Zzz</span>}{Date.now()<p.scaredUntil&&<span className="badge scared">！受惊了</span>}{a.satiety<35&&!eating&&<span className="badge hungry">{dietIcon(a)}饿了</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}
           </button>

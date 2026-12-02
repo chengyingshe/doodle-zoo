@@ -172,12 +172,19 @@ async def _user_state(conn: asyncpg.Connection, user_id: int, *, lock: bool = Fa
     return data
 
 
-async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=None, guest_session_id: str | None = None) -> dict[str, Any]:
+async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=None, guest_session_id: str | None = None, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
     dev = await _user_state(conn, user["id"]) if user else await _device(conn, device_id or "guest")
     tasks = dev["tasks"] or {"feed": 0, "rate": 0, "soothe": 0}
     claimed = dev.get("tasks_claimed") or []
     source_rows = await conn.fetch("SELECT id,stock,updated_at FROM sources")
     tree_rows = await conn.fetch("SELECT id,apples FROM trees")
+    def animal_with_world_state(row: asyncpg.Record) -> dict[str, Any]:
+        animal = _camel_animal(row, device_id, user["id"] if user else None, guest_session_id)
+        state = (snapshot or {}).get(str(row["id"]), {}).get("state", {})
+        for field in ("satiety", "energy", "mood"):
+            if field in state:
+                animal[field] = state[field]
+        return animal
     return {
         "apples": (dev["inventory"] or {}).get("apple", 0), "inventory": dev["inventory"] or {},
         "tasks": [{**task, "progress": tasks.get(task["id"], 0), "claimed": task["id"] in claimed} for task in TASKS],
@@ -185,7 +192,7 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
         "trees": {r["id"]: {"apples": r["apples"]} for r in tree_rows},
         "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in source_rows},
         "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
-        "animals": [_camel_animal(row, device_id, user["id"] if user else None, guest_session_id) for row in await conn.fetch(
+        "animals": [animal_with_world_state(row) for row in await conn.fetch(
             """SELECT a.*,jsonb_build_object('analysis',b.analysis_status,'frames',b.frames_status,'relationships',b.relationships_status,
                'analysisAttempts',b.analysis_attempts,'frameAttempts',b.frame_attempts,'relationshipAttempts',b.relationship_attempts,'errors',b.errors) AS birth
                FROM animals a LEFT JOIN birth_jobs b ON b.animal_id=a.id WHERE a.owner_user_id=$1 ORDER BY a.created_at DESC""" if user else
@@ -201,8 +208,14 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
 
 @router.get("/listAnimals")
 async def list_animals(request: Request, deviceId: str | None = None) -> dict[str, Any]:
+    snapshot = await request.app.state.harness.get_snapshot()
     async with request.app.state.pool.acquire() as conn:
         animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY created_at DESC")]
+        for animal in animals:
+            state = snapshot.get(str(animal["id"]), {}).get("state", {})
+            for field in ("satiety", "energy", "mood"):
+                if field in state:
+                    animal[field] = state[field]
         species_rows = await conn.fetch("SELECT * FROM custom_species WHERE is_disabled=false ORDER BY usage_count DESC,created_at DESC LIMIT 60")
         board_rows = await conn.fetch("SELECT nickname,points FROM keeper_board WHERE week=$1 ORDER BY points DESC LIMIT 10", _week_key())
     custom_species = [{
@@ -229,7 +242,8 @@ async def legacy_state_get(request: Request, deviceId: str | None = None, guestS
             )
             for row in stale_ids:
                 await release_guest_animal(request.app, row["id"], conn)
-        return await _state_payload(conn, deviceId, user, guestSessionId)
+        snapshot = await request.app.state.harness.get_snapshot()
+        return await _state_payload(conn, deviceId, user, guestSessionId, snapshot)
 
 
 @router.post("/state")
@@ -322,8 +336,13 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
     from .main import settle_environment
     settle_kind = f"feed_{feed_effect}" if action == "feed" else ("pet" if action == "soothe" else None)
     if settle_kind:
-        asyncio.create_task(settle_environment(int(animal_id), settle_kind, event["id"]))
-    return {"animal": _camel_animal(animal, device_id, user["id"] if user else None), "inventory": inventory,
+        await settle_environment(int(animal_id), settle_kind, event["id"])
+    result_animal = _camel_animal(animal, device_id, user["id"] if user else None)
+    state = (await request.app.state.harness.get_snapshot()).get(str(animal_id), {}).get("state", {})
+    for field in ("satiety", "energy", "mood"):
+        if field in state:
+            result_animal[field] = state[field]
+    return {"animal": result_animal, "state": state, "inventory": inventory,
             "apples": inventory.get("apple", 0) if inventory else None, "leveledUp": False,
             "feedEffect": feed_effect, "feedFood": feed_food}
 

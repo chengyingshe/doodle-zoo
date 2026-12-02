@@ -23,8 +23,9 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
     setBusy(`feed-${foodId}`)
     try {
       const result:any=await api.interact(localAnimal.id,'feed',deviceId,nickname,foodId)
-      const food=FOOD_MAP[foodId], effect=result.feedEffect, before=localAnimal.satiety, after=result.animal?.satiety
+      const food=FOOD_MAP[foodId], effect=result.feedEffect, before=n(state.satiety ?? localAnimal.satiety), after=result.state?.satiety ?? result.animal?.satiety
       if(result.animal)setLocalAnimal(result.animal)
+      if(result.state)setData((old:any)=>({...old,currentState:{...(old?.currentState||{}),state:result.state}}))
       if(effect==='main')notify(`吃得很香！饱食 +${Math.max(0,n(after)-n(before))||30}`)
       else if(effect==='supplement')notify(`还行，它更爱吃${mainNames}（已消耗 1 个${food?.label||foodId}）`)
       else notify(`它不爱吃${food?.label||foodId}，主食是${mainNames}（已消耗 1 个）`)
@@ -41,7 +42,7 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
   return <div className="modal" onClick={onClose}><div className="card animal-panel" onClick={e=>e.stopPropagation()}>
     <button className="panel-close" aria-label="关闭" onClick={onClose}>×</button>
     <div className="panel-head"><img src={data.animal.imageUrl} alt={data.animal.name}/><div><h2>{data.animal.name}</h2><p>{data.animal.speciesLabel} · {data.animal.habitat}</p><span className="access-tag">{data.access==='owner'?'主人：我':'公开档案 · 可互动'}</span></div></div>
-    <div className="status-strip"><div><span>饱食</span><meter min="0" max="100" value={localAnimal.satiety}/><b>{n(localAnimal.satiety)}</b></div><div><span>体力</span><meter min="0" max="100" value={n(state.energy||70)}/><b>{n(state.energy||70)}</b></div><div><span>心情</span><meter min="0" max="100" value={n(state.mood||70)}/><b>{n(state.mood||70)}</b></div></div>
+    <div className="status-strip"><div><span>饱食</span><meter min="0" max="100" value={n(state.satiety)}/><b>{n(state.satiety)}</b></div><div><span>体力</span><meter min="0" max="100" value={n(state.energy||70)}/><b>{n(state.energy||70)}</b></div><div><span>心情</span><meter min="0" max="100" value={n(state.mood||70)}/><b>{n(state.mood||70)}</b></div></div>
     <section className="panel-block interaction-block"><h3>一起互动 <small>正在{ACTIONS[actionName]||actionName}</small></h3>
       <div className="inventory-feed">{FOODS.filter(f=>(inventory[f.id]||0)>0).map(f=><button disabled={!!busy} key={f.id} onClick={()=>feed(f.id)}>{f.emoji}<b>{f.label}</b><span>×{inventory[f.id]}</span>{mains.includes(f.id)&&<em>主食</em>}</button>)}</div>
       {!Object.values(inventory).some(Boolean)&&<p className="empty-note">背包是空的，去地图上点采集点拿食物。</p>}

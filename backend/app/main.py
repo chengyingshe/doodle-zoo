@@ -492,12 +492,14 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
             )
         )
     ))
-    if not is_owner: return {"access":"public",**pub}
+    snap=await app.state.harness.get_snapshot()
+    current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
+    if not is_owner: return {"access":"public",**pub,"currentState":current_state}
     p=await app.state.pool.fetchrow("SELECT traits_base,traits_now,attrs_base,attrs_now FROM personas WHERE animal_id=$1",aid)
-    snap=await app.state.harness.get_snapshot(); yesterday=await app.state.pool.fetchrow("SELECT state FROM attr_snapshots WHERE animal_id=$1 AND snapshot_date<current_date ORDER BY snapshot_date DESC LIMIT 1",aid)
+    yesterday=await app.state.pool.fetchrow("SELECT state FROM attr_snapshots WHERE animal_id=$1 AND snapshot_date<current_date ORDER BY snapshot_date DESC LIMIT 1",aid)
     events=await app.state.pool.fetch("SELECT * FROM world_events WHERE actor_id=$1 OR target_id=$1 ORDER BY ts DESC LIMIT 20",aid)
     history=await app.state.pool.fetch("SELECT snapshot_date,state,traits_now,attrs_now FROM attr_snapshots WHERE animal_id=$1 ORDER BY snapshot_date DESC LIMIT 7",aid)
-    return {"access":"owner",**pub,"currentState":snap.get(str(aid),state_default(pub["animal"]["habitat"])),"yesterdayState":dict(yesterday["state"]) if yesterday else None,"attributes":{"traits":{"base":p["traits_base"],"now":p["traits_now"]},"attrs":{"base":p["attrs_base"],"now":p["attrs_now"]}},"recentEvents":[dict(x) for x in events],"trend":[dict(x) for x in history]}
+    return {"access":"owner",**pub,"currentState":current_state,"yesterdayState":dict(yesterday["state"]) if yesterday else None,"attributes":{"traits":{"base":p["traits_base"],"now":p["traits_now"]},"attrs":{"base":p["attrs_base"],"now":p["attrs_now"]}},"recentEvents":[dict(x) for x in events],"trend":[dict(x) for x in history]}
 
 
 class EventIn(BaseModel):

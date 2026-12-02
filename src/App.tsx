@@ -172,6 +172,7 @@ export default function App() {
   const [petName, setPetName] = useState('')
   const [randomPetName, setRandomPetName] = useState(false)
   const [reviewErr, setReviewErr] = useState('')
+  const [submittingBirth, setSubmittingBirth] = useState(false)
   const [speciesCatalog, setSpeciesCatalog] = useState<SpeciesCatalog>({ predefined: SPECIES, custom: [] })
   const [speciesMode, setSpeciesMode] = useState<SpeciesMode | ''>('')
   const [speciesKey, setSpeciesKey] = useState('')
@@ -501,10 +502,11 @@ export default function App() {
   }, [controlled])
 
   async function startBirth() {
+    if (submittingBirth) return
     if (!randomPetName && !petName.trim()) { showToast('先给动物起名，或点随机名字'); return }
     const customLabel = customSpeciesName.trim().replace(/\s+/g, ' ')
     if (!speciesMode || (speciesMode === 'preset' && !speciesKey) || (speciesMode === 'custom' && !customLabel)) { showToast('先选一个种类吧'); return }
-    setReviewErr('')
+    setReviewErr(''); setSubmittingBirth(true)
     try {
       const result = await api.analyze(imageData, petName.trim(), randomPetName, deviceId, nickname, { speciesMode, speciesKey: speciesMode === 'preset' ? speciesKey : undefined, customSpecies: speciesMode === 'custom' ? customLabel : undefined })
       setBirthId(result.animalId); setBirthName(result.name)
@@ -514,8 +516,8 @@ export default function App() {
     } catch (e) {
       const message = e instanceof Error ? e.message : '提交失败'
       setReviewErr(message); setDrawStep('info')
-      if (e instanceof ApiError && e.status === 403 && message.includes('游客')) { setLoginMessage(message); setShowLogin(true) }
-    }
+      if (e instanceof ApiError && e.status === 403 && message.includes('游客')) setLoginMessage(message)
+    } finally { setSubmittingBirth(false) }
   }
 
   function onAnimalClick(a: Animal) { setPanelId(a.id) }
@@ -525,7 +527,7 @@ export default function App() {
     if (stock < 1) { showToast('采完啦，等一会儿再长出来'); return }
     try {
       const d = await api.collectFood(deviceId, source.id) as { foodLabel: string; stock?: number; inventory?: Record<string, number>; sources?: StateData['sources'] }
-      showToast(`采到 1 个${d.foodLabel}（背包共 ${d.inventory?.[source.food] ?? (inventory[source.food] || 0) + 1}）`)
+      showToast(`采到 1 个${d.foodLabel}（${d.foodLabel}共 ${d.inventory?.[source.food] ?? (inventory[source.food] || 0) + 1} 个）`)
       if (d.inventory || d.sources) setStateData((old) => old ? { ...old, inventory: d.inventory || old.inventory, sources: d.sources || old.sources } : old)
       else refresh()
     } catch (e) {
@@ -633,7 +635,7 @@ export default function App() {
             {!user&&<label>画师昵称（署名用）<input value={nickname} onChange={(e)=>{setNick(e.target.value);setNickname(e.target.value)}} placeholder="访客"/></label>}
             <p className="submit-note">提交后它会自己出生，约 1 分钟后入园；进度在「我的动物」里看。</p>
             {reviewErr&&<p className="err">{reviewErr}</p>}
-            <div className="row"><button className="btn" onClick={()=>setDrawStep('draw')}>← 回去重画</button><button className="btn primary" onClick={startBirth}>提交入园</button></div>
+            <div className="row"><button className="btn" disabled={submittingBirth} onClick={()=>setDrawStep('draw')}>← 回去重画</button><button className="btn primary" disabled={submittingBirth} onClick={startBirth}>{submittingBirth?'正在提交…':'提交入园'}</button></div>
           </div>}
           {drawStep === 'birth' && <div className="birth-progress"><img src={imageData} alt="正在出生的动物" className="preview"/><h3>{birthName?`${birthName} 正在来到动物园…`:'园长正在认识它…'}</h3>{[
             ['analysis_status','分析画面与性格','正在分析它的样子和性格…'],['frames_status','生成动作图','正在为它生成动作图…'],['relationships_status','认识园中伙伴','正在判断它和大家的关系…']
