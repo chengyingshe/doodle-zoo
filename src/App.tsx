@@ -3,7 +3,7 @@ import DrawPad from './DrawPad'
 import AnimalPanel from './AnimalPanel'
 import RelationshipGraph from './RelationshipGraph'
 import ZooMap, { shanghaiTime, type DayPhase } from './ZooMap'
-import { api, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus } from './api'
+import { api, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus, type SpeciesCatalog, type SpeciesMode } from './api'
 import { AdminLogin, AdminPage, LoginModal, OAuthCallback, PrivacyPage, ProfilePage, logout } from './AuthUI'
 import {
   SPECIES, HABITATS, HABITAT_GROUND, PREDATORS, areFriends, isPreyOf,
@@ -173,6 +173,10 @@ export default function App() {
   const [petName, setPetName] = useState('')
   const [randomPetName, setRandomPetName] = useState(false)
   const [reviewErr, setReviewErr] = useState('')
+  const [speciesCatalog, setSpeciesCatalog] = useState<SpeciesCatalog>({ predefined: SPECIES, custom: [] })
+  const [speciesMode, setSpeciesMode] = useState<SpeciesMode | ''>('')
+  const [speciesKey, setSpeciesKey] = useState('')
+  const [customSpeciesName, setCustomSpeciesName] = useState('')
   const [birthId, setBirthId] = useState<number | null>(null)
   const [birthName, setBirthName] = useState('')
   const [birthHabitat, setBirthHabitat] = useState('林地')
@@ -217,6 +221,10 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh, user])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
+  const refreshSpecies = useCallback(async () => {
+    try { setSpeciesCatalog(await api.species()) } catch { setSpeciesCatalog(old => old.predefined.length ? old : { predefined: SPECIES, custom: [] }) }
+  }, [])
+  useEffect(() => { if (view === 'draw' && drawStep === 'info') void refreshSpecies() }, [view, drawStep, refreshSpecies])
   const syncWorld = useCallback(async () => {
     try {
       const data = await api.worldSnapshot()
@@ -498,11 +506,13 @@ export default function App() {
 
   async function startBirth() {
     if (!randomPetName && !petName.trim()) { showToast('先给动物起名，或点随机名字'); return }
+    const customLabel = customSpeciesName.trim().replace(/\s+/g, ' ')
+    if (!speciesMode || (speciesMode === 'preset' && !speciesKey) || (speciesMode === 'custom' && !customLabel)) { showToast('先选一个种类吧'); return }
     setReviewErr('')
     try {
-      const result = await api.analyze(imageData, petName.trim(), randomPetName, deviceId, nickname)
+      const result = await api.analyze(imageData, petName.trim(), randomPetName, deviceId, nickname, { speciesMode, speciesKey: speciesMode === 'preset' ? speciesKey : undefined, customSpecies: speciesMode === 'custom' ? customLabel : undefined })
       setBirthId(result.animalId); setBirthName(result.name)
-      setDrawStep('draw'); setImageData(''); setPetName(''); setRandomPetName(false)
+      setDrawStep('draw'); setImageData(''); setPetName(''); setRandomPetName(false); setSpeciesMode(''); setSpeciesKey(''); setCustomSpeciesName('')
       setView('zoo'); showToast('已提交！它准备好后会自动入园')
       await refresh()
     } catch (e) {
@@ -665,20 +675,27 @@ export default function App() {
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
 
-      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&(stateData?.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；不登录的话，你离开后它会留在动物园里，但不再属于你。 <button onClick={()=>setShowLogin(true)}>登录</button></div>}{(stateData?.animals||[]).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有属于你的动物。'}</p>:(stateData?.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生失败':'出生中…'}</small><small>分析 {b.analysis||'pending'} · 动作图 {b.frames||'pending'} · 认识伙伴 {b.relationships||'pending'}</small></>:<small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{b.frames==='partial'&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryFrames(a.id,deviceId).then(refresh)}}>重试缺少的动作图</button>}{!pending&&<i>打开面板 →</i>}</div>})}</section>}
+      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&(stateData?.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；不登录的话，你离开后它会留在动物园里，但不再属于你。 <button onClick={()=>setShowLogin(true)}>登录</button></div>}{(stateData?.animals||[]).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有属于你的动物。'}</p>:(stateData?.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生失败':'出生中…'}</small><small>分析 {b.analysis||'pending'} · 动作图 {b.frames||'pending'} · 认识伙伴 {b.relationships||'pending'}</small></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{b.frames==='partial'&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryFrames(a.id,deviceId).then(refresh)}}>重试缺少的动作图</button>}{!pending&&<i>打开面板 →</i>}</div>})}</section>}
 
       {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={(id)=>{const a=animals.find(x=>x.id===id);if(a)setSelected(a)}}/>}
 
       {view === 'draw' && (
         <section className="panel birth-flow">
           <h2>画一个新朋友</h2>
-          <p className="hint">不用选种类，也没有分数门槛。园长会从你的画里认识它。</p>
+          <p className="hint">选一个种类，或者自己发明一个。园长会从你的画里认识它的性格。</p>
           {drawStep === 'draw' && <DrawPad onDone={(d) => { setImageData(d); setDrawStep('info') }} />}
           {drawStep === 'info' && <div className="info-form">
             <img src={imageData} alt="你的画" className="preview" />
             <label>给它起个名字
               <span className="name-row"><input value={petName} disabled={randomPetName} onChange={(e) => setPetName(e.target.value)} placeholder="例如：唧唧" maxLength={20}/><button className={randomPetName?'btn active':'btn'} onClick={()=>{setRandomPetName(!randomPetName);if(!randomPetName)setPetName('')}}>🎲 随机名字</button></span>
             </label>
+            <div className="species-picker" role="group" aria-label="选择物种">
+              <h3>常见物种</h3>
+              <div className="species-grid">{speciesCatalog.predefined.map(s=><button type="button" key={s.id} className={`species-chip ${speciesMode==='preset'&&speciesKey===s.id?'on':''}`} onClick={()=>{setSpeciesMode('preset');setSpeciesKey(s.id);setCustomSpeciesName('')}}><i style={{background:s.color}}/>{s.label}</button>)}</div>
+              {speciesCatalog.custom.length>0&&<><h3>大家发明的物种</h3><div className="species-grid custom-species-grid">{speciesCatalog.custom.map(s=><button type="button" key={s.id} className={`species-chip ${speciesMode==='custom'&&customSpeciesName===s.label&&speciesKey===s.id?'on':''}`} onClick={()=>{setSpeciesMode('custom');setSpeciesKey(s.id);setCustomSpeciesName(s.label)}}>{s.label}<small>×{s.usageCount}</small></button>)}</div></>}
+              <label>自己发明一个<input maxLength={12} value={customSpeciesName} placeholder="最多 12 个字" onChange={e=>{setCustomSpeciesName(e.target.value);setSpeciesMode(e.target.value.trim()?'custom':'');setSpeciesKey('')}}/></label>
+              <button type="button" className={`species-chip guess ${speciesMode==='ai'?'on':''}`} onClick={()=>{setSpeciesMode('ai');setSpeciesKey('');setCustomSpeciesName('')}}>✨ 让园长猜</button>
+            </div>
             <label>你的昵称 <input value={nickname} onChange={(e)=>{setNick(e.target.value);setNickname(e.target.value)}} placeholder="访客"/></label>
             {reviewErr&&<p className="err">{reviewErr}</p>}
             <div className="row"><button className="btn" onClick={()=>setDrawStep('draw')}>回去重画</button><button className="btn primary" onClick={startBirth}>让它出生</button></div>
@@ -713,7 +730,7 @@ export default function App() {
           <div className="card" onClick={(e) => e.stopPropagation()}>
             <img src={selected.imageUrl} alt={selected.name} className="card-img" />
             <h2>{selected.name} <span className="lvl">Lv.{selected.level}</span>{selected.isCustom ? ' ✨自创' : ''}</h2>
-            <p>种类：{selected.speciesLabel}{selected.customKind === 'plant' ? '（植物）' : ''} · 栖息地：{selected.habitat}</p>
+            <p>种类：{selected.speciesLabel}{selected.isCustom&&<em className="custom-species-tag">自创物种</em>}{selected.customKind === 'plant' ? '（植物）' : ''} · 栖息地：{selected.habitat}</p>
             {selected.isCustom && selected.customDescription && <p>自创介绍：{selected.customDescription}</p>}
             <p>🍽️ 爱吃：{dietLabel(selected.species, selected.customFoods)}（喂对回满{satietyLabel(selected)}，苹果/蜂蜜是部分动物的辅食，只回 25 点）</p>
             <p>画师：{selected.artistName} · 入园：{new Date(selected.createdAt).toLocaleDateString()}</p>

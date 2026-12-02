@@ -61,7 +61,7 @@ async def _finalize_admission(pool, harness: AnimalHarness, aid: int):
 
 
 async def analysis_step(pool, harness: AnimalHarness, aid: int):
-    row = await pool.fetchrow("""SELECT a.id,a.name,a.image_key,a.birth_status,b.analysis_status
+    row = await pool.fetchrow("""SELECT a.id,a.name,a.image_key,a.birth_status,a.species,a.species_label,a.habitat,a.custom_species_id,b.analysis_status
       FROM animals a JOIN birth_jobs b ON b.animal_id=a.id WHERE a.id=$1""", aid)
     if not row:
         return False
@@ -72,7 +72,14 @@ async def analysis_step(pool, harness: AnimalHarness, aid: int):
       updated_at=now(),errors=errors-'analysis' WHERE animal_id=$1""", aid)
     await pool.execute("UPDATE animals SET birth_status='analyzing' WHERE id=$1", aid)
     image = await asyncio.to_thread(get_object, row["image_key"])
-    result, usage = await analyze_image(image, "image/png", row["name"])
+    chosen_species = None
+    if row["species"] != "pending":
+        chosen_species = {
+            "species": row["species"],
+            "species_label": row["species_label"],
+            "default_habitat": row["habitat"] or "林地",
+        }
+    result, usage = await analyze_image(image, "image/png", row["name"], chosen_species)
     prompt = render_prompt(row["name"], {"traits_base": result["traits"], "attrs_base": result["attrs"], **result})
     async with pool.acquire() as conn, conn.transaction():
         locked = await conn.fetchrow("SELECT analysis_status FROM birth_jobs WHERE animal_id=$1 FOR UPDATE", aid)
@@ -128,12 +135,12 @@ async def relationships_step(pool, aid: int):
     status = await pool.fetchval("SELECT relationships_status FROM birth_jobs WHERE animal_id=$1", aid)
     if status == "complete":
         return
-    new = await pool.fetchrow("""SELECT a.id,a.species,a.habitat,p.traits_base,p.backstory,p.diet,p.attrs_base
+    new = await pool.fetchrow("""SELECT a.id,a.species,a.species_label,a.habitat,p.traits_base,p.backstory,p.diet,p.attrs_base
       FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1 AND a.birth_status='born'""", aid)
     if not new:
         return
     await pool.execute("UPDATE birth_jobs SET relationships_status='running',relationship_attempts=relationship_attempts+1,updated_at=now(),errors=errors-'relationships' WHERE animal_id=$1", aid)
-    others = await pool.fetch("""SELECT a.id,a.species,a.habitat,p.traits_base,p.backstory,p.diet,p.attrs_base
+    others = await pool.fetch("""SELECT a.id,a.species,a.species_label,a.habitat,p.traits_base,p.backstory,p.diet,p.attrs_base
       FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id<>$1 AND a.birth_status='born'""", aid)
     failures = []
     for old in others:

@@ -20,6 +20,18 @@ export const SPECIES: Species[] = [
   { id: 'deer', label: '鹿', habitat: '林地', color: '#a16207' },
   { id: 'squirrel', label: '松鼠', habitat: '林地', color: '#c2410c' },
   { id: 'raccoon', label: '浣熊', habitat: '林地', color: '#64748b' },
+  { id: 'bear', label: '熊', habitat: '林地', color: '#78350f' },
+  { id: 'wolf', label: '狼', habitat: '林地', color: '#475569' },
+  { id: 'frog', label: '青蛙', habitat: '水池', color: '#22c55e' },
+  { id: 'duck', label: '鸭子', habitat: '水池', color: '#facc15' },
+  { id: 'fish', label: '鱼', habitat: '水池', color: '#0ea5e9' },
+  { id: 'butterfly', label: '蝴蝶', habitat: '雨林', color: '#d946ef' },
+  { id: 'snake', label: '蛇', habitat: '雨林', color: '#65a30d' },
+  { id: 'horse', label: '马', habitat: '草原', color: '#92400e' },
+  { id: 'sheep', label: '羊', habitat: '草原', color: '#e2e8f0' },
+  { id: 'pig', label: '猪', habitat: '草原', color: '#fb7185' },
+  { id: 'chicken', label: '鸡', habitat: '草原', color: '#ef4444' },
+  { id: 'owl', label: '猫头鹰', habitat: '林地', color: '#854d0e' },
 ]
 
 export const HABITATS = ['草原', '竹林', '水池', '雪地', '林地', '雨林'] as const
@@ -82,6 +94,9 @@ export const DIETS: Record<string, string[]> = {
   hippo: ['watergrass'], panda: ['bamboo'], turtle: ['veg'],
   dog: ['bone'], monkey: ['banana'], fox: ['meat', 'berry'], squirrel: ['nut'],
   raccoon: ['berry', 'fish'], peacock: ['seed', 'berry'], bird: ['bug', 'seed'],
+  bear: ['fish', 'berry', 'honey'], wolf: ['meat'], frog: ['bug'], duck: ['seed', 'watergrass'],
+  fish: ['watergrass', 'bug'], butterfly: ['honey'], snake: ['meat'], horse: ['grass', 'carrot'],
+  sheep: ['grass', 'leaf'], pig: ['veg', 'carrot'], chicken: ['seed', 'bug'], owl: ['meat'],
 }
 /** Supplementary foods: apple / honey are nobody's main food, but a few species like them a little. */
 export const SUPPLEMENT_FOODS: Record<string, string[]> = {

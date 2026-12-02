@@ -16,13 +16,22 @@ TRAITS = ("boldness", "curiosity", "sociability", "playfulness", "independence",
 ATTRS = ("ferocity", "speed", "size", "defense", "adaptability")
 POSES = ("walk1", "walk2", "eat", "sleep")
 SPECIES = {
-    "cat": ("猫", "林地"), "dog": ("狗", "林地"), "rabbit": ("兔子", "林地"),
-    "panda": ("熊猫", "竹林"), "elephant": ("大象", "草原"), "giraffe": ("长颈鹿", "草原"),
-    "lion": ("狮子", "草原"), "penguin": ("企鹅", "雪地"), "bird": ("鸟", "雨林"),
-    "turtle": ("乌龟", "水池"), "fox": ("狐狸", "林地"), "monkey": ("猴子", "雨林"),
-    "tiger": ("老虎", "草原"), "zebra": ("斑马", "草原"), "hippo": ("河马", "水池"),
-    "kangaroo": ("袋鼠", "草原"), "peacock": ("孔雀", "林地"), "deer": ("鹿", "林地"),
-    "squirrel": ("松鼠", "林地"), "raccoon": ("浣熊", "林地"),
+    "cat": ("猫", "林地", "#f59e0b"), "dog": ("狗", "林地", "#b7791f"),
+    "rabbit": ("兔子", "林地", "#f9a8d4"), "panda": ("熊猫", "竹林", "#374151"),
+    "elephant": ("大象", "草原", "#9ca3af"), "giraffe": ("长颈鹿", "草原", "#d97706"),
+    "lion": ("狮子", "草原", "#f59e0b"), "penguin": ("企鹅", "雪地", "#1f2937"),
+    "bird": ("鸟", "雨林", "#38bdf8"), "turtle": ("乌龟", "水池", "#65a30d"),
+    "fox": ("狐狸", "林地", "#ea580c"), "monkey": ("猴子", "雨林", "#92400e"),
+    "tiger": ("老虎", "草原", "#f97316"), "zebra": ("斑马", "草原", "#475569"),
+    "hippo": ("河马", "水池", "#a78bfa"), "kangaroo": ("袋鼠", "草原", "#a16207"),
+    "peacock": ("孔雀", "林地", "#0d9488"), "deer": ("鹿", "林地", "#a16207"),
+    "squirrel": ("松鼠", "林地", "#c2410c"), "raccoon": ("浣熊", "林地", "#64748b"),
+    "bear": ("熊", "林地", "#78350f"), "wolf": ("狼", "林地", "#64748b"),
+    "frog": ("青蛙", "水池", "#22c55e"), "duck": ("鸭子", "水池", "#eab308"),
+    "fish": ("鱼", "水池", "#0ea5e9"), "butterfly": ("蝴蝶", "雨林", "#ec4899"),
+    "snake": ("蛇", "雨林", "#16a34a"), "horse": ("马", "草原", "#92400e"),
+    "sheep": ("羊", "草原", "#e5e7eb"), "pig": ("猪", "草原", "#fb7185"),
+    "chicken": ("鸡", "草原", "#ef4444"), "owl": ("猫头鹰", "林地", "#7c2d12"),
 }
 NAME_A = ("小", "大", "圆", "暖", "闪", "软", "勇", "慢", "甜", "风")
 NAME_B = ("豆", "团", "果", "云", "星", "芽", "宝", "卷", "米", "球")
@@ -78,20 +87,36 @@ async def llm_json(messages: list[dict[str, Any]], model_env: str = "LLM_VISION_
     return json_from_model(content), usage
 
 
-async def analyze_image(image: bytes, content_type: str, name: str) -> tuple[dict[str, Any], dict[str, Any]]:
-    prompt = """你是涂鸦动物园的视觉分析器。只分析图片和名字，不评画得好坏，不做准入判定。严格返回一个 JSON 对象：
-{"species":"白名单英文id或custom","species_label":"中文种类","habitat":"草原/竹林/水池/雪地/林地/雨林","diet":"食肉/食草/杂食","traits":{"boldness":{"value":0-10,"reason":"依据"},"curiosity":{},"sociability":{},"playfulness":{},"independence":{},"patience":{}},"attrs":{"ferocity":{},"speed":{},"size":{},"defense":{},"adaptability":{}},"backstory":"性格小传","voice":"说话风格","keeper_comment":"园长点评"}。
-每个 traits/attrs 项必须含 value 和 reason；依据需引用画面或名字特征。species 优先从 cat,dog,rabbit,panda,elephant,giraffe,lion,penguin,bird,turtle,fox,monkey,tiger,zebra,hippo,kangaroo,peacock,deer,squirrel,raccoon 选择，不认识才 custom。"""
+async def analyze_image(image: bytes, content_type: str, name: str, chosen_species: dict[str, str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
+    species_ids = ",".join(SPECIES)
+    chosen_instruction = ""
+    if chosen_species:
+        chosen_instruction = f"""物种由用户指定为“{chosen_species['species_label']}”（代码值 {chosen_species['species']}），不要识别或更改物种。
+只分析性格、属性、食性、栖息地和文字资料。默认栖息地为{chosen_species['default_habitat']}；预定义物种只有画面明显指向其他环境时才调整，自创物种按习性和画面选择最合适的栖息地。"""
+    else:
+        chosen_instruction = f"species 优先从 {species_ids} 选择，不认识才 custom。"
+    prompt = f"""你是涂鸦动物园的视觉分析器。只分析图片和名字，不评画得好坏，不做准入判定。{chosen_instruction}
+严格返回一个 JSON 对象：
+{{"species":"白名单英文id或custom","species_label":"中文种类","habitat":"草原/竹林/水池/雪地/林地/雨林","diet":"食肉/食草/杂食","traits":{{"boldness":{{"value":0-10,"reason":"依据"}},"curiosity":{{}},"sociability":{{}},"playfulness":{{}},"independence":{{}},"patience":{{}}}},"attrs":{{"ferocity":{{}},"speed":{{}},"size":{{}},"defense":{{}},"adaptability":{{}}}},"backstory":"性格小传","voice":"说话风格","keeper_comment":"园长点评"}}。
+每个 traits/attrs 项必须含 value 和 reason；依据需引用画面或名字特征。"""
     data_url = f"data:{content_type};base64,{base64.b64encode(image).decode()}"
     raw, usage = await llm_json([{"role": "system", "content": prompt}, {"role": "user", "content": [{"type": "text", "text": f"动物名字：{name}"}, {"type": "image_url", "image_url": {"url": data_url}}]}])
-    species = str(raw.get("species", "custom")).lower()
-    if species not in SPECIES: species = "custom"
-    default_label, default_habitat = SPECIES.get(species, (str(raw.get("species_label") or "自创种类")[:80], "林地"))
+    if chosen_species:
+        species = chosen_species["species"]
+        default_label = chosen_species["species_label"]
+        default_habitat = chosen_species["default_habitat"]
+    else:
+        species = str(raw.get("species", "custom")).lower()
+        if species not in SPECIES: species = "custom"
+        species_data = SPECIES.get(species)
+        default_label = species_data[0] if species_data else str(raw.get("species_label") or "自创种类")[:80]
+        default_habitat = species_data[1] if species_data else "林地"
     habitat = str(raw.get("habitat", default_habitat))
     if habitat not in ("草原", "竹林", "水池", "雪地", "林地", "雨林"): habitat = default_habitat
     diet = str(raw.get("diet", "杂食"))
     if diet not in ("食肉", "食草", "杂食"): diet = "杂食"
-    return {"species": species, "species_label": str(raw.get("species_label") or default_label)[:80], "habitat": habitat, "diet": diet, "traits": value_reason_map(raw.get("traits"), TRAITS), "attrs": value_reason_map(raw.get("attrs"), ATTRS), "backstory": str(raw.get("backstory", ""))[:2000], "voice": str(raw.get("voice", ""))[:500], "keeper_comment": str(raw.get("keeper_comment", ""))[:1000]}, usage
+    label = default_label if chosen_species else str(raw.get("species_label") or default_label)[:80]
+    return {"species": species, "species_label": label, "habitat": habitat, "diet": diet, "traits": value_reason_map(raw.get("traits"), TRAITS), "attrs": value_reason_map(raw.get("attrs"), ATTRS), "backstory": str(raw.get("backstory", ""))[:2000], "voice": str(raw.get("voice", ""))[:500], "keeper_comment": str(raw.get("keeper_comment", ""))[:1000]}, usage
 
 
 def minio_client() -> Minio:

@@ -35,6 +35,15 @@ DIETS = {
     "hippo": ["watergrass"], "panda": ["bamboo"], "turtle": ["veg"], "dog": ["bone"],
     "monkey": ["banana"], "fox": ["meat", "berry"], "squirrel": ["nut"],
     "raccoon": ["berry", "fish"], "peacock": ["seed", "berry"], "bird": ["bug", "seed"],
+    "bear": ["honey", "fish", "berry"], "wolf": ["meat"], "frog": ["bug"],
+    "duck": ["seed", "watergrass"], "fish": ["watergrass", "bug"], "butterfly": ["honey"],
+    "snake": ["meat"], "horse": ["grass", "carrot"], "sheep": ["grass", "leaf"],
+    "pig": ["veg", "apple"], "chicken": ["seed", "bug"], "owl": ["meat"],
+}
+DIET_FOODS = {
+    "食肉": ["meat", "fish"],
+    "食草": ["grass", "leaf", "carrot", "veg", "watergrass", "bamboo", "berry", "apple", "banana", "seed", "nut"],
+    "杂食": ["meat", "fish", "grass", "leaf", "carrot", "veg", "berry", "apple", "banana", "seed", "nut", "bug"],
 }
 SUPPLEMENTS = {"apple": ["rabbit", "deer", "monkey", "squirrel", "raccoon"], "honey": ["monkey", "squirrel", "raccoon"]}
 FOOD_SOURCES = [
@@ -191,12 +200,11 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
 async def list_animals(request: Request, deviceId: str | None = None) -> dict[str, Any]:
     async with request.app.state.pool.acquire() as conn:
         animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY created_at DESC")]
-        species_rows = await conn.fetch("SELECT * FROM custom_species ORDER BY created_at DESC")
+        species_rows = await conn.fetch("SELECT * FROM custom_species WHERE is_disabled=false ORDER BY usage_count DESC,created_at DESC LIMIT 60")
         board_rows = await conn.fetch("SELECT nickname,points FROM keeper_board WHERE week=$1 ORDER BY points DESC LIMIT 10", _week_key())
     custom_species = [{
-        "id": r["id"], "label": r["label"], "description": r["description"], "kind": r["kind"],
-        "habitat": r["habitat"], "foods": r["foods"], "friendlyWith": r["friendly_with"],
-        "createdBy": r["created_by"], "createdAt": r["created_at"],
+        "id": r["id"], "label": r["label"], "usageCount": r["usage_count"],
+        "createdBy": r["created_by_device"], "createdAt": r["created_at"],
     } for r in species_rows]
     recent = list(dict.fromkeys(a.get("artistName") for a in animals if a.get("artistName")))[:8]
     popular = sorted((a for a in animals if a["ratingCount"] >= 3 and a["ratingAvg"] is not None), key=lambda a: a["ratingAvg"], reverse=True)[:10]
@@ -275,7 +283,7 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
                 raise HTTPException(409, f"{FOOD_LABEL[feed_food]}不够啦，先去采集")
             inventory[feed_food] -= 1
             custom_foods = animal["custom_foods"]
-            mains = custom_foods if custom_foods else DIETS.get(animal["species"], [])
+            mains = custom_foods if custom_foods else (DIET_FOODS.get(animal["diet"], []) if animal["species"] == "custom" else DIETS.get(animal["species"], []))
             feed_effect = "main" if feed_food in mains else ("supplement" if not custom_foods and animal["species"] in SUPPLEMENTS.get(feed_food, []) else "wrong")
             points = 5 if feed_effect == "main" else 3 if feed_effect == "supplement" else 2
             tasks = dict(dev["tasks"] or {})

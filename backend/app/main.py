@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -14,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, TRAITS, analyze_image, clamp,
+from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
@@ -124,6 +125,33 @@ async def admin_overview(admin=Depends(get_current_admin)):
     return dict(row)
 
 
+@app.get("/api/species")
+async def species_catalog():
+    rows = await app.state.pool.fetch("""SELECT id,label,usage_count FROM custom_species
+      WHERE is_disabled=false ORDER BY usage_count DESC,created_at DESC LIMIT 60""")
+    return {
+        "predefined": [{"id": key, "label": value[0], "habitat": value[1], "color": value[2]} for key, value in SPECIES.items()],
+        "custom": [{"id": row["id"], "label": row["label"], "usageCount": row["usage_count"]} for row in rows],
+    }
+
+
+@app.get("/api/v1/admin/species")
+async def admin_species(admin=Depends(get_current_admin)):
+    rows = await app.state.pool.fetch("""SELECT cs.*,u.email AS creator_email FROM custom_species cs
+      LEFT JOIN users u ON u.id=cs.created_by_user ORDER BY cs.created_at DESC""")
+    return {"items": [{**dict(row), "usageCount": row["usage_count"], "isDisabled": row["is_disabled"],
+                       "createdByDevice": row["created_by_device"], "createdByUser": row["created_by_user"],
+                       "createdAt": row["created_at"]} for row in rows]}
+
+
+@app.post("/api/v1/admin/species/{species_id}/toggle")
+async def admin_toggle_species(species_id: int, admin=Depends(get_current_admin)):
+    row = await app.state.pool.fetchrow("""UPDATE custom_species SET is_disabled=NOT is_disabled
+      WHERE id=$1 RETURNING id,label,is_disabled""", species_id)
+    if not row: raise HTTPException(404, "找不到这个物种")
+    return {"id": row["id"], "label": row["label"], "isDisabled": row["is_disabled"]}
+
+
 @app.get("/api/v1/admin/animals")
 async def admin_animals(page: int = 1, page_size: int = 20, admin=Depends(get_current_admin)):
     page, page_size = max(1, page), min(100, max(1, page_size))
@@ -182,10 +210,44 @@ async def _data_url(body: str) -> tuple[bytes, str]:
     except Exception as e: raise HTTPException(400, "图片格式不正确") from e
 
 
+def _normalize_species_label(value: str) -> str:
+    return re.sub(r"\s+", " ", value.strip()).lower()
+
+
+_SENSITIVE_SPECIES_WORDS = ("傻逼", "操你", "妈的", "习近平", "六四", "法轮功", "纳粹")
+
+
+def _preset_by_label(label: str) -> tuple[str, tuple[str, str, str]] | None:
+    normalized = _normalize_species_label(label)
+    return next(((key, value) for key, value in SPECIES.items() if _normalize_species_label(value[0]) == normalized), None)
+
+
+def _validate_custom_label(value: str) -> tuple[str, str]:
+    label = re.sub(r"\s+", " ", value.strip())
+    normalized = _normalize_species_label(label)
+    if not 1 <= len(label) <= 12:
+        raise HTTPException(400, "物种名须为 1–12 个字")
+    if any(word in normalized for word in _SENSITIVE_SPECIES_WORDS):
+        raise HTTPException(400, "这个物种名不太合适，换一个吧")
+    return label, normalized
+
+
 async def legacy_review(body: dict[str, Any]):
     data, content_type = await _data_url(str(body.get("imageData") or ""))
     name = str(body.get("customLabel") or body.get("species") or "未命名")
-    result, _ = await analyze_image(data, content_type, name)
+    mode = str(body.get("speciesMode") or "ai")
+    chosen_species = None
+    if mode == "preset" and body.get("speciesKey") in SPECIES:
+        key = str(body["speciesKey"]); info = SPECIES[key]
+        chosen_species = {"species": key, "species_label": info[0], "default_habitat": info[1]}
+    elif mode == "custom":
+        label, _ = _validate_custom_label(str(body.get("customSpecies") or ""))
+        preset = _preset_by_label(label)
+        if preset:
+            key, info = preset; chosen_species = {"species": key, "species_label": info[0], "default_habitat": info[1]}
+        else:
+            chosen_species = {"species": "custom", "species_label": label, "default_habitat": "林地"}
+    result, _ = await analyze_image(data, content_type, name, chosen_species)
     return {"score": 100, "verdict": "分析完成即可入园", "comment": result["keeper_comment"], "suggestion": "", "passed": True, "analysis": result}
 
 
@@ -193,7 +255,7 @@ async def legacy_admit(body: dict[str, Any]):
     from io import BytesIO
     data, content_type = await _data_url(str(body.get("imageData") or ""))
     upload = UploadFile(file=BytesIO(data), filename="drawing.png", headers={"content-type": content_type})
-    response = await analyze(upload, str(body.get("name") or ""), False, str(body.get("deviceId") or "legacy"), str(body.get("artistName") or "访客"), str(body.get("guestSessionId") or "") or None, None)
+    response = await analyze(upload, str(body.get("name") or ""), False, str(body.get("deviceId") or "legacy"), str(body.get("artistName") or "访客"), str(body.get("guestSessionId") or "") or None, str(body.get("speciesMode") or "ai"), body.get("speciesKey"), body.get("customSpecies"), None)
     row = await app.state.pool.fetchrow("SELECT * FROM animals WHERE id=$1", response["animalId"])
     return {"animal": public_animal(row, str(body.get("deviceId") or "")), "status": "queued"}
 
@@ -210,8 +272,29 @@ async def legacy_frames(body: dict[str, Any]):
 
 
 @app.post("/api/animals/analyze")
-async def analyze(image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), user=Depends(get_current_user_optional)):
+async def analyze(image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), speciesMode: str = Form(...), speciesKey: str | None = Form(None), customSpecies: str | None = Form(None), user=Depends(get_current_user_optional)):
     user_id = user["id"] if user else None
+    if speciesMode not in {"preset", "custom", "ai"}:
+        raise HTTPException(400, "speciesMode 须为 preset / custom / ai")
+    selected_species = "pending"
+    selected_label = "待识别"
+    selected_habitat = ""
+    custom_label: str | None = None
+    custom_norm: str | None = None
+    if speciesMode == "preset":
+        if not speciesKey or speciesKey not in SPECIES:
+            raise HTTPException(400, "请选择有效的常见物种")
+        selected_species = speciesKey
+        selected_label, selected_habitat, _ = SPECIES[speciesKey]
+    elif speciesMode == "custom":
+        custom_label, custom_norm = _validate_custom_label(customSpecies or "")
+        preset = _preset_by_label(custom_label)
+        if preset:
+            selected_species, info = preset
+            selected_label, selected_habitat = info[0], info[1]
+            custom_label = custom_norm = None
+        else:
+            selected_species, selected_label, selected_habitat = "custom", custom_label, "林地"
     if user and (not artistName or artistName == "访客"):
         artistName = user.get("nickname") or "访客"
     if not user:
@@ -228,10 +311,19 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
     key = f"drawings/{uuid.uuid4().hex}.png"
     await asyncio.to_thread(put_object, key, data, image.content_type or "image/png")
     async with app.state.pool.acquire() as conn, conn.transaction():
+        custom_species_id = None
+        if custom_norm:
+            row = await conn.fetchrow("""INSERT INTO custom_species(label,label_norm,created_by_device,created_by_user,usage_count)
+              VALUES($1,$2,$3,$4,1)
+              ON CONFLICT(label_norm) DO UPDATE SET usage_count=custom_species.usage_count+1
+              WHERE custom_species.is_disabled=false RETURNING id""", custom_label, custom_norm, deviceId, user_id)
+            if not row:
+                raise HTTPException(400, "这个物种名不太合适，换一个吧")
+            custom_species_id = row["id"]
         animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
-        await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status)
-          VALUES($1,$2,'pending','待识别','',$3,$4,$5,'出生中',$6,75,now(),$7,$8,$9,CASE WHEN $8 THEN now() ELSE NULL END,'queued')""",
-          animal_id, chosen, public_url(key), artistName, deviceId, key, user_id, not bool(user), guestSessionId)
+        await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status,custom_species_id,is_custom)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'出生中',$9,75,now(),$10,$11,$12,CASE WHEN $11 THEN now() ELSE NULL END,'queued',$13,$14)""",
+          animal_id, chosen, selected_species, selected_label, selected_habitat, public_url(key), artistName, deviceId, key, user_id, not bool(user), guestSessionId, custom_species_id, bool(custom_species_id))
         await conn.execute("""INSERT INTO birth_jobs(animal_id,analysis_status,frames_status,relationships_status,queued_at)
           VALUES($1,'queued','pending','pending',now())""", animal_id)
     try:
@@ -418,13 +510,19 @@ class EventIn(BaseModel):
 async def enqueue(body:EventIn):
     action={"feed":"feed","pet":"pet","soothe":"pet","call":"call"}.get(body.action)
     if not action: raise HTTPException(400,"action 须为 feed / pet / soothe / call")
-    if not await app.state.pool.fetchval("SELECT 1 FROM animals WHERE id=$1",body.animalId): raise HTTPException(404,"找不到这只动物")
-    delta={"queued":True,"deviceId":body.deviceId,"foodId":body.foodId}
+    animal = await app.state.pool.fetchrow("SELECT species,diet,custom_foods FROM animals WHERE id=$1",body.animalId)
+    if not animal: raise HTTPException(404,"找不到这只动物")
+    feed_effect = None
+    if action == "feed":
+        from .legacy import DIETS, DIET_FOODS, SUPPLEMENTS
+        mains = animal["custom_foods"] or (DIET_FOODS.get(animal["diet"], []) if animal["species"] == "custom" else DIETS.get(animal["species"], []))
+        feed_effect = "main" if body.foodId in mains else ("supplement" if animal["species"] in SUPPLEMENTS.get(body.foodId or "", []) else "wrong")
+    delta={"queued":True,"deviceId":body.deviceId,"foodId":body.foodId,"feedEffect":feed_effect}
     row=await app.state.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES(NULL,$1,$2,$3,$4::jsonb) RETURNING *","visitor_"+action,body.animalId,body.nickname,delta)
     event=dict(row); event["ts"]=event["ts"].isoformat(); await app.state.harness.publish(event)
-    settle_kind = "feed_main" if action == "feed" else ("pet" if action == "pet" else "call")
+    settle_kind = f"feed_{feed_effect}" if action == "feed" else ("pet" if action == "pet" else "call")
     asyncio.create_task(settle_environment(body.animalId, settle_kind, event["id"]))
-    return {"queued":True,"eventId":row["id"]}
+    return {"queued":True,"eventId":row["id"],"feedEffect":feed_effect}
 
 
 async def settle_environment(aid:int,kind:str,source_event:int|None=None):

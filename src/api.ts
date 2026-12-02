@@ -66,6 +66,11 @@ export async function trackVisit(path: string): Promise<VisitStats | null> {
 function dataUrlFile(dataUrl:string):File { const [head,encoded]=dataUrl.split(',');const raw=atob(encoded);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);return new File([bytes],'drawing.png',{type:head.match(/data:([^;]+)/)?.[1]||'image/png'}) }
 export interface BirthResponse { animalId:number;name:string;status:'queued';birth:{analysis:string;frames:string;relationships:string} }
 export interface BirthStatus { animal_id:number;analysis_status:string;frames_status:string;relationships_status:string;analysis_attempts?:number;frame_attempts?:number;relationship_attempts?:number;errors?:Record<string,unknown>;completed_at?:string|null }
+export type SpeciesMode = 'preset' | 'custom' | 'ai'
+export interface SpeciesOption { id:string; label:string; habitat:string; color:string }
+export interface CustomSpeciesOption { id:string; label:string; usageCount:number }
+export interface SpeciesCatalog { predefined:SpeciesOption[]; custom:CustomSpeciesOption[] }
+export interface AnalyzeSpecies { speciesMode:SpeciesMode; speciesKey?:string; customSpecies?:string }
 const guest = () => getGuestSessionId()
 export const authApi = {
   me: () => apiFetch<User>('/api/v1/auth/me'), sendCode: (email:string) => apiFetch('/api/v1/auth/send-code',{method:'POST',body:JSON.stringify({email})}),
@@ -85,7 +90,8 @@ export function acceptAuth(result:AuthResult){ setTokens(result.access_token,res
 export const api = {
   list:(deviceId:string)=>apiFetch(`/api/listAnimals?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   state:(deviceId:string)=>apiFetch(`/api/state?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
-  analyze:(imageData:string,name:string,randomName:boolean,deviceId:string,artistName:string)=>{const f=new FormData();f.append('image',dataUrlFile(imageData));f.append('name',name);f.append('randomName',String(randomName));f.append('deviceId',deviceId);f.append('guestSessionId',guest());f.append('artistName',artistName||'访客');return apiFetch<BirthResponse>('/api/animals/analyze',{method:'POST',body:f})},
+  species:()=>apiFetch<SpeciesCatalog>('/api/species'),
+  analyze:(imageData:string,name:string,randomName:boolean,deviceId:string,artistName:string,chosen:AnalyzeSpecies)=>{const f=new FormData();f.append('image',dataUrlFile(imageData));f.append('name',name);f.append('randomName',String(randomName));f.append('deviceId',deviceId);f.append('guestSessionId',guest());f.append('artistName',artistName||'访客');f.append('speciesMode',chosen.speciesMode);if(chosen.speciesKey)f.append('speciesKey',chosen.speciesKey);if(chosen.customSpecies)f.append('customSpecies',chosen.customSpecies);return apiFetch<BirthResponse>('/api/animals/analyze',{method:'POST',body:f})},
   birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),
   retryBirth:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/birth/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
   retryFrames:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
@@ -96,4 +102,4 @@ export const api = {
   adoptGuest:(deviceId:string)=>apiFetch<{adoptedAnimalId:number|null}>('/api/animals/adopt-guest',{method:'POST',body:JSON.stringify({guestSessionId:guest(),deviceId})}),
   heartbeat:()=>apiFetch('/api/guest/heartbeat',{method:'POST',body:JSON.stringify({guestSessionId:guest()})}),
 }
-export const adminApi={overview:()=>apiFetch('/api/v1/admin/overview'),users:(q='',page=1)=>apiFetch(`/api/v1/admin/users?q=${encodeURIComponent(q)}&page=${page}`),toggleUser:(id:number)=>apiFetch(`/api/v1/admin/users/${id}/toggle-active`,{method:'POST'}),animals:(page=1)=>apiFetch(`/api/v1/admin/animals?page=${page}`),deleteAnimal:(id:number)=>apiFetch(`/api/v1/admin/animals/${id}`,{method:'DELETE'}),stats:()=>apiFetch('/api/admin/analytics/stats')}
+export const adminApi={overview:()=>apiFetch('/api/v1/admin/overview'),users:(q='',page=1)=>apiFetch(`/api/v1/admin/users?q=${encodeURIComponent(q)}&page=${page}`),toggleUser:(id:number)=>apiFetch(`/api/v1/admin/users/${id}/toggle-active`,{method:'POST'}),animals:(page=1)=>apiFetch(`/api/v1/admin/animals?page=${page}`),deleteAnimal:(id:number)=>apiFetch(`/api/v1/admin/animals/${id}`,{method:'DELETE'}),species:()=>apiFetch('/api/v1/admin/species'),toggleSpecies:(id:number)=>apiFetch(`/api/v1/admin/species/${id}/toggle`,{method:'POST'}),stats:()=>apiFetch('/api/admin/analytics/stats')}

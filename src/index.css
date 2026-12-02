@@ -81,6 +81,15 @@ html[data-theme="dark"] .mapview img, html[data-theme="dark"] .stage { filter: s
 .info-form { display: flex; flex-direction: column; gap: 10px; max-width: 480px; }
 .info-form label { display: flex; flex-direction: column; gap: 4px; font-weight: bold; }
 .info-form input, .info-form select { padding: 8px; border-radius: 8px; border: 1px solid var(--input-border); background: var(--input-bg); color: var(--text); font-size: 15px; }
+.species-picker { display:flex; flex-direction:column; gap:8px; padding:10px; border:2px solid var(--row-border); border-radius:12px; }
+.species-picker h3 { margin:4px 0 0; font-size:14px; }
+.species-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(90px,1fr)); gap:6px; }
+.species-chip { display:flex; align-items:center; justify-content:center; gap:6px; min-height:36px; padding:6px 9px; border:2px solid var(--panel-border); border-radius:999px; background:var(--panel); color:var(--text); cursor:pointer; }
+.species-chip i { width:10px; height:10px; border-radius:50%; box-shadow:0 0 0 1px #0002; }
+.species-chip small { color:var(--muted); font-size:10px; }
+.species-chip.on { border-color:var(--accent); background:var(--accent-soft); font-weight:bold; }
+.species-chip.guess { align-self:flex-start; }
+.custom-species-tag { display:inline-block; margin-left:5px; padding:1px 5px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:10px; font-style:normal; vertical-align:middle; }
 .preview { width: 160px; border-radius: 12px; border: 2px solid var(--panel-border); }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .err { color: var(--danger); }
