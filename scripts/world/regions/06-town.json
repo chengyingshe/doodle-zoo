@@ -1,0 +1,215 @@
+{
+  "id": "town",
+  "name": "中央小镇",
+  "rect": [
+    64,
+    55,
+    57,
+    48
+  ],
+  "kind": "town",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        57,
+        48
+      ],
+      "type": "cobble"
+    }
+  ],
+  "objects": [
+    {
+      "type": "fountain",
+      "x": 27,
+      "y": 22,
+      "w": 3,
+      "h": 3,
+      "name": "中央喷泉"
+    },
+    {
+      "type": "market-stall",
+      "x": 9,
+      "y": 12,
+      "w": 2
+    },
+    {
+      "type": "market-stall",
+      "x": 44,
+      "y": 12,
+      "w": 2
+    },
+    {
+      "type": "hut",
+      "x": 10,
+      "y": 34,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "type": "hut",
+      "x": 44,
+      "y": 34,
+      "w": 2,
+      "h": 2
+    },
+    {
+      "type": "feed-bowl",
+      "x": 19,
+      "y": 32,
+      "sourceId": "feed-bone",
+      "name": "饲料站·肉骨头"
+    },
+    {
+      "type": "feed-bowl",
+      "x": 36,
+      "y": 32,
+      "sourceId": "feed-meat",
+      "name": "饲料站·肉块"
+    },
+    {
+      "type": "beehive",
+      "x": 28,
+      "y": 37,
+      "sourceId": "feed-honey",
+      "name": "饲料站·蜂蜜"
+    },
+    {
+      "type": "well",
+      "x": 47,
+      "y": 25
+    },
+    {
+      "type": "signpost",
+      "x": 31,
+      "y": 8,
+      "blocking": false
+    },
+    {
+      "type": "lamp-post",
+      "x": 8,
+      "y": 7,
+      "blocking": false
+    },
+    {
+      "type": "lamp-post",
+      "x": 20,
+      "y": 7,
+      "blocking": false
+    },
+    {
+      "type": "lamp-post",
+      "x": 36,
+      "y": 7,
+      "blocking": false
+    },
+    {
+      "type": "lamp-post",
+      "x": 48,
+      "y": 7,
+      "blocking": false
+    },
+    {
+      "type": "lamp-post",
+      "x": 16,
+      "y": 41,
+      "blocking": false
+    },
+    {
+      "type": "lamp-post",
+      "x": 40,
+      "y": 41,
+      "blocking": false
+    },
+    {
+      "type": "bench",
+      "x": 8,
+      "y": 25,
+      "blocking": false
+    },
+    {
+      "type": "bench",
+      "x": 48,
+      "y": 25,
+      "blocking": false
+    },
+    {
+      "type": "bench",
+      "x": 20,
+      "y": 36,
+      "blocking": false
+    },
+    {
+      "type": "bench",
+      "x": 36,
+      "y": 36,
+      "blocking": false
+    },
+    {
+      "type": "gate",
+      "x": 0,
+      "y": 24,
+      "blocking": false
+    },
+    {
+      "type": "gate",
+      "x": 56,
+      "y": 24,
+      "blocking": false
+    },
+    {
+      "type": "gate",
+      "x": 28,
+      "y": 0,
+      "blocking": false
+    },
+    {
+      "type": "gate",
+      "x": 28,
+      "y": 47,
+      "blocking": false
+    }
+  ],
+  "arenas": [
+    {
+      "id": "social",
+      "kind": "social",
+      "ellipse": [
+        28,
+        24,
+        14,
+        11
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 24
+    },
+    {
+      "x": 56,
+      "y": 24
+    },
+    {
+      "x": 28,
+      "y": 0
+    },
+    {
+      "x": 28,
+      "y": 47
+    }
+  ],
+  "decor": [
+    {
+      "type": "lantern",
+      "density": 0.002,
+      "on": [
+        "cobble"
+      ]
+    }
+  ],
+  "fence": false
+}

@@ -1,0 +1,178 @@
+{
+  "id": "pond",
+  "name": "水池与海滩",
+  "rect": [
+    124,
+    6,
+    57,
+    45
+  ],
+  "kind": "habitat",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        57,
+        45
+      ],
+      "type": "sand"
+    },
+    {
+      "op": "ellipse",
+      "center": [
+        30,
+        18
+      ],
+      "radius": [
+        22,
+        14
+      ],
+      "type": "water"
+    },
+    {
+      "op": "ring",
+      "center": [
+        30,
+        18
+      ],
+      "radius": [
+        25,
+        17
+      ],
+      "inner": 0.84,
+      "type": "sand"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        4,
+        37,
+        49,
+        7
+      ],
+      "type": "sand"
+    },
+    {
+      "op": "path",
+      "points": [
+        [
+          5,
+          22
+        ],
+        [
+          52,
+          22
+        ]
+      ],
+      "width": 2,
+      "type": "bridge"
+    }
+  ],
+  "objects": [
+    {
+      "type": "shell",
+      "x": 10,
+      "y": 40,
+      "blocking": false
+    },
+    {
+      "type": "starfish",
+      "x": 19,
+      "y": 42,
+      "blocking": false
+    },
+    {
+      "type": "bridge-arch",
+      "x": 27,
+      "y": 21,
+      "w": 2,
+      "blocking": false
+    },
+    {
+      "type": "fish",
+      "x": 4,
+      "y": 18,
+      "w": 1,
+      "h": 1,
+      "sourceId": "fish-pond",
+      "name": "fish-pond"
+    },
+    {
+      "type": "reeds",
+      "x": 45,
+      "y": 22,
+      "w": 1,
+      "h": 1,
+      "sourceId": "watergrass",
+      "name": "watergrass"
+    }
+  ],
+  "arenas": [
+    {
+      "id": "rest",
+      "kind": "rest",
+      "rect": [
+        4,
+        4,
+        13,
+        9
+      ]
+    },
+    {
+      "id": "activity",
+      "kind": "activity",
+      "rect": [
+        3,
+        8,
+        6,
+        14
+      ]
+    },
+    {
+      "id": "forage",
+      "kind": "forage",
+      "rect": [
+        31,
+        27,
+        18,
+        11
+      ]
+    },
+    {
+      "id": "drink",
+      "kind": "drink",
+      "rect": [
+        5,
+        34,
+        45,
+        4
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 22
+    },
+    {
+      "x": 56,
+      "y": 22
+    },
+    {
+      "x": 28,
+      "y": 44
+    }
+  ],
+  "decor": [
+    {
+      "type": "reeds",
+      "density": 0.007,
+      "on": [
+        "sand"
+      ]
+    }
+  ],
+  "fence": true
+}

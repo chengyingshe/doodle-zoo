@@ -114,4 +114,28 @@ def start_path(state: dict[str, Any], goals: Iterable[Iterable[int]], animal: di
 def spawn_state(animal: dict[str, Any], rng: random.Random | None = None) -> dict[str, Any]:
     sector=animal_sector(animal) or "forest"
     tile=random_tile_in_arena(sector,"rest",animal,rng) or [1,1]
-    return {"tile":tile,"path":[],"pathStartedAt":int(time.time()*1000),"speed":2.5,"facing":"right","pos":[float(tile[0]),float(tile[1])]}
+    return {"worldVersion": world_map()["version"], "tile":tile,"path":[],"pathStartedAt":int(time.time()*1000),"speed":2.5,"facing":"right","pos":[float(tile[0]),float(tile[1])]}
+
+
+def snapshot_needs_migration(state: dict[str, Any], animal: dict[str, Any]) -> bool:
+    """A map-version change respawns movement only; animal needs remain intact."""
+    if state.get("worldVersion") != world_map()["version"]:
+        return True
+    tile = state.get("tile") or state.get("pos") or [-1, -1]
+    try:
+        return not (0 <= float(tile[0]) < world_map()["width"] and 0 <= float(tile[1]) < world_map()["height"])
+    except (TypeError, ValueError, IndexError):
+        return True
+
+
+def migrate_snapshot_state(state: dict[str, Any], animal: dict[str, Any], rng: random.Random | None = None) -> bool:
+    if not snapshot_needs_migration(state, animal):
+        return False
+    preserved = state.get("state")
+    movement = spawn_state(animal, rng)
+    state.update(movement)
+    if preserved is not None:
+        state["state"] = preserved
+    state["phase"] = "acting"
+    state.pop("forageTarget", None)
+    return True

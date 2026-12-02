@@ -1,0 +1,108 @@
+{
+  "id": "oasis",
+  "name": "沙漠绿洲",
+  "rect": [
+    184,
+    6,
+    50,
+    45
+  ],
+  "kind": "scenic",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        50,
+        45
+      ],
+      "type": "dune"
+    },
+    {
+      "op": "ellipse",
+      "center": [
+        25,
+        23
+      ],
+      "radius": [
+        10,
+        7
+      ],
+      "type": "water"
+    },
+    {
+      "op": "ring",
+      "center": [
+        25,
+        23
+      ],
+      "radius": [
+        13,
+        10
+      ],
+      "inner": 0.72,
+      "type": "sand"
+    }
+  ],
+  "objects": [
+    {
+      "type": "cactus",
+      "x": 8,
+      "y": 12
+    },
+    {
+      "type": "cactus",
+      "x": 39,
+      "y": 30
+    },
+    {
+      "type": "bench",
+      "x": 20,
+      "y": 12,
+      "blocking": false
+    }
+  ],
+  "arenas": [
+    {
+      "id": "drink",
+      "kind": "drink",
+      "ellipse": [
+        25,
+        23,
+        14,
+        11
+      ]
+    },
+    {
+      "id": "social",
+      "kind": "social",
+      "rect": [
+        8,
+        7,
+        34,
+        10
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 22
+    },
+    {
+      "x": 25,
+      "y": 44
+    }
+  ],
+  "decor": [
+    {
+      "type": "cactus",
+      "density": 0.003,
+      "on": [
+        "dune"
+      ]
+    }
+  ],
+  "fence": false
+}

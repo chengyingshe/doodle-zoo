@@ -1,0 +1,97 @@
+{
+  "id": "mushroom-forest",
+  "name": "蘑菇林",
+  "rect": [
+    124,
+    107,
+    57,
+    47
+  ],
+  "kind": "scenic",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        57,
+        47
+      ],
+      "type": "forest-floor"
+    }
+  ],
+  "objects": [
+    {
+      "type": "mushroom-glow",
+      "x": 10,
+      "y": 12,
+      "blocking": false
+    },
+    {
+      "type": "mushroom-glow",
+      "x": 20,
+      "y": 32,
+      "blocking": false
+    },
+    {
+      "type": "mushroom-glow",
+      "x": 28,
+      "y": 15,
+      "blocking": false
+    },
+    {
+      "type": "mushroom-glow",
+      "x": 37,
+      "y": 31,
+      "blocking": false
+    },
+    {
+      "type": "mushroom-glow",
+      "x": 46,
+      "y": 12,
+      "blocking": false
+    },
+    {
+      "type": "mushroom-glow",
+      "x": 48,
+      "y": 38,
+      "blocking": false
+    }
+  ],
+  "arenas": [
+    {
+      "id": "social",
+      "kind": "social",
+      "ellipse": [
+        28,
+        23,
+        19,
+        14
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 23
+    },
+    {
+      "x": 56,
+      "y": 23
+    },
+    {
+      "x": 28,
+      "y": 0
+    }
+  ],
+  "decor": [
+    {
+      "type": "mushroom-glow",
+      "density": 0.003,
+      "on": [
+        "forest-floor"
+      ]
+    }
+  ],
+  "fence": false
+}

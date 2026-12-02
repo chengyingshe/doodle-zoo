@@ -66,6 +66,8 @@ FOOD_SOURCES = [
     {"id": "feed-meat", "label": "饲料站·肉块", "food": "meat", "emoji": "🍖", "habitats": ["饲料站"]},
     {"id": "feed-bone", "label": "饲料站·肉骨头", "food": "bone", "emoji": "🦴", "habitats": ["饲料站"]},
     {"id": "feed-honey", "label": "饲料站·蜂蜜", "food": "honey", "emoji": "🍯", "habitats": ["饲料站"]},
+    {"id": "orchard-apple", "label": "果园苹果树", "food": "apple", "emoji": "🍎", "habitats": ["果园"]},
+    {"id": "meadow-seed", "label": "花田种子槽", "food": "seed", "emoji": "🌾", "habitats": ["花田"]},
 ]
 SOURCE_MAP = {source["id"]: source for source in FOOD_SOURCES}
 TASKS = [

@@ -1,0 +1,159 @@
+{
+  "id": "forest",
+  "name": "林地",
+  "rect": [
+    64,
+    107,
+    57,
+    47
+  ],
+  "kind": "habitat",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        57,
+        47
+      ],
+      "type": "forest-floor"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        7,
+        34,
+        6,
+        4
+      ],
+      "type": "water"
+    },
+    {
+      "op": "ring",
+      "center": [
+        10,
+        36
+      ],
+      "radius": [
+        5,
+        4
+      ],
+      "inner": 0.65,
+      "type": "sand"
+    }
+  ],
+  "objects": [
+    {
+      "type": "fruit-tree",
+      "x": 36,
+      "y": 18,
+      "w": 2,
+      "h": 2,
+      "sourceId": "apple-tree",
+      "name": "apple-tree"
+    },
+    {
+      "type": "tree",
+      "x": 42,
+      "y": 31,
+      "w": 2,
+      "h": 2,
+      "sourceId": "nut-tree",
+      "name": "nut-tree"
+    },
+    {
+      "type": "tree",
+      "x": 30,
+      "y": 34,
+      "w": 2,
+      "h": 2,
+      "sourceId": "leaf-tree",
+      "name": "leaf-tree"
+    },
+    {
+      "type": "bug-log",
+      "x": 21,
+      "y": 29,
+      "w": 1,
+      "h": 1,
+      "sourceId": "bug-log",
+      "name": "bug-log"
+    },
+    {
+      "type": "fish",
+      "x": 9,
+      "y": 37,
+      "w": 1,
+      "h": 1,
+      "sourceId": "stream-fish",
+      "name": "stream-fish"
+    }
+  ],
+  "arenas": [
+    {
+      "id": "rest",
+      "kind": "rest",
+      "rect": [
+        4,
+        4,
+        13,
+        9
+      ]
+    },
+    {
+      "id": "activity",
+      "kind": "activity",
+      "rect": [
+        20,
+        13,
+        17,
+        12
+      ]
+    },
+    {
+      "id": "forage",
+      "kind": "forage",
+      "rect": [
+        31,
+        27,
+        18,
+        11
+      ]
+    },
+    {
+      "id": "drink",
+      "kind": "drink",
+      "rect": [
+        5,
+        31,
+        12,
+        7
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 23
+    },
+    {
+      "x": 56,
+      "y": 23
+    },
+    {
+      "x": 28,
+      "y": 0
+    }
+  ],
+  "decor": [
+    {
+      "type": "tree",
+      "density": 0.007,
+      "on": [
+        "forest-floor"
+      ]
+    }
+  ],
+  "fence": true
+}

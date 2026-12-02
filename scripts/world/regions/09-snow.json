@@ -1,0 +1,140 @@
+{
+  "id": "snow",
+  "name": "雪山观景台",
+  "rect": [
+    6,
+    107,
+    55,
+    47
+  ],
+  "kind": "habitat",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        55,
+        47
+      ],
+      "type": "snow"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        7,
+        34,
+        6,
+        4
+      ],
+      "type": "ice"
+    },
+    {
+      "op": "ring",
+      "center": [
+        10,
+        36
+      ],
+      "radius": [
+        5,
+        4
+      ],
+      "inner": 0.65,
+      "type": "sand"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        4,
+        2,
+        47,
+        5
+      ],
+      "type": "cliff"
+    }
+  ],
+  "objects": [
+    {
+      "type": "fish",
+      "x": 35,
+      "y": 33,
+      "w": 1,
+      "h": 1,
+      "sourceId": "snow-fish",
+      "name": "snow-fish"
+    },
+    {
+      "type": "rock",
+      "x": 12,
+      "y": 4
+    },
+    {
+      "type": "signpost",
+      "x": 27,
+      "y": 4,
+      "blocking": false
+    }
+  ],
+  "arenas": [
+    {
+      "id": "rest",
+      "kind": "rest",
+      "rect": [
+        4,
+        4,
+        13,
+        9
+      ]
+    },
+    {
+      "id": "activity",
+      "kind": "activity",
+      "rect": [
+        20,
+        13,
+        17,
+        12
+      ]
+    },
+    {
+      "id": "forage",
+      "kind": "forage",
+      "rect": [
+        31,
+        27,
+        18,
+        11
+      ]
+    },
+    {
+      "id": "drink",
+      "kind": "drink",
+      "rect": [
+        5,
+        31,
+        12,
+        7
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 54,
+      "y": 23
+    },
+    {
+      "x": 27,
+      "y": 0
+    }
+  ],
+  "decor": [
+    {
+      "type": "pine",
+      "density": 0.007,
+      "on": [
+        "snow"
+      ]
+    }
+  ],
+  "fence": true
+}

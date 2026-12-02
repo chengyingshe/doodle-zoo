@@ -17,40 +17,17 @@ from agentscope.state import AgentState
 from .core import clamp, llm_json, render_prompt, state_default
 from .legacy import DIETS, DIET_FOODS, FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources
 from .world import (HABITAT_SECTOR, advance_movement, animal_sector, find_path,
-                    interact_tiles, random_tile_in_arena, spawn_state, start_path,
-                    tiles_of_address, world_map)
+                    interact_tiles, migrate_snapshot_state, random_tile_in_arena,
+                    spawn_state, start_path, tiles_of_address, world_map)
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
 INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
-HABITAT_BOUNDS = {name: (7, 92, 12, 82) for name in ("草原", "竹林", "水池", "雪地", "林地", "雨林")}
-HABITAT_POINTS = {
-    "草原": {"water": (88, 76), "rest": (13, 24)},
-    "竹林": {"water": (91, 78), "rest": (18, 22)},
-    "水池": {"water": (24, 58), "rest": (82, 24)},
-    "雪地": {"water": (87, 20), "rest": (18, 76)},
-    "林地": {"water": (91, 18), "rest": (18, 72)},
-    "雨林": {"water": (8, 18), "rest": (82, 72)},
-}
-# Keep these natural source homes and habitat-local percentages aligned with App.tsx.
-NATURAL_SOURCES = {
-    "apple-tree": {"home": "林地", "x": 82, "y": 20},
-    "carrot-patch": {"home": "草原", "x": 20, "y": 73},
-    "bamboo-grove": {"home": "竹林", "x": 80, "y": 72},
-    "berry-bush": {"home": "雨林", "x": 76, "y": 72},
-    "nut-tree": {"home": "林地", "x": 82, "y": 72},
-    "fish-pond": {"home": "水池", "x": 76, "y": 70},
-    "banana-tree": {"home": "雨林", "x": 22, "y": 72},
-    "grass-meadow": {"home": "草原", "x": 18, "y": 74},
-    "leaf-tree": {"home": "林地", "x": 18, "y": 20},
-    "veg-patch": {"home": "草原", "x": 78, "y": 72},
-    "watergrass": {"home": "水池", "x": 20, "y": 72},
-    "seed-feeder": {"home": "雨林", "x": 78, "y": 20},
-    "bug-log": {"home": "林地", "x": 20, "y": 72},
-    "hunting-ground": {"home": "草原", "x": 84, "y": 42},
-    "stream-fish": {"home": "林地", "x": 52, "y": 82},
-    "snow-fish": {"home": "雪地", "x": 28, "y": 66},
-}
+SCENIC_VISIT_ARENAS = [
+    key for key in world_map()["addressTiles"]
+    if key.rsplit(":", 1)[-1] in {"social", "activity"}
+    and key.split(":", 1)[0] not in HABITAT_SECTOR.values()
+]
 
 
 def local_now() -> datetime:
@@ -96,8 +73,11 @@ class AnimalHarness:
                 snapshot[key] = state_default(row["habitat"])
             own = snapshot[key]
             own["habitat"] = row["habitat"]
+            animal = {"habitat": row["habitat"]}
             if "tile" not in own:
-                own.update(spawn_state({"habitat": row["habitat"]}))
+                own.update(spawn_state(animal))
+            else:
+                migrate_snapshot_state(own, animal)
             advance_movement(own)
         await self.save_snapshot(snapshot)
         await self.run_daily_cognition()
@@ -274,7 +254,12 @@ class AnimalHarness:
     def destination_tiles(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int, animal: dict[str, Any]) -> tuple[list[list[int]], int|None]:
         sector = animal_sector({**animal, "habitat": own.get("habitat", "林地")}) or "forest"
         target_id = None
-        if activity == "drink": goals = tiles_of_address(f"{sector}:drink")
+        if activity == "drink":
+            goals = tiles_of_address(f"{sector}:drink")
+            if not goals:
+                drinks = [tiles for key, tiles in world_map()["addressTiles"].items() if key.endswith(":drink") and tiles]
+                pos = own.get("pos", own.get("tile", [0, 0]))
+                goals = min(drinks, key=lambda tiles: min(math.dist(pos, tile) for tile in tiles), default=[])
         elif activity in {"rest", "sleep"}: goals = tiles_of_address(f"{sector}:rest")
         elif activity == "social":
             peers = [(int(k),v) for k,v in snapshot.items() if int(k) != aid]
@@ -284,8 +269,15 @@ class AnimalHarness:
                 goals = [target.get("tile", [0,0])]
             else: goals = tiles_of_address(f"{sector}:activity")
         else:
-            visit = sector if random.random() < .7 else random.choice([s for s in HABITAT_SECTOR.values() if s != sector])
-            goals = tiles_of_address(f"{visit}:activity")
+            roll = random.random()
+            if roll < .60:
+                address = f"{sector}:activity"
+            elif roll < .85:
+                visit = random.choice([s for s in HABITAT_SECTOR.values() if s != sector])
+                address = f"{visit}:activity"
+            else:
+                address = random.choice(SCENIC_VISIT_ARENAS) if SCENIC_VISIT_ARENAS else f"{sector}:activity"
+            goals = tiles_of_address(address)
         return goals, target_id
 
     async def forage_destination(self, own: dict[str, Any], animal: dict[str, Any]) -> tuple[list[list[int]], str]:
@@ -417,6 +409,7 @@ class AnimalHarness:
                 elif state["mood"]<35: activity="drink"
                 else: activity=planned
                 if "tile" not in own: own.update(spawn_state(animal))
+                else: migrate_snapshot_state(own, animal)
                 arrived = advance_movement(own)
                 needs_route = own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
                 if needs_route:

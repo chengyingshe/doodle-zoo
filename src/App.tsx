@@ -34,6 +34,7 @@ const SOURCE_HOME: Record<string, string> = {
   'nut-tree': '林地', 'fish-pond': '水池', 'banana-tree': '雨林', 'grass-meadow': '草原',
   'leaf-tree': '林地', 'veg-patch': '草原', watergrass: '水池', 'seed-feeder': '雨林', 'bug-log': '林地',
   'hunting-ground': '草原', 'stream-fish': '林地', 'snow-fish': '雪地',
+  'orchard-apple': '果园', 'meadow-seed': '花田',
 }
 const SOURCE_POSITIONS: Record<string, { x: number; y: number }> = {
   'apple-tree': { x: 82, y: 20 }, 'carrot-patch': { x: 20, y: 73 }, 'bamboo-grove': { x: 80, y: 72 },

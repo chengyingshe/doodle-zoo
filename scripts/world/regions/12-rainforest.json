@@ -1,0 +1,137 @@
+{
+  "id": "rainforest",
+  "name": "雨林",
+  "rect": [
+    184,
+    107,
+    50,
+    47
+  ],
+  "kind": "habitat",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        50,
+        47
+      ],
+      "type": "rainforest-floor"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        7,
+        34,
+        6,
+        4
+      ],
+      "type": "water"
+    },
+    {
+      "op": "ring",
+      "center": [
+        10,
+        36
+      ],
+      "radius": [
+        5,
+        4
+      ],
+      "inner": 0.65,
+      "type": "sand"
+    }
+  ],
+  "objects": [
+    {
+      "type": "bush",
+      "x": 36,
+      "y": 18,
+      "w": 1,
+      "h": 1,
+      "sourceId": "berry-bush",
+      "name": "berry-bush"
+    },
+    {
+      "type": "banana-tree",
+      "x": 30,
+      "y": 28,
+      "w": 2,
+      "h": 2,
+      "sourceId": "banana-tree",
+      "name": "banana-tree"
+    },
+    {
+      "type": "feeder",
+      "x": 42,
+      "y": 34,
+      "w": 1,
+      "h": 1,
+      "sourceId": "seed-feeder",
+      "name": "seed-feeder"
+    }
+  ],
+  "arenas": [
+    {
+      "id": "rest",
+      "kind": "rest",
+      "rect": [
+        4,
+        4,
+        13,
+        9
+      ]
+    },
+    {
+      "id": "activity",
+      "kind": "activity",
+      "rect": [
+        20,
+        13,
+        17,
+        12
+      ]
+    },
+    {
+      "id": "forage",
+      "kind": "forage",
+      "rect": [
+        31,
+        27,
+        18,
+        11
+      ]
+    },
+    {
+      "id": "drink",
+      "kind": "drink",
+      "rect": [
+        5,
+        31,
+        12,
+        7
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 23
+    },
+    {
+      "x": 25,
+      "y": 0
+    }
+  ],
+  "decor": [
+    {
+      "type": "palm",
+      "density": 0.007,
+      "on": [
+        "rainforest-floor"
+      ]
+    }
+  ],
+  "fence": true
+}

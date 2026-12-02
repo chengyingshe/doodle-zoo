@@ -1,0 +1,146 @@
+{
+  "id": "grassland",
+  "name": "草原",
+  "rect": [
+    6,
+    6,
+    55,
+    45
+  ],
+  "kind": "habitat",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        55,
+        45
+      ],
+      "type": "grass"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        7,
+        34,
+        6,
+        4
+      ],
+      "type": "water"
+    },
+    {
+      "op": "ring",
+      "center": [
+        10,
+        36
+      ],
+      "radius": [
+        5,
+        4
+      ],
+      "inner": 0.65,
+      "type": "sand"
+    }
+  ],
+  "objects": [
+    {
+      "type": "veg-patch",
+      "x": 39,
+      "y": 23,
+      "w": 1,
+      "h": 1,
+      "sourceId": "carrot-patch",
+      "name": "carrot-patch"
+    },
+    {
+      "type": "grass-patch",
+      "x": 33,
+      "y": 30,
+      "w": 1,
+      "h": 1,
+      "sourceId": "grass-meadow",
+      "name": "grass-meadow"
+    },
+    {
+      "type": "veg-patch",
+      "x": 43,
+      "y": 31,
+      "w": 1,
+      "h": 1,
+      "sourceId": "veg-patch",
+      "name": "veg-patch"
+    },
+    {
+      "type": "bone",
+      "x": 47,
+      "y": 35,
+      "w": 1,
+      "h": 1,
+      "sourceId": "hunting-ground",
+      "name": "hunting-ground"
+    }
+  ],
+  "arenas": [
+    {
+      "id": "rest",
+      "kind": "rest",
+      "rect": [
+        4,
+        4,
+        13,
+        9
+      ]
+    },
+    {
+      "id": "activity",
+      "kind": "activity",
+      "rect": [
+        20,
+        13,
+        17,
+        12
+      ]
+    },
+    {
+      "id": "forage",
+      "kind": "forage",
+      "rect": [
+        31,
+        27,
+        18,
+        11
+      ]
+    },
+    {
+      "id": "drink",
+      "kind": "drink",
+      "rect": [
+        5,
+        31,
+        12,
+        7
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 54,
+      "y": 22
+    },
+    {
+      "x": 27,
+      "y": 44
+    }
+  ],
+  "decor": [
+    {
+      "type": "rock",
+      "density": 0.007,
+      "on": [
+        "grass"
+      ]
+    }
+  ],
+  "fence": true
+}

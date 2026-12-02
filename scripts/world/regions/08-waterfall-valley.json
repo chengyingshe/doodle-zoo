@@ -1,0 +1,160 @@
+{
+  "id": "waterfall-valley",
+  "name": "溪谷瀑布",
+  "rect": [
+    184,
+    55,
+    50,
+    48
+  ],
+  "kind": "scenic",
+  "terrain": [
+    {
+      "op": "fill",
+      "rect": [
+        0,
+        0,
+        50,
+        48
+      ],
+      "type": "forest-floor"
+    },
+    {
+      "op": "path",
+      "points": [
+        [
+          24,
+          0
+        ],
+        [
+          26,
+          18
+        ],
+        [
+          20,
+          31
+        ],
+        [
+          25,
+          47
+        ]
+      ],
+      "width": 5,
+      "type": "water"
+    },
+    {
+      "op": "ellipse",
+      "center": [
+        25,
+        31
+      ],
+      "radius": [
+        10,
+        7
+      ],
+      "type": "water"
+    },
+    {
+      "op": "path",
+      "points": [
+        [
+          15,
+          23
+        ],
+        [
+          34,
+          23
+        ]
+      ],
+      "width": 3,
+      "type": "bridge"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        22,
+        0,
+        7,
+        3
+      ],
+      "type": "bridge"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        22,
+        44,
+        7,
+        4
+      ],
+      "type": "bridge"
+    }
+  ],
+  "objects": [
+    {
+      "type": "waterfall",
+      "x": 23,
+      "y": 5,
+      "w": 3,
+      "h": 4,
+      "blocking": false
+    },
+    {
+      "type": "bridge-arch",
+      "x": 23,
+      "y": 21,
+      "w": 3,
+      "blocking": false
+    },
+    {
+      "type": "reeds",
+      "x": 14,
+      "y": 31,
+      "blocking": false
+    },
+    {
+      "type": "reeds",
+      "x": 35,
+      "y": 33,
+      "blocking": false
+    }
+  ],
+  "arenas": [
+    {
+      "id": "activity",
+      "kind": "activity",
+      "rect": [
+        4,
+        7,
+        14,
+        28
+      ]
+    },
+    {
+      "id": "social",
+      "kind": "social",
+      "rect": [
+        32,
+        12,
+        13,
+        22
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 0,
+      "y": 24
+    },
+    {
+      "x": 25,
+      "y": 0
+    },
+    {
+      "x": 25,
+      "y": 47
+    }
+  ],
+  "decor": [],
+  "fence": false
+}

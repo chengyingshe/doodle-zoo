@@ -35,6 +35,15 @@ GET /api/animals/{id}/panel  # 一期固定返回 501
 
 仓库自带的 `public/scenes/*.png` 上传到 `scenes/`，`seed-animals/*.png` 上传到 `drawings/`。前端通过同源 `/img/zoo-images/...` 读取对象。
 
+## 世界地图编排
+
+240×160 世界由 `scripts/world/regions/*.json` 区域包生成。区域格式、素材约定、连通性校验和新增区域上线步骤见 [`scripts/world/README.md`](scripts/world/README.md)。
+
+```bash
+python3 scripts/author_world.py
+python3 -m pytest backend/test_world.py -s
+```
+
 ## 部署
 
 详见 `DEPLOY.md`。`.github/workflows/deploy.yml` 仅由 `v*` tag 触发，不创建或修改生产环境文件，也不修改 DNS。
