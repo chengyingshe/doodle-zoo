@@ -132,7 +132,7 @@ export default function ZooMap(props: Props) {
     for (let pass = 0; pass < 5; pass++) residents.forEach((a, i) => residents.slice(i + 1).forEach(b => {
       const ap = displayPositions.get(a.id)!, bp = displayPositions.get(b.id)!
       const dx = (bp.left - ap.left) * canvasW / 100, dy = (bp.top - ap.top) * canvasH / 100
-      const distance = Math.hypot(dx, dy), minimum = 74
+      const distance = Math.hypot(dx, dy), minimum = 112
       if (distance >= minimum) return
       const angle = distance < .1 ? ((a.id * 37 + b.id * 17) % 360) * Math.PI / 180 : Math.atan2(dy, dx)
       const push = (minimum - distance) / 2
@@ -145,7 +145,7 @@ export default function ZooMap(props: Props) {
   const nearestAnimal = (event: React.MouseEvent, habitat: string) => {
     const box = viewport.current?.getBoundingClientRect()
     if (!box) return null
-    let nearest: Animal | null = null, best = 54
+    let nearest: Animal | null = null, best = 72
     for (const animal of props.animals.filter(a => a.habitat === habitat)) {
       const p = displayPositions.get(animal.id); if (!p) continue
       const x = box.left + view.x + p.left * box.width * view.scale / 100
