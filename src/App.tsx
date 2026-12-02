@@ -13,7 +13,7 @@ import {
 
 interface Pos { x: number; y: number; tx: number; ty: number; scaredUntil: number; sleeping: boolean; jumping: boolean; dir: number }
 interface StateData {
-  apples: number; inventory: Record<string, number>
+  apples: number; inventory: Record<string, number>; animals?: (Animal & { birthStatus?: string; birth?: any })[]
   tasks: { id: string; label: string; target: number; progress: number; claimed: boolean }[]
   achievements: string[]; trees: Record<string, { apples: number }>
   sources: Record<string, { stock: number; updated_at?: number }>; keeperPoints: number
@@ -260,13 +260,19 @@ export default function App() {
         }
         if (event.speech) setBroadcast(`园区现场：${event.speech}`)
         if (event.type === 'animal_removed') { const removed=Number(event.animalId); setAnimals(old=>old.filter(a=>a.id!==removed)); refresh() }
+        if (event.action === 'animal_born') {
+          const bornId=Number(event.actor_id); const mine=stateData?.animals?.find(a=>a.id===bornId)
+          if (mine) showToast(`${mine.name} 入园啦！`)
+          refresh(); syncWorld()
+        }
+        if (event.type === 'frames_complete') refresh()
         if (event.type === 'animal_released') refresh()
         if (event.action?.startsWith('settle_') || event.action?.startsWith('visitor_')) refresh()
         setTick((t) => t + 1)
       } catch { /* EventSource reconnects automatically */ }
     }
     return () => es.close()
-  }, [refresh])
+  }, [refresh, syncWorld, stateData?.animals])
   useEffect(() => {
     const t = setInterval(() => setBroadcast(BROADCASTS[Math.floor(Math.random() * BROADCASTS.length)]), 30000)
     return () => clearInterval(t)
@@ -492,43 +498,19 @@ export default function App() {
 
   async function startBirth() {
     if (!randomPetName && !petName.trim()) { showToast('先给动物起名，或点随机名字'); return }
-    setReviewErr(''); setDrawStep('birth'); setBirthStatus(null)
+    setReviewErr('')
     try {
       const result = await api.analyze(imageData, petName.trim(), randomPetName, deviceId, nickname)
-      setBirthId(result.animalId); setBirthName(result.name); setBirthHabitat(result.habitat)
-      setBirthStatus({ animal_id: result.animalId, analysis_status: result.birth.analysis, frames_status: result.birth.frames, relationships_status: result.birth.relationships })
+      setBirthId(result.animalId); setBirthName(result.name)
+      setDrawStep('draw'); setImageData(''); setPetName(''); setRandomPetName(false)
+      setView('zoo'); showToast('已提交！它准备好后会自动入园')
+      await refresh()
     } catch (e) {
-      const message = e instanceof Error ? e.message : '入园分析失败'
+      const message = e instanceof Error ? e.message : '提交失败'
       setReviewErr(message); setDrawStep('info')
       if (e instanceof ApiError && e.status === 403 && message.includes('游客')) { setLoginMessage(message); setShowLogin(true) }
     }
   }
-
-  useEffect(() => {
-    if (drawStep !== 'birth' || !birthId) return
-    let stopped = false
-    let timer = 0
-    const check = async () => {
-      try {
-        const status = await api.birth(birthId)
-        if (stopped) return
-        setBirthStatus(status)
-        const done = status.frames_status === 'complete' && ['complete', 'partial'].includes(status.relationships_status)
-        if (done) {
-          await refresh(); setFlash(Date.now()); setFlashHabitat(birthHabitat)
-          showToast(`${birthName} 出生啦！动作和关系都准备好了`)
-          timer = window.setTimeout(() => {
-            setView('zoo'); setDrawStep('draw'); setImageData(''); setPetName(''); setRandomPetName(false)
-            window.setTimeout(() => habitatRefs.current[birthHabitat]?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 100)
-          }, 1200)
-          return
-        }
-      } catch { /* transient errors are retried */ }
-      timer = window.setTimeout(check, 2500)
-    }
-    check()
-    return () => { stopped = true; window.clearTimeout(timer) }
-  }, [drawStep, birthId, birthName, birthHabitat, refresh])
 
   async function onAnimalClick(a: Animal) {
     if (feedMode) {
@@ -683,7 +665,7 @@ export default function App() {
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
 
-      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&animals.some(a=>a.isMine&&a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；不登录的话，你离开后它会留在动物园里，但不再属于你。 <button onClick={()=>setShowLogin(true)}>登录</button></div>}{!user&&animals.some(a=>a.claimable)&&<div className="guest-banner">你的游客动物还住在动物园里，登录即可认领它。 <button onClick={()=>setShowLogin(true)}>登录认领</button></div>}{animals.filter(a=>a.isMine).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有属于你的动物。'}</p>:animals.filter(a=>a.isMine).map(a=><button className="my-animal" key={a.id} onClick={()=>setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.guestReleased&&<em className="guest-tag">游客</em>}</b><small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small></span><i>打开面板 →</i></button>)}</section>}
+      {view === 'mine' && <section className="panel"><h2>我的动物</h2>{!user&&(stateData?.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；不登录的话，你离开后它会留在动物园里，但不再属于你。 <button onClick={()=>setShowLogin(true)}>登录</button></div>}{(stateData?.animals||[]).length===0?<p>{user?'账号里还没有动物。':'这次访问还没有属于你的动物。'}</p>:(stateData?.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.guestReleased&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生失败':'出生中…'}</small><small>分析 {b.analysis||'pending'} · 动作图 {b.frames||'pending'} · 认识伙伴 {b.relationships||'pending'}</small></>:<small>{a.speciesLabel} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{b.frames==='partial'&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryFrames(a.id,deviceId).then(refresh)}}>重试缺少的动作图</button>}{!pending&&<i>打开面板 →</i>}</div>})}</section>}
 
       {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={(id)=>{const a=animals.find(x=>x.id===id);if(a)setSelected(a)}}/>}
 
@@ -703,7 +685,7 @@ export default function App() {
           </div>}
           {drawStep === 'birth' && <div className="birth-progress"><img src={imageData} alt="正在出生的动物" className="preview"/><h3>{birthName?`${birthName} 正在来到动物园…`:'园长正在认识它…'}</h3>{[
             ['analysis_status','分析画面与性格','正在分析它的样子和性格…'],['frames_status','生成动作图','正在为它生成动作图…'],['relationships_status','认识园中伙伴','正在判断它和大家的关系…']
-          ].map(([key,label,waiting])=>{const status=(birthStatus as any)?.[key]||'pending';const done=status==='complete'||status==='partial';return <div className={`birth-step ${done?'done':status==='running'?'running':''}`} key={key}><span>{done?'✓':status==='running'?'◌':'○'}</span><div><b>{label}</b><small>{done?'完成':waiting}</small></div></div>})}{birthStatus?.frames_status==='partial'&&birthId&&<button className="btn small" onClick={()=>api.retryFrames(birthId)}>重试缺少的动作图</button>}</div>}
+          ].map(([key,label,waiting])=>{const status=(birthStatus as any)?.[key]||'pending';const done=status==='complete'||status==='partial';return <div className={`birth-step ${done?'done':status==='running'?'running':''}`} key={key}><span>{done?'✓':status==='running'?'◌':'○'}</span><div><b>{label}</b><small>{done?'完成':waiting}</small></div></div>})}{birthStatus?.frames_status==='partial'&&birthId&&<button className="btn small" onClick={()=>api.retryFrames(birthId,deviceId)}>重试缺少的动作图</button>}</div>}
         </section>
       )}
 

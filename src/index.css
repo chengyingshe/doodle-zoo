@@ -240,3 +240,4 @@ footer { text-align: center; color: var(--muted); font-size: 13px; margin: 20px 
 @media (prefers-reduced-motion: reduce) {
   .sway, .flutter, .drift, .swim, .ripple, .snowfall, .twinkle, .firefly, .tree img, .animal.plant img { animation: none !important; }
 }
+.pending-animal{cursor:default;border-style:dashed}.pending-animal small{display:block;margin-top:.25rem}.pending-animal .btn{margin-left:auto}

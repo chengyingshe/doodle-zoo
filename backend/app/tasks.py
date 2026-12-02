@@ -1,0 +1,18 @@
+import asyncio
+import random
+
+from .birth_pipeline import mark_failure, run_pipeline
+from .celery_app import celery_app
+
+
+@celery_app.task(bind=True, name="app.tasks.birth_pipeline", max_retries=3)
+def birth_pipeline(self, animal_id: int):
+    try:
+        return asyncio.run(run_pipeline(animal_id))
+    except Exception as exc:
+        exhausted = self.request.retries >= self.max_retries
+        asyncio.run(mark_failure(animal_id, exc, exhausted))
+        if exhausted:
+            raise
+        delay = min(300, 2 ** (self.request.retries + 1)) + random.uniform(0, 1)
+        raise self.retry(exc=exc, countdown=delay)

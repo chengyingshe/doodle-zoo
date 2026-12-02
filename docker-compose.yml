@@ -19,6 +19,20 @@ services:
     mem_limit: 512m
     networks: [zoo-prod-net]
 
+  rabbitmq:
+    image: rabbitmq:3-alpine
+    restart: always
+    env_file: /home/ubuntu/.zoo-prod.env
+    volumes:
+      - /data/disk/projects/zoo-prod/rabbitmq:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+    networks: [zoo-prod-net]
+
   redis:
     image: redis:7-alpine
     restart: always
@@ -72,6 +86,8 @@ services:
         condition: service_healthy
       minio:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
@@ -87,6 +103,30 @@ services:
       - traefik.http.routers.zoo-api.tls=true
       - traefik.http.routers.zoo-api.priority=200
       - traefik.http.services.zoo-api.loadbalancer.server.port=8000
+
+  worker:
+    build: ./backend
+    restart: always
+    command: ["celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    env_file: /home/ubuntu/.zoo-prod.env
+    depends_on:
+      backend:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.celery_app inspect ping -d celery@$$HOSTNAME | grep -q pong"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+    mem_limit: 1g
+    networks: [zoo-prod-net]
 
   frontend:
     build:

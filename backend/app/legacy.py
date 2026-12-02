@@ -84,7 +84,7 @@ def _camel_animal(row: asyncpg.Record, device_id: str | None = None, user_id: in
         "rating_count": "ratingCount", "is_custom": "isCustom", "custom_kind": "customKind",
         "custom_description": "customDescription", "custom_foods": "customFoods", "custom_species_id": "customSpeciesId",
         "owner_user_id": "ownerUserId", "guest_created": "guestCreated", "guest_released": "guestReleased",
-        "guest_session_id": "guestSessionId", "last_heartbeat_at": "lastHeartbeatAt",
+        "guest_session_id": "guestSessionId", "last_heartbeat_at": "lastHeartbeatAt", "birth_status": "birthStatus",
     }
     hidden = {"attrs", "traits", "diet", "image_key"}
     result = {mapping.get(k, k): v for k, v in data.items() if k not in hidden}
@@ -158,10 +158,14 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
         "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in source_rows},
         "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
         "animals": [_camel_animal(row, device_id, user["id"] if user else None) for row in await conn.fetch(
-            "SELECT * FROM animals WHERE owner_user_id=$1 ORDER BY created_at DESC" if user else
-            """SELECT * FROM animals WHERE (guest_created=true AND guest_released=false AND guest_session_id=$2)
-               OR (device_id=$1 AND guest_created=true AND guest_released=true AND owner_user_id IS NULL)
-               ORDER BY created_at DESC""",
+            """SELECT a.*,jsonb_build_object('analysis',b.analysis_status,'frames',b.frames_status,'relationships',b.relationships_status,
+               'analysisAttempts',b.analysis_attempts,'frameAttempts',b.frame_attempts,'relationshipAttempts',b.relationship_attempts,'errors',b.errors) AS birth
+               FROM animals a LEFT JOIN birth_jobs b ON b.animal_id=a.id WHERE a.owner_user_id=$1 ORDER BY a.created_at DESC""" if user else
+            """SELECT a.*,jsonb_build_object('analysis',b.analysis_status,'frames',b.frames_status,'relationships',b.relationships_status,
+               'analysisAttempts',b.analysis_attempts,'frameAttempts',b.frame_attempts,'relationshipAttempts',b.relationship_attempts,'errors',b.errors) AS birth
+               FROM animals a LEFT JOIN birth_jobs b ON b.animal_id=a.id WHERE (a.guest_created=true AND a.guest_released=false AND a.guest_session_id=$2)
+               OR (a.device_id=$1 AND a.guest_created=true AND a.guest_released=true AND a.owner_user_id IS NULL)
+               ORDER BY a.created_at DESC""",
             *([user["id"]] if user else [device_id, guest_session_id]))],
         "user": user_public(user) if user else None,
     }
@@ -170,7 +174,7 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
 @router.get("/listAnimals")
 async def list_animals(request: Request, deviceId: str | None = None) -> dict[str, Any]:
     async with request.app.state.pool.acquire() as conn:
-        animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals ORDER BY created_at DESC")]
+        animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY created_at DESC")]
         species_rows = await conn.fetch("SELECT * FROM custom_species ORDER BY created_at DESC")
         board_rows = await conn.fetch("SELECT nickname,points FROM keeper_board WHERE week=$1 ORDER BY points DESC LIMIT 10", _week_key())
     custom_species = [{

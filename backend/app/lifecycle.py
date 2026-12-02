@@ -43,9 +43,11 @@ async def delete_animal(app: Any, animal_id: int) -> bool:
                 # Database cleanup must not leave the animal alive merely because
                 # an object was already absent or storage was temporarily down.
                 pass
-    snapshot = await app.state.harness.get_snapshot()
-    snapshot.pop(str(animal_id), None)
-    await app.state.harness.save_snapshot(snapshot)
+    lock = app.state.redis.lock("lock:world:snapshot", timeout=20, blocking_timeout=20)
+    async with lock:
+        snapshot = await app.state.harness.get_snapshot()
+        snapshot.pop(str(animal_id), None)
+        await app.state.harness.save_snapshot(snapshot)
     await app.state.redis.publish("world:events", json.dumps({"type": "animal_removed", "animalId": animal_id}))
     return True
 

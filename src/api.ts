@@ -64,8 +64,8 @@ export async function trackVisit(path: string): Promise<VisitStats | null> {
   catch { try { navigator.sendBeacon('/api/analytics/track',new Blob([body],{type:'application/json'})) } catch{} return null }
 }
 function dataUrlFile(dataUrl:string):File { const [head,encoded]=dataUrl.split(',');const raw=atob(encoded);const bytes=new Uint8Array(raw.length);for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);return new File([bytes],'drawing.png',{type:head.match(/data:([^;]+)/)?.[1]||'image/png'}) }
-export interface BirthResponse { animalId:number;name:string;habitat:string;species:string;species_label:string;birth:{analysis:string;frames:string;relationships:string} }
-export interface BirthStatus { animal_id:number;analysis_status:string;frames_status:string;relationships_status:string;errors?:Record<string,unknown>;completed_at?:string|null }
+export interface BirthResponse { animalId:number;name:string;status:'queued';birth:{analysis:string;frames:string;relationships:string} }
+export interface BirthStatus { animal_id:number;analysis_status:string;frames_status:string;relationships_status:string;analysis_attempts?:number;frame_attempts?:number;relationship_attempts?:number;errors?:Record<string,unknown>;completed_at?:string|null }
 const guest = () => getGuestSessionId()
 export const authApi = {
   me: () => apiFetch<User>('/api/v1/auth/me'), sendCode: (email:string) => apiFetch('/api/v1/auth/send-code',{method:'POST',body:JSON.stringify({email})}),
@@ -86,7 +86,9 @@ export const api = {
   list:(deviceId:string)=>apiFetch(`/api/listAnimals?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   state:(deviceId:string)=>apiFetch(`/api/state?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   analyze:(imageData:string,name:string,randomName:boolean,deviceId:string,artistName:string)=>{const f=new FormData();f.append('image',dataUrlFile(imageData));f.append('name',name);f.append('randomName',String(randomName));f.append('deviceId',deviceId);f.append('guestSessionId',guest());f.append('artistName',artistName||'访客');return apiFetch<BirthResponse>('/api/animals/analyze',{method:'POST',body:f})},
-  birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),retryFrames:(id:number)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST'}),
+  birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),
+  retryBirth:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/birth/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
+  retryFrames:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
   panel:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/panel?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),graph:()=>apiFetch('/api/world/graph'),worldSnapshot:()=>apiFetch<{animals:Record<string,any>}>('/api/world/snapshot'),
   event:(animalId:number,action:'feed'|'pet'|'soothe'|'call',deviceId:string,nickname:string,foodId?:string)=>apiFetch('/api/world/events',{method:'POST',body:JSON.stringify({animalId,action,deviceId,nickname,foodId,guestSessionId:guest()})}),
   rate:(animalId:number,stars:number,deviceId:string,nickname:string)=>apiFetch('/api/rateAnimal',{method:'POST',body:JSON.stringify({animalId,stars,deviceId,nickname,guestSessionId:guest()})}),

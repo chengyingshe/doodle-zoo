@@ -113,7 +113,7 @@ class AnimalHarness:
         action = str(event.get("action") or "")
         actor, target = event.get("actor_id"), event.get("target_id")
         participants = [int(x) for x in {actor, target} if x is not None]
-        if action == "animal_born": participants = [r["id"] for r in await self.pool.fetch("SELECT id FROM animals")]
+        if action == "animal_born": participants = [r["id"] for r in await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born'")]
         if not participants: return
         names = {r["id"]: r["name"] for r in await self.pool.fetch("SELECT id,name FROM animals WHERE id=ANY($1::bigint[])", participants)}
         delta = event.get("delta") or {}
@@ -168,13 +168,13 @@ class AnimalHarness:
         return {"plan": plan, "source": source}
 
     async def ensure_daily_plans(self):
-        ids = await self.pool.fetch("SELECT id FROM animals ORDER BY id")
+        ids = await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born' ORDER BY id")
         for row in ids:
             await self.generate_plan(row["id"])
 
     async def run_daily_cognition(self):
         await self.ensure_daily_plans()
-        ids = await self.pool.fetch("SELECT id FROM animals ORDER BY id")
+        ids = await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born' ORDER BY id")
         for row in ids:
             await self.reflect(row["id"])
 
@@ -270,6 +270,14 @@ class AnimalHarness:
                 await self.write_event(aid,interaction,bid,delta={"relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
 
     async def tick(self):
+        lock = self.redis.lock("lock:world:snapshot", timeout=max(20, self.interval * 2), blocking_timeout=20)
+        async with lock:
+            await self._tick_locked()
+
+    async def _tick_locked(self):
+        missing = await self.pool.fetch("""SELECT a.id,a.name,p.rendered_prompt,p.traits_base,p.attrs_base,p.backstory,p.voice
+          FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.birth_status='born' AND NOT (a.id=ANY($1::bigint[]))""", list(self.agents) or [0])
+        for row in missing: await self.add_agent(dict(row))
         snapshot=await self.get_snapshot(); today=local_now().date()
         plans={r["animal_id"]:r["plan"] for r in await self.pool.fetch("SELECT animal_id,plan FROM daily_plans WHERE plan_date=$1",today)}
         for aid in list(self.agents):

@@ -18,11 +18,12 @@ from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, TRAITS, analyze_
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
+from .tasks import birth_pipeline
 from .lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal
 from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
                    get_current_user_optional, router as auth_router, seed_admin)
 
-REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL", "LLM_VISION_MODEL", "IMAGE_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL", "REDIS_URL", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET", "JWT_SECRET", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_USERNAME")
+REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL", "LLM_VISION_MODEL", "IMAGE_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL", "REDIS_URL", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET", "JWT_SECRET", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_USERNAME", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND")
 RELATIONSHIP_MAJOR_EVENTS = {"chase_caught", "chase_escape", "conflict", "befriend", "predation", "捕食", "结交", "冲突"}
 
 
@@ -164,7 +165,7 @@ async def admin_visit_stats():
 
 def public_animal(row, device_id=None, user_id=None):
     d = dict(row); ratings = d.pop("ratings", {}) or {}; owner = d.pop("device_id", None)
-    mapping = {"species_label":"speciesLabel","image_url":"imageUrl","artist_name":"artistName","special_approval":"specialApproval","created_at":"createdAt","last_fed_at":"lastFedAt","feed_count":"feedCount","play_count":"playCount","rating_avg":"ratingAvg","rating_count":"ratingCount","is_custom":"isCustom","custom_kind":"customKind","custom_description":"customDescription","custom_foods":"customFoods","custom_species_id":"customSpeciesId","owner_user_id":"ownerUserId","guest_created":"guestCreated","guest_released":"guestReleased","guest_session_id":"guestSessionId","last_heartbeat_at":"lastHeartbeatAt"}
+    mapping = {"species_label":"speciesLabel","image_url":"imageUrl","artist_name":"artistName","special_approval":"specialApproval","created_at":"createdAt","last_fed_at":"lastFedAt","feed_count":"feedCount","play_count":"playCount","rating_avg":"ratingAvg","rating_count":"ratingCount","is_custom":"isCustom","custom_kind":"customKind","custom_description":"customDescription","custom_foods":"customFoods","custom_species_id":"customSpeciesId","owner_user_id":"ownerUserId","guest_created":"guestCreated","guest_released":"guestReleased","guest_session_id":"guestSessionId","last_heartbeat_at":"lastHeartbeatAt","birth_status":"birthStatus"}
     out = {mapping.get(k,k):v for k,v in d.items() if k not in {"attrs","traits","diet","image_key","satiety_updated_at"}}
     owner_user_id = d.get("owner_user_id")
     out["myStars"] = ratings.get(f"user:{user_id}", 0) if user_id else (ratings.get(device_id, 0) if device_id else 0)
@@ -192,10 +193,9 @@ async def legacy_admit(body: dict[str, Any]):
     from io import BytesIO
     data, content_type = await _data_url(str(body.get("imageData") or ""))
     upload = UploadFile(file=BytesIO(data), filename="drawing.png", headers={"content-type": content_type})
-    response = await analyze(BackgroundTasks(), upload, str(body.get("name") or ""), False, str(body.get("deviceId") or "legacy"), str(body.get("artistName") or "访客"), str(body.get("guestSessionId") or "") or None, None)
+    response = await analyze(upload, str(body.get("name") or ""), False, str(body.get("deviceId") or "legacy"), str(body.get("artistName") or "访客"), str(body.get("guestSessionId") or "") or None, None)
     row = await app.state.pool.fetchrow("SELECT * FROM animals WHERE id=$1", response["animalId"])
-    asyncio.create_task(complete_birth(response["animalId"]))
-    return {"animal": public_animal(row, str(body.get("deviceId") or ""))}
+    return {"animal": public_animal(row, str(body.get("deviceId") or "")), "status": "queued"}
 
 
 async def legacy_frames(body: dict[str, Any]):
@@ -203,14 +203,14 @@ async def legacy_frames(body: dict[str, Any]):
     owner = await app.state.pool.fetchval("SELECT device_id FROM animals WHERE id=$1", aid)
     if not owner: raise HTTPException(404, "找不到这只动物")
     if owner != device: raise HTTPException(403, "只有这只动物的主人可以生成它的动作")
-    before = dict((await app.state.pool.fetchval("SELECT frames FROM animals WHERE id=$1", aid)) or {})
-    await generate_frames(aid, body.get("poses") if isinstance(body.get("poses"), list) else None)
-    frames = dict((await app.state.pool.fetchval("SELECT frames FROM animals WHERE id=$1", aid)) or {})
-    return {"frames": frames, "generated": [x for x in frames if x not in before], "failed": [x for x in (body.get("poses") or POSES) if x not in frames]}
+    await app.state.pool.execute("UPDATE birth_jobs SET frames_status='queued',queued_at=now() WHERE animal_id=$1", aid)
+    task = birth_pipeline.delay(aid)
+    await app.state.pool.execute("UPDATE birth_jobs SET celery_task_id=$2 WHERE animal_id=$1", aid, task.id)
+    return {"queued": True, "animalId": aid}
 
 
 @app.post("/api/animals/analyze")
-async def analyze(background: BackgroundTasks, image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), user=Depends(get_current_user_optional)):
+async def analyze(image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), user=Depends(get_current_user_optional)):
     user_id = user["id"] if user else None
     if user and (not artistName or artistName == "访客"):
         artistName = user.get("nickname") or "访客"
@@ -222,68 +222,26 @@ async def analyze(background: BackgroundTasks, image: UploadFile = File(...), na
         if exists:
             raise HTTPException(403, "游客只能添加一只动物，登录后可以保存更多")
     data = await image.read()
-    if not data or len(data) > 12*1024*1024: raise HTTPException(400, "图片为空或超过 12MB")
+    if not data or len(data) > 12*1024*1024:
+        raise HTTPException(400, "图片为空或超过 12MB")
     chosen = random_name() if randomName or not (name or "").strip() else name.strip()
     key = f"drawings/{uuid.uuid4().hex}.png"
     await asyncio.to_thread(put_object, key, data, image.content_type or "image/png")
-    try: result, usage = await analyze_image(data, image.content_type or "image/png", chosen)
-    except Exception as e: raise HTTPException(502, "视觉分析失败") from e
-    async with app.state.pool.acquire() as conn:
-        async with conn.transaction():
-            animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
-            await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,comment,diet,attrs,traits,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at)
-              VALUES($1,$2,$3,$4,$5,$6,$7,$8,'已入园',$9,$10,$11::jsonb,$12::jsonb,$13,75,now(),$14,$15,$16,CASE WHEN $15 THEN now() ELSE NULL END)""", animal_id, chosen, result["species"], result["species_label"], result["habitat"], public_url(key), artistName, deviceId, result["keeper_comment"], result["diet"], result["attrs"], result["traits"], key, user_id, not bool(user), guestSessionId)
-            prompt = render_prompt(chosen, {"traits_base":result["traits"],"attrs_base":result["attrs"],**result})
-            await conn.execute("""INSERT INTO personas(animal_id,diet,traits_base,traits_now,attrs_base,attrs_now,backstory,voice,keeper_comment,source_image_key,prompt_version,rendered_prompt)
-              VALUES($1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8,$9,$10,'v2.2',$11)""", animal_id,result["diet"],result["traits"],now_values(result["traits"]),result["attrs"],now_values(result["attrs"]),result["backstory"],result["voice"],result["keeper_comment"],key,prompt)
-            await conn.execute("INSERT INTO birth_jobs(animal_id,analysis_status,usage) VALUES($1,'complete',$2::jsonb)", animal_id, {"analysis": usage})
-    snap = await app.state.harness.get_snapshot(); snap[str(animal_id)] = state_default(result["habitat"]); await app.state.harness.save_snapshot(snap)
-    await app.state.harness.add_agent({"id":animal_id,"name":chosen,"rendered_prompt":prompt,"traits_base":result["traits"],"attrs_base":result["attrs"],"backstory":result["backstory"],"voice":result["voice"]})
-    await app.state.harness.generate_plan(animal_id)
-    await app.state.harness.write_event(animal_id, "animal_born", delta={"habitat": result["habitat"]})
-    background.add_task(complete_birth, animal_id)
-    return {"animalId": animal_id, "name": chosen, **result, "admitted": True, "birth": {"analysis":"complete","frames":"pending","relationships":"pending"}}
-
-
-async def complete_birth(aid: int):
-    await asyncio.gather(generate_frames(aid), create_relationships(aid), return_exceptions=True)
-
-
-async def generate_frames(aid: int, poses: list[str] | None = None):
-    row = await app.state.pool.fetchrow("SELECT image_key,frames FROM animals WHERE id=$1", aid)
-    if not row: return
-    frames = dict(row["frames"] or {}); todo = [p for p in (poses or POSES) if p in POSES and not frames.get(p)]
-    await app.state.pool.execute("UPDATE birth_jobs SET frames_status='running',frame_attempts=frame_attempts+1,updated_at=now() WHERE animal_id=$1", aid)
-    source = await asyncio.to_thread(get_object, row["image_key"])
-    failures = {}
-    from .core import POSE_PROMPTS
-    async def one(p):
-        try:
-            image = await generate_image(source, POSE_PROMPTS[p]); key=f"frames/{aid}-{p}.png"; await asyncio.to_thread(put_object,key,image); frames[p]=public_url(key)
-        except Exception as e: failures[p]=type(e).__name__
-    await asyncio.gather(*(one(p) for p in todo))
-    status = "complete" if all(frames.get(p) for p in POSES) else "partial"
-    await app.state.pool.execute("UPDATE animals SET frames=$2::jsonb WHERE id=$1",aid,frames)
-    await app.state.pool.execute("UPDATE birth_jobs SET frames_status=$2,errors=errors||$3::jsonb,updated_at=now() WHERE animal_id=$1",aid,status,({"frames":failures} if failures else {}))
-
-
-async def create_relationships(aid: int):
-    await app.state.pool.execute("UPDATE birth_jobs SET relationships_status='running',relationship_attempts=relationship_attempts+1,updated_at=now() WHERE animal_id=$1",aid)
-    new = await app.state.pool.fetchrow("SELECT a.id,a.species,a.habitat,p.traits_base,p.backstory,p.diet,p.attrs_base FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1",aid)
-    others = await app.state.pool.fetch("SELECT a.id,a.species,a.habitat,p.traits_base,p.backstory,p.diet,p.attrs_base FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id<>$1",aid)
-    failures=[]
-    for old in others:
-        candidate = len(others) < 20 or old["habitat"] == new["habitat"]
-        rel={"kind":"淡漠","affinity":0,"trust":0,"summary":"尚未有深入交集"}
-        if candidate:
-            prompt="判断两只动物初始关系。结合种类先验、食性、凶猛度与看图性格，但种类先验不是结论。只返回JSON: kind(亲近/玩伴/敬畏/捕食本能/较劲/淡漠), affinity(-1到1), trust(0到1), summary(一句来历)。"
-            try: rel,_=await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps({"new":dict(new),"other":dict(old)},ensure_ascii=False,default=str)}])
-            except Exception: failures.append(old["id"])
-        a,b=sorted((aid,old["id"])); affinity=clamp(float(rel.get("affinity",0)),-1,1); trust=clamp(float(rel.get("trust",0)),0,1)
-        await app.state.pool.execute("""INSERT INTO relationships(a_id,b_id,kind,affinity,trust,summary) VALUES($1,$2,$3,$4,$5,$6)
-          ON CONFLICT(a_id,b_id) DO UPDATE SET kind=EXCLUDED.kind,affinity=EXCLUDED.affinity,trust=EXCLUDED.trust,summary=EXCLUDED.summary""",a,b,str(rel.get("kind","淡漠"))[:50],affinity,trust,str(rel.get("summary","尚未有深入交集"))[:500])
-    status="complete" if not failures else "partial"
-    await app.state.pool.execute("UPDATE birth_jobs SET relationships_status=$2,errors=errors||$3::jsonb,updated_at=now(),completed_at=CASE WHEN frames_status='complete' THEN now() ELSE completed_at END WHERE animal_id=$1",aid,status,({"relationships":failures} if failures else {}))
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
+        await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status)
+          VALUES($1,$2,'pending','待识别','',$3,$4,$5,'出生中',$6,75,now(),$7,$8,$9,CASE WHEN $8 THEN now() ELSE NULL END,'queued')""",
+          animal_id, chosen, public_url(key), artistName, deviceId, key, user_id, not bool(user), guestSessionId)
+        await conn.execute("""INSERT INTO birth_jobs(animal_id,analysis_status,frames_status,relationships_status,queued_at)
+          VALUES($1,'queued','pending','pending',now())""", animal_id)
+    try:
+        task = birth_pipeline.delay(animal_id)
+        await app.state.pool.execute("UPDATE birth_jobs SET celery_task_id=$2 WHERE animal_id=$1", animal_id, task.id)
+    except Exception as exc:
+        await app.state.pool.execute("UPDATE birth_jobs SET analysis_status='failed',errors=errors||$2::jsonb WHERE animal_id=$1", animal_id, {"queue": type(exc).__name__})
+        await app.state.pool.execute("UPDATE animals SET birth_status='failed' WHERE id=$1", animal_id)
+        raise HTTPException(503, "出生队列暂时不可用，请稍后重试") from exc
+    return {"animalId": animal_id, "name": chosen, "status": "queued", "birth": {"analysis":"queued","frames":"pending","relationships":"pending"}}
 
 
 @app.get("/api/animals/{aid}/birth")
@@ -293,9 +251,45 @@ async def birth(aid:int):
     return dict(r)
 
 
+class BirthRetryIn(BaseModel):
+    deviceId: str | None = None
+    guestSessionId: str | None = None
+
+
+async def _retry_birth(aid: int, body: BirthRetryIn, user, frames_only: bool = False):
+    animal = await app.state.pool.fetchrow("SELECT owner_user_id,device_id,guest_session_id,guest_created,guest_released FROM animals WHERE id=$1", aid)
+    if not animal: raise HTTPException(404, "找不到这只动物")
+    allowed = bool(user and (user.get("role") == "admin" or animal["owner_user_id"] == user["id"]))
+    allowed = allowed or bool(not user and animal["guest_created"] and not animal["guest_released"] and ((body.guestSessionId and body.guestSessionId == animal["guest_session_id"]) or (body.deviceId and body.deviceId == animal["device_id"])))
+    if not allowed: raise HTTPException(403, "只有主人或管理员可以重试")
+    if frames_only:
+        await app.state.pool.execute("""UPDATE birth_jobs SET
+          frames_status=CASE WHEN frames_status IN ('failed','partial') THEN 'queued' ELSE frames_status END,
+          queued_at=now(),updated_at=now() WHERE animal_id=$1""", aid)
+    else:
+        await app.state.pool.execute("""UPDATE birth_jobs SET
+          analysis_status=CASE WHEN analysis_status='failed' THEN 'queued' ELSE analysis_status END,
+          frames_status=CASE WHEN frames_status IN ('failed','partial') THEN 'queued' ELSE frames_status END,
+          relationships_status=CASE WHEN relationships_status IN ('failed','partial') THEN 'queued' ELSE relationships_status END,
+          queued_at=now(),updated_at=now() WHERE animal_id=$1""", aid)
+        await app.state.pool.execute("UPDATE animals SET birth_status=CASE WHEN birth_status='failed' THEN 'queued' ELSE birth_status END WHERE id=$1", aid)
+    try:
+        task = birth_pipeline.delay(aid)
+        await app.state.pool.execute("UPDATE birth_jobs SET celery_task_id=$2 WHERE animal_id=$1", aid, task.id)
+    except Exception as exc:
+        await app.state.pool.execute("UPDATE birth_jobs SET errors=errors||$2::jsonb,updated_at=now() WHERE animal_id=$1", aid, {"queue": type(exc).__name__})
+        raise HTTPException(503, "出生队列暂时不可用，请稍后重试") from exc
+    return {"queued": True, "animalId": aid, "taskId": task.id}
+
+
+@app.post("/api/animals/{aid}/birth/retry")
+async def retry_birth(aid:int, body:BirthRetryIn, user=Depends(get_current_user_optional)):
+    return await _retry_birth(aid, body, user)
+
+
 @app.post("/api/animals/{aid}/frames/retry")
-async def retry_frames(aid:int, background:BackgroundTasks):
-    background.add_task(generate_frames,aid); return {"queued":True,"animalId":aid}
+async def retry_frames(aid:int, body:BirthRetryIn, user=Depends(get_current_user_optional)):
+    return await _retry_birth(aid, body, user, frames_only=True)
 
 
 @app.get("/api/world/snapshot")
@@ -368,8 +362,9 @@ async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
 
 @app.get("/api/world/graph")
 async def graph():
-    nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,guest_created AS \"guestCreated\",guest_released AS \"guestReleased\",owner_user_id AS \"ownerUserId\" FROM animals ORDER BY id")
-    edges=await app.state.pool.fetch("SELECT a_id,b_id,kind,affinity,trust,summary,last_interaction_at FROM relationships ORDER BY a_id,b_id")
+    nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,guest_created AS \"guestCreated\",guest_released AS \"guestReleased\",owner_user_id AS \"ownerUserId\" FROM animals WHERE birth_status='born' ORDER BY id")
+    edges=await app.state.pool.fetch("""SELECT r.a_id,r.b_id,r.kind,r.affinity,r.trust,r.summary,r.last_interaction_at FROM relationships r
+      JOIN animals a ON a.id=r.a_id AND a.birth_status='born' JOIN animals b ON b.id=r.b_id AND b.birth_status='born' ORDER BY r.a_id,r.b_id""")
     return {"nodes":[dict(x) for x in nodes],"edges":[dict(x) for x in edges]}
 
 
