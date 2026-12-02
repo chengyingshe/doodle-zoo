@@ -4,7 +4,7 @@ services:
   postgres:
     image: postgres:16-alpine
     restart: always
-    env_file: /home/ubuntu/.zoo-prod.env
+    env_file: .env
     environment:
       POSTGRES_DB: zoo
       POSTGRES_USER: zoo
@@ -22,7 +22,7 @@ services:
   rabbitmq:
     image: rabbitmq:3-alpine
     restart: always
-    env_file: /home/ubuntu/.zoo-prod.env
+    env_file: .env
     volumes:
       - /data/disk/projects/zoo-prod/rabbitmq:/var/lib/rabbitmq
     healthcheck:
@@ -50,7 +50,7 @@ services:
   minio:
     image: minio/minio:latest
     restart: always
-    env_file: /home/ubuntu/.zoo-prod.env
+    env_file: .env
     command: server /data --console-address ":9001"
     volumes:
       - /data/disk/projects/zoo-prod/minio:/data
@@ -78,7 +78,7 @@ services:
   backend:
     build: ./backend
     restart: always
-    env_file: /home/ubuntu/.zoo-prod.env
+    env_file: .env
     depends_on:
       postgres:
         condition: service_healthy
@@ -108,7 +108,7 @@ services:
     build: ./backend
     restart: always
     command: ["celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
-    env_file: /home/ubuntu/.zoo-prod.env
+    env_file: .env
     depends_on:
       backend:
         condition: service_healthy

@@ -9,7 +9,7 @@ exec 9>/tmp/maxime-deploy.lock
 flock -w 1800 9
 
 REPO=/home/ubuntu/zoo
-ENV_FILE=/home/ubuntu/.zoo-prod.env
+ENV_FILE=/home/ubuntu/zoo/.env
 REMOTE_SSH=git@github.com:chengyingshe/doodle-zoo.git
 
 log() { echo "[zoo-deploy $(date '+%F %T %Z')] $*"; }
