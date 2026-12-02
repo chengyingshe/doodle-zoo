@@ -16,6 +16,9 @@ from agentscope.state import AgentState
 
 from .core import clamp, llm_json, render_prompt, state_default
 from .legacy import DIETS, DIET_FOODS, FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources
+from .world import (HABITAT_SECTOR, advance_movement, animal_sector, find_path,
+                    interact_tiles, random_tile_in_arena, spawn_state, start_path,
+                    tiles_of_address, world_map)
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
@@ -88,7 +91,14 @@ class AnimalHarness:
         snapshot = await self.get_snapshot()
         for row in rows:
             await self.add_agent(dict(row))
-            snapshot.setdefault(str(row["id"]), state_default(row["habitat"]))
+            key = str(row["id"])
+            if key not in snapshot:
+                snapshot[key] = state_default(row["habitat"])
+            own = snapshot[key]
+            own["habitat"] = row["habitat"]
+            if "tile" not in own:
+                own.update(spawn_state({"habitat": row["habitat"]}))
+            advance_movement(own)
         await self.save_snapshot(snapshot)
         await self.run_daily_cognition()
 
@@ -261,34 +271,37 @@ class AnimalHarness:
             return "drink"
         return planned
 
-    def destination(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int) -> tuple[dict[str,float], int|None]:
-        habitat = own.get("habitat", "林地"); points = HABITAT_POINTS.get(habitat, HABITAT_POINTS["林地"]); target_id = None
-        if activity == "drink": x,y=points["water"]
-        elif activity in {"rest","sleep"}: x,y=points["rest"]
+    def destination_tiles(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int, animal: dict[str, Any]) -> tuple[list[list[int]], int|None]:
+        sector = animal_sector({**animal, "habitat": own.get("habitat", "林地")}) or "forest"
+        target_id = None
+        if activity == "drink": goals = tiles_of_address(f"{sector}:drink")
+        elif activity in {"rest", "sleep"}: goals = tiles_of_address(f"{sector}:rest")
         elif activity == "social":
-            peers=[(int(k),v) for k,v in snapshot.items() if int(k)!=aid and v.get("habitat")==habitat]
-            if peers: target_id,target=min(peers,key=lambda kv: math.dist((own["position"]["x"],own["position"]["y"]),(kv[1]["position"]["x"],kv[1]["position"]["y"]))); x,y=target["position"]["x"],target["position"]["y"]
-            else: activity="walk"; x,y=self.random_point(habitat)
-        else: x,y=self.random_point(habitat)
-        return {"x":float(x)+random.uniform(-2,2),"y":float(y)+random.uniform(-2,2)},target_id
+            peers = [(int(k),v) for k,v in snapshot.items() if int(k) != aid]
+            if peers:
+                pos = own.get("pos", own.get("tile", [0,0]))
+                target_id,target = min(peers, key=lambda kv: math.dist(pos, kv[1].get("pos", kv[1].get("tile", [0,0]))))
+                goals = [target.get("tile", [0,0])]
+            else: goals = tiles_of_address(f"{sector}:activity")
+        else:
+            visit = sector if random.random() < .7 else random.choice([s for s in HABITAT_SECTOR.values() if s != sector])
+            goals = tiles_of_address(f"{visit}:activity")
+        return goals, target_id
 
-    async def forage_destination(self, own: dict[str, Any], animal: dict[str, Any]) -> tuple[dict[str, float], str]:
-        habitat = own.get("habitat", "林地")
-        candidates = [(sid, data) for sid, data in NATURAL_SOURCES.items() if data["home"] == habitat]
+    async def forage_destination(self, own: dict[str, Any], animal: dict[str, Any]) -> tuple[list[list[int]], str]:
+        sector = animal_sector({**animal, "habitat": own.get("habitat", "林地")}) or "forest"
+        candidates = [(sid, obj) for sid, obj in world_map()["objects"].items()
+                      if obj.get("sourceId") and (tiles_of_address(f"{sector}:forage:{obj['type']}") or
+                      any(world_map()["layers"]["sector"][t[1]][t[0]] == sector for t in obj["tiles"]))]
         async with self.pool.acquire() as conn, conn.transaction():
             await _ensure_and_refresh_sources(conn)
             stocks = {r["id"]: int(r["stock"]) for r in await conn.fetch("SELECT id,stock FROM sources")}
         custom_foods = animal.get("custom_foods") or []
         mains = list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"), []) if animal.get("species") == "custom" else DIETS.get(animal.get("species"), []))
-        position = own.get("position", {"x": 50, "y": 50})
-        distance = lambda item: math.dist((position["x"], position["y"]), (item[1]["x"], item[1]["y"]))
-        preferred = [item for item in candidates if stocks.get(item[0], 0) >= 1 and SOURCE_MAP[item[0]]["food"] in mains]
-        available = [item for item in candidates if stocks.get(item[0], 0) >= 1]
-        source_id, source = min(preferred or available or candidates, key=distance)
-        return {"x": float(source["x"])+random.uniform(-2,2), "y": float(source["y"])+random.uniform(-2,2)}, source_id
-
-    def random_point(self, habitat: str) -> tuple[float,float]:
-        x1,x2,y1,y2=HABITAT_BOUNDS.get(habitat,HABITAT_BOUNDS["林地"]); return random.uniform(x1,x2),random.uniform(y1,y2)
+        preferred = [item for item in candidates if stocks.get(item[0],0) >= 1 and SOURCE_MAP.get(item[0],{}).get("food") in mains]
+        available = [item for item in candidates if stocks.get(item[0],0) >= 1]
+        source_id, _obj = random.choice(preferred or available or candidates)
+        return interact_tiles(source_id), source_id
 
     async def complete_activity(self, aid: int, own: dict[str, Any], activity: str, animal: dict[str, Any]):
         state=own.setdefault("state",{}); event_action=activity; delta: dict[str, Any] = {"source":"autonomous"}
@@ -318,7 +331,8 @@ class AnimalHarness:
         for i,aid in enumerate(ids):
             for bid in ids[i+1:]:
                 wa,wb=snapshot[str(aid)],snapshot[str(bid)]
-                if wa.get("habitat")!=wb.get("habitat") or math.dist((wa["position"]["x"],wa["position"]["y"]),(wb["position"]["x"],wb["position"]["y"]))>5: continue
+                pa, pb = wa.get("pos", wa.get("tile", [0,0])), wb.get("pos", wb.get("tile", [0,0]))
+                if math.dist(pa, pb) > 2.5: continue
                 a,b=sorted((aid,bid)); rel=await self.pool.fetchrow("SELECT * FROM relationships WHERE a_id=$1 AND b_id=$2 AND (last_interaction_at IS NULL OR last_interaction_at<now()-interval '10 minutes')",a,b)
                 if not rel: continue
                 kind=str(rel["kind"]); affinity=float(rel["affinity"]); trust=float(rel["trust"])
@@ -328,7 +342,8 @@ class AnimalHarness:
                 else: continue
                 for world in (wa,wb): world["interaction"]={"type":interaction,"icon":icon,"until":(datetime.now(timezone.utc).timestamp()+12)}; world["intentIcon"]=icon
                 if interaction=="encounter_yield":
-                    dx=wa["position"]["x"]-wb["position"]["x"] or 1; dy=wa["position"]["y"]-wb["position"]["y"] or 1; wa["destination"]={"x":clamp(wa["position"]["x"]+dx*2,2,98),"y":clamp(wa["position"]["y"]+dy*2,5,90)}
+                    # Movement remains path-authoritative; the next decision chooses a safe tile.
+                    wa["intent"] = "walk"; wa["path"] = []
                 updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
                 await self.write_event(aid,interaction,bid,delta={"relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
 
@@ -343,7 +358,7 @@ class AnimalHarness:
         for row in missing: await self.add_agent(dict(row))
         snapshot=await self.get_snapshot(); today=local_now().date()
         plans={r["animal_id"]:r["plan"] for r in await self.pool.fetch("SELECT animal_id,plan FROM daily_plans WHERE plan_date=$1",today)}
-        animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,species,diet,custom_foods FROM animals WHERE birth_status='born'")}
+        animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,species,diet,custom_foods,habitat FROM animals WHERE birth_status='born'")}
         born_ids = set(animals)
         for key in list(snapshot):
             if not str(key).isdigit() or int(key) not in born_ids:
@@ -366,15 +381,17 @@ class AnimalHarness:
                 elif state["energy"]<25: activity="rest"
                 elif state["mood"]<35: activity="drink"
                 else: activity=planned
-                if own.get("intent")!=activity or not own.get("destination") or (activity=="forage" and not own.get("forageTarget")):
-                    if activity=="forage": dest,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
-                    else: dest,target=self.destination(activity,own,snapshot,aid); own["forageTarget"]=None
-                    own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"destination":dest,"targetId":target,"phase":"moving"})
-                if activity=="social" and own.get("targetId") and str(own["targetId"]) in snapshot:
-                    t=snapshot[str(own["targetId"])]["position"]; own["destination"]={"x":t["x"],"y":t["y"]}
-                pos,dest=own.setdefault("position",{"x":50,"y":50}),own["destination"]; dx,dy=dest["x"]-pos["x"],dest["y"]-pos["y"]; distance=math.hypot(dx,dy)
-                if distance>2:
-                    step=min(10,distance); pos["x"]+=dx/distance*step; pos["y"]+=dy/distance*step; own["action"]="move"; own["phase"]="moving"
+                if "tile" not in own: own.update(spawn_state(animal))
+                arrived = advance_movement(own)
+                needs_route = own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
+                if needs_route:
+                    if activity == "forage": goals,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
+                    else: goals,target=self.destination_tiles(activity,own,snapshot,aid,animal); own["forageTarget"]=None
+                    route=start_path(own,goals,animal)
+                    own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"targetId":target,"phase":"moving" if route else "acting"})
+                    arrived = not route
+                if not arrived:
+                    own["action"]="move"; own["phase"]="moving"
                     own["phaseLabel"]="🍎 去觅食" if activity=="forage" else "💧 去喝水" if activity=="drink" else ACTIVITY_LABELS[activity]
                 else:
                     own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"

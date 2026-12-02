@@ -95,7 +95,7 @@ export const api = {
   birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),
   retryBirth:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/birth/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
   retryFrames:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
-  panel:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/panel?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),graph:()=>apiFetch('/api/world/graph'),worldSnapshot:()=>apiFetch<{animals:Record<string,any>}>('/api/world/snapshot'),
+  panel:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/panel?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),graph:()=>apiFetch('/api/world/graph'),worldMap:()=>apiFetch<any>('/api/world/map'),worldSnapshot:()=>apiFetch<{animals:Record<string,any>}>('/api/world/snapshot'),
   event:(animalId:number,action:'feed'|'pet'|'soothe'|'call',deviceId:string,nickname:string,foodId?:string)=>apiFetch('/api/world/events',{method:'POST',body:JSON.stringify({animalId,action,deviceId,nickname,foodId,guestSessionId:guest()})}),
   interact:(animalId:number,action:'feed'|'play'|'soothe',deviceId:string,nickname:string,foodId?:string)=>apiFetch('/api/interactAnimal',{method:'POST',body:JSON.stringify({animalId,action,deviceId,nickname,foodId,guestSessionId:guest()})}),
   rate:(animalId:number,stars:number,deviceId:string,nickname:string)=>apiFetch('/api/rateAnimal',{method:'POST',body:JSON.stringify({animalId,stars,deviceId,nickname,guestSessionId:guest()})}),

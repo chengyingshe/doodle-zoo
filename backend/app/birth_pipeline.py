@@ -12,6 +12,7 @@ from .core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
                    get_object, llm_json, now_values, public_url, put_object,
                    render_prompt, state_default)
 from .harness import AnimalHarness
+from .world import spawn_state
 from .imaging import ensure_transparent_png
 
 
@@ -40,7 +41,8 @@ async def _snapshot_add(harness: AnimalHarness, aid: int, habitat: str):
     lock = harness.redis.lock("lock:world:snapshot", timeout=20, blocking_timeout=20)
     async with lock:
         snap = await harness.get_snapshot()
-        snap.setdefault(str(aid), state_default(habitat))
+        if str(aid) not in snap:
+            snap[str(aid)] = {**state_default(habitat), **spawn_state({"habitat": habitat})}
         await harness.save_snapshot(snap)
 
 

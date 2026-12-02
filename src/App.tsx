@@ -195,6 +195,7 @@ export default function App() {
   const lastMoveRef = useRef<Record<number, number>>({})
   const eatingUntilRef = useRef<Record<number, number>>({})
   const actionRef = useRef<Record<number, string>>({})
+  const tileMovementRef = useRef<Record<number, { tile:number[]; path:number[][]; startedAt:number; speed:number }>>({})
   const [intents, setIntents] = useState<Record<number, { icon: string; label: string; interaction?: string }>>({})
   const [speech, setSpeech] = useState<Record<number, string>>({})
 
@@ -253,10 +254,12 @@ export default function App() {
       const data = await api.worldSnapshot()
       const next: Record<number, { icon: string; label: string; interaction?: string }> = {}
       for (const [rawId, world] of Object.entries(data.animals || {})) {
-        const id = Number(rawId), position = world.position
-        if (position) {
-          const p = posRef.current[id] || (posRef.current[id] = { x: Number(position.x), y: Number(position.y), tx: Number(position.x), ty: Number(position.y), scaredUntil: 0, sleeping: false, jumping: false, dir: 1 })
-          p.x = Number(position.x); p.y = Number(position.y); p.tx = Number(world.destination?.x ?? p.x); p.ty = Number(world.destination?.y ?? p.y)
+        const id = Number(rawId), tilePos = world.pos || world.tile
+        if (tilePos) {
+          const x=Number(tilePos[0]), y=Number(tilePos[1]), facing=world.facing==='left'?-1:1
+          const p = posRef.current[id] || (posRef.current[id] = { x, y, tx:x, ty:y, scaredUntil:0, sleeping:false, jumping:false, dir:facing })
+          p.x=x; p.y=y; p.tx=x; p.ty=y; p.dir=facing
+          tileMovementRef.current[id]={tile:(world.tile||tilePos).map(Number),path:(world.path||[]).map((t:any)=>t.map(Number)),startedAt:Number(world.pathStartedAt||Date.now()),speed:Number(world.speed||2.5)}
         }
         actionRef.current[id] = String(world.action || 'rest')
         next[id] = { icon: String(world.intentIcon || '🐾'), label: String(world.phaseLabel || world.intentLabel || world.intent || '散步'), interaction: world.interaction?.icon }
@@ -421,7 +424,11 @@ export default function App() {
           }
         // Server intent snapshots own autonomous animals; keep the legacy local
         // wanderer only as an offline fallback until the first snapshot arrives.
-        if (intents[a.id]) { movingRef.current[a.id] = actionRef.current[a.id] === 'move'; continue }
+        if (intents[a.id]) {
+          const movement=tileMovementRef.current[a.id]
+          if(movement&&movement.path.length){let left=Math.max(0,(now-movement.startedAt)/1000*movement.speed),cur=[...movement.tile];for(const target of movement.path){const d=Math.hypot(target[0]-cur[0],target[1]-cur[1]);if(left>=d){left-=d;cur=[...target]}else{const r=d?left/d:1;cur=[cur[0]+(target[0]-cur[0])*r,cur[1]+(target[1]-cur[1])*r];break}}p.x=cur[0];p.y=cur[1]}
+          movingRef.current[a.id] = actionRef.current[a.id] === 'move'; continue
+        }
         // Plants stay rooted; at night all currently supported species sleep.
         if (a.customKind === 'plant' || phase === 'night') { movingRef.current[a.id] = false; continue }
         // random new target

@@ -1,215 +1,115 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Animal, FoodSourceDef } from './data'
+import { api } from './api'
 
 export type DayPhase = 'dawn' | 'day' | 'dusk' | 'night'
 export interface SourceState { stock: number; updated_at?: number }
-interface ZoneRect { x: number; y: number; w: number; h: number; labelX: number; labelY: number }
+interface WorldObject { type:string; sprite:string; tiles:number[][]; sourceId?:string|null; name:string; interactTiles:number[][] }
+interface WorldMap { width:number; height:number; tileSize:number; layers:{terrain:string[][];collision:number[][];sector:string[][];arena:string[][];object:string[][]}; objects:Record<string,WorldObject>; addressTiles:Record<string,number[][]>; sectorRects:Record<string,number[]> }
 
-export const ZONE_RECTS: Record<string, ZoneRect> = {
-  草原: { x: 2, y: 3, w: 30, h: 43, labelX: 4, labelY: 5 },
-  竹林: { x: 35, y: 3, w: 29, h: 43, labelX: 37, labelY: 5 },
-  水池: { x: 67, y: 3, w: 31, h: 43, labelX: 69, labelY: 5 },
-  雪地: { x: 2, y: 53, w: 30, h: 44, labelX: 4, labelY: 55 },
-  林地: { x: 35, y: 53, w: 29, h: 44, labelX: 37, labelY: 55 },
-  雨林: { x: 67, y: 53, w: 31, h: 44, labelX: 69, labelY: 55 },
-}
-
-const PHASE_NAMES: Record<DayPhase, string> = { dawn: '清晨', day: '白天', dusk: '黄昏', night: '夜晚' }
-export function shanghaiTime(now = new Date()): { phase: DayPhase; time: string } {
-  const parts = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(now)
-  const hour = Number(parts.find(p => p.type === 'hour')?.value || 0)
-  const minute = Number(parts.find(p => p.type === 'minute')?.value || 0)
-  const value = hour + minute / 60
-  const phase: DayPhase = value >= 5 && value < 8 ? 'dawn' : value >= 8 && value < 17 ? 'day' : value >= 17 && value < 19.5 ? 'dusk' : 'night'
-  return { phase, time: `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}` }
+const SECTOR_LABEL:Record<string,string>={grassland:'草原',bamboo:'竹林',pond:'水池',snow:'雪地',forest:'林地',rainforest:'雨林',plaza:'中央广场'}
+const PHASE_NAMES:Record<DayPhase,string>={dawn:'清晨',day:'白天',dusk:'黄昏',night:'夜晚'}
+export function shanghaiTime(now=new Date()){
+  const parts=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now)
+  const hour=Number(parts.find(p=>p.type==='hour')?.value||0), minute=Number(parts.find(p=>p.type==='minute')?.value||0), value=hour+minute/60
+  const phase:DayPhase=value>=5&&value<8?'dawn':value>=8&&value<17?'day':value>=17&&value<19.5?'dusk':'night'
+  return {phase,time:`${String(hour).padStart(2,'0')}:${String(minute).padStart(2,'0')}`}
 }
 
 interface Props {
-  animals: Animal[]
-  sources: Record<string, SourceState>
-  mapSources: Record<string, FoodSourceDef[]>
-  sourcePositions: Record<string, { x: number; y: number }>
-  positions: React.MutableRefObject<Record<number, { x: number; y: number; dir: number; scaredUntil: number; jumping: boolean }>>
-  phase: DayPhase
-  time: string
-  flashHabitat: string
-  flash: number
-  birthId: number | null
-  controlled: number | null
-  speech: Record<number, string>
-  intents: Record<number, { icon: string; label: string; interaction?: string }>
-  frameFor: (animal: Animal) => string
-  onAnimal: (animal: Animal) => void
-  onCollect: (source: FoodSourceDef) => void
-  feedStation: ReactNode
-  habitatRef: (habitat: string, node: HTMLElement | null) => void
+  animals:Animal[]; sources:Record<string,SourceState>; mapSources:Record<string,FoodSourceDef[]>; sourcePositions:Record<string,{x:number;y:number}>
+  positions:React.MutableRefObject<Record<number,{x:number;y:number;dir:number;scaredUntil:number;jumping:boolean}>>
+  phase:DayPhase; time:string; flashHabitat:string; flash:number; birthId:number|null; controlled:number|null
+  speech:Record<number,string>; intents:Record<number,{icon:string;label:string;interaction?:string}>; frameFor:(animal:Animal)=>string
+  onAnimal:(animal:Animal)=>void; onCollect:(source:FoodSourceDef)=>void; feedStation:ReactNode; habitatRef:(habitat:string,node:HTMLElement|null)=>void
 }
 
-export default function ZooMap(props: Props) {
-  const viewport = useRef<HTMLDivElement>(null)
-  const [view, setView] = useState({ scale: 1, x: 0, y: 0 })
-  const viewRef = useRef(view)
-  const pointers = useRef(new Map<number, { x: number; y: number }>())
-  const gesture = useRef({ startX: 0, startY: 0, baseX: 0, baseY: 0, distance: 0, scale: 1, moved: false })
-  const [dragging, setDragging] = useState(false)
-  useEffect(() => { viewRef.current = view }, [view])
+const loadImage=(src:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{const i=new Image();i.onload=()=>resolve(i);i.onerror=reject;i.src=src})
 
-  const clamp = (scale: number, x: number, y: number) => {
-    const box = viewport.current?.getBoundingClientRect()
-    if (!box) return { scale, x, y }
-    return { scale, x: Math.min(0, Math.max(box.width * (1 - scale), x)), y: Math.min(0, Math.max(box.height * (1 - scale), y)) }
-  }
-  const applyView = (next: { scale: number; x: number; y: number }) => {
-    viewRef.current = next
-    setView(next)
-  }
-  const zoomAt = (nextScale: number, cx?: number, cy?: number) => {
-    const box = viewport.current?.getBoundingClientRect(); if (!box) return
-    const old = viewRef.current
-    const scale = Math.max(1, Math.min(3, nextScale))
-    const px = cx ?? box.width / 2, py = cy ?? box.height / 2
-    applyView(clamp(scale, px - (px - old.x) * scale / old.scale, py - (py - old.y) * scale / old.scale))
-  }
-  const reset = () => {
-    // Update the ref synchronously as well as React state. A wheel/pointer event
-    // already queued in this frame must not calculate from the old zoom and
-    // overwrite the reset before the effect above runs.
-    const fullView = { scale: 1, x: 0, y: 0 }
-    viewRef.current = fullView
-    pointers.current.clear()
-    const g = gesture.current
-    g.startX = 0; g.startY = 0; g.baseX = 0; g.baseY = 0; g.distance = 0; g.scale = 1; g.moved = false
-    setDragging(false)
-    setView(fullView)
-  }
-  const beginDrag = (node: HTMLDivElement) => {
-    const g = gesture.current
-    if (g.moved) return
-    g.moved = true
-    setDragging(true)
-    for (const id of pointers.current.keys()) {
-      try { node.setPointerCapture(id) } catch { /* pointer may already have ended */ }
-    }
-  }
-  const onPointerDown = (e: React.PointerEvent) => {
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    const pts = [...pointers.current.values()]
-    const g = gesture.current
-    g.moved = false; g.baseX = viewRef.current.x; g.baseY = viewRef.current.y; g.scale = viewRef.current.scale
-    if (pts.length === 1) { g.startX = pts[0].x; g.startY = pts[0].y }
-    else { g.distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) }
-  }
-  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!pointers.current.has(e.pointerId)) return
-    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    const pts = [...pointers.current.values()], g = gesture.current
-    if (pts.length === 1) {
-      const dx = pts[0].x - g.startX, dy = pts[0].y - g.startY
-      if (!g.moved && Math.hypot(dx, dy) <= 5) return
-      beginDrag(e.currentTarget)
-      applyView(clamp(g.scale, g.baseX + dx, g.baseY + dy))
-    } else {
-      const distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
-      if (!g.moved && Math.abs(distance - g.distance) <= 5) return
-      beginDrag(e.currentTarget)
-      const box = viewport.current!.getBoundingClientRect(), cx = (pts[0].x + pts[1].x) / 2 - box.left, cy = (pts[0].y + pts[1].y) / 2 - box.top
-      const scale = Math.max(1, Math.min(3, g.scale * distance / Math.max(1, g.distance)))
-      applyView(clamp(scale, cx - (cx - g.baseX) * scale / g.scale, cy - (cy - g.baseY) * scale / g.scale))
-    }
-  }
-  const onPointerUp = (e: React.PointerEvent) => {
-    pointers.current.delete(e.pointerId)
-    if (!pointers.current.size) setDragging(false)
-  }
-  const meaningfulIntent = (intent?: { label: string; interaction?: string }) => {
-    if (!intent) return ''
-    if (intent.interaction) return intent.interaction
-    return /觅食|吃饭|吃饱|睡|相遇/.test(intent.label) ? intent.label : ''
-  }
-  const dietIcon = (animal: Animal) => {
-    const meat = ['lion','tiger','wolf','snake','owl','cat','penguin']
-    const herb = ['rabbit','deer','zebra','elephant','giraffe','kangaroo','hippo','panda','turtle','horse','sheep']
-    return meat.includes(animal.species) ? '🍖' : herb.includes(animal.species) ? '🥬' : '🍎'
-  }
-  // Keep server positions authoritative while deriving a stable display-only layout.
-  // This prevents coincident animals and their nameplates from covering each other.
-  const displayPositions = new Map<number, { left: number; top: number }>()
-  const canvasBox = viewport.current?.getBoundingClientRect()
-  const canvasW = (canvasBox?.width || 900) * view.scale
-  const canvasH = (canvasBox?.height || 600) * view.scale
-  for (const habitat of Object.keys(ZONE_RECTS)) {
-    const rect = ZONE_RECTS[habitat]
-    const residents = props.animals.filter(a => a.habitat === habitat)
-    residents.forEach(a => {
-      const p = props.positions.current[a.id] || { x: 45, y: 48 }
-      displayPositions.set(a.id, { left: rect.x + rect.w * p.x / 100, top: rect.y + rect.h * p.y / 100 })
-    })
-    for (let pass = 0; pass < 5; pass++) residents.forEach((a, i) => residents.slice(i + 1).forEach(b => {
-      const ap = displayPositions.get(a.id)!, bp = displayPositions.get(b.id)!
-      const dx = (bp.left - ap.left) * canvasW / 100, dy = (bp.top - ap.top) * canvasH / 100
-      const distance = Math.hypot(dx, dy), minimum = 112
-      if (distance >= minimum) return
-      const angle = distance < .1 ? ((a.id * 37 + b.id * 17) % 360) * Math.PI / 180 : Math.atan2(dy, dx)
-      const push = (minimum - distance) / 2
-      const px = Math.cos(angle) * push * 100 / canvasW, py = Math.sin(angle) * push * 100 / canvasH
-      ap.left = Math.max(rect.x + 2, Math.min(rect.x + rect.w - 2, ap.left - px)); ap.top = Math.max(rect.y + 3, Math.min(rect.y + rect.h - 3, ap.top - py))
-      bp.left = Math.max(rect.x + 2, Math.min(rect.x + rect.w - 2, bp.left + px)); bp.top = Math.max(rect.y + 3, Math.min(rect.y + rect.h - 3, bp.top + py))
-    }))
-  }
-  const ordered = [...props.animals].sort((a, b) => (displayPositions.get(a.id)?.top || 0) - (displayPositions.get(b.id)?.top || 0))
-  const nearestAnimal = (event: React.MouseEvent, habitat: string) => {
-    const box = viewport.current?.getBoundingClientRect()
-    if (!box) return null
-    let nearest: Animal | null = null, best = 72
-    for (const animal of props.animals.filter(a => a.habitat === habitat)) {
-      const p = displayPositions.get(animal.id); if (!p) continue
-      const x = box.left + view.x + p.left * box.width * view.scale / 100
-      const y = box.top + view.y + p.top * box.height * view.scale / 100
-      const distance = Math.hypot(event.clientX - x, event.clientY - y)
-      if (distance < best) { best = distance; nearest = animal }
-    }
-    return nearest
-  }
+export default function ZooMap(props:Props){
+  const viewport=useRef<HTMLDivElement>(null), canvas=useRef<HTMLCanvasElement>(null), terrainCanvas=useRef<HTMLCanvasElement>()
+  const [world,setWorld]=useState<WorldMap|null>(null), [ready,setReady]=useState(false), [view,setView]=useState({scale:1,x:0,y:0})
+  const viewRef=useRef(view), images=useRef<Record<string,HTMLImageElement>>({}), pointers=useRef(new Map<number,{x:number;y:number}>())
+  const gesture=useRef({startX:0,startY:0,baseX:0,baseY:0,distance:0,scale:1,moved:false})
+  const [dragging,setDragging]=useState(false), debug=new URLSearchParams(location.search).get('debug')==='map'
+  useEffect(()=>{viewRef.current=view},[view])
+  useEffect(()=>{api.worldMap().then(setWorld).catch(()=>{})},[])
 
+  useEffect(()=>{
+    if(!world)return
+    const sprites=new Set<string>()
+    world.layers.terrain.forEach(row=>row.forEach(v=>sprites.add(`/tiles/ground/${v}.png`)))
+    Object.values(world.objects).forEach(o=>sprites.add(`/tiles/objects/${o.sprite}.png`))
+    props.animals.forEach(a=>sprites.add(props.frameFor(a)))
+    Promise.all([...sprites].map(async src=>{try{images.current[src]=await loadImage(src)}catch{/* keep rendering */}})).then(()=>setReady(true))
+  },[world,props.animals.length])
+
+  useEffect(()=>{
+    if(!world||!ready)return
+    const tile=world.tileSize, off=document.createElement('canvas');off.width=world.width*tile;off.height=world.height*tile
+    const ctx=off.getContext('2d')!;ctx.imageSmoothingEnabled=false
+    for(let y=0;y<world.height;y++)for(let x=0;x<world.width;x++){
+      const id=world.layers.terrain[y][x],img=images.current[`/tiles/ground/${id}.png`]
+      if(img)ctx.drawImage(img,x*tile,y*tile,tile,tile)
+    }
+    terrainCanvas.current=off
+  },[world,ready])
+
+  const foodDefs=useMemo(()=>Object.values(props.mapSources).flat(),[props.mapSources])
+  const sourceDef=(id:string)=>foodDefs.find(s=>s.id===id)
+  const project=(x:number,y:number)=>({left:`${x/(world?.width||120)*100}%`,top:`${y/(world?.height||80)*100}%`})
+
+  useEffect(()=>{
+    if(!world||!ready||!terrainCanvas.current)return
+    let frame=0
+    const draw=()=>{
+      const c=canvas.current;if(!c)return
+      const dpr=Math.min(2,devicePixelRatio||1),box=c.getBoundingClientRect(),w=Math.max(1,Math.round(box.width*dpr)),h=Math.max(1,Math.round(box.height*dpr))
+      if(c.width!==w||c.height!==h){c.width=w;c.height=h}
+      const ctx=c.getContext('2d')!;ctx.setTransform(dpr,0,0,dpr,0,0);ctx.clearRect(0,0,box.width,box.height);ctx.imageSmoothingEnabled=false
+      const sx=box.width/world.width,sy=box.height/world.height
+      const terrain=terrainCanvas.current;if(!terrain)return
+      ctx.drawImage(terrain,0,0,box.width,box.height)
+      if(debug){
+        for(let y=0;y<world.height;y++)for(let x=0;x<world.width;x++){
+          if(world.layers.collision[y][x]){ctx.fillStyle='rgba(239,68,68,.34)';ctx.fillRect(x*sx,y*sy,sx,sy)}
+          const a=world.layers.arena[y][x];if(a){ctx.fillStyle={rest:'rgba(59,130,246,.16)',activity:'rgba(34,197,94,.14)',forage:'rgba(234,179,8,.18)',drink:'rgba(6,182,212,.19)',path:'rgba(255,255,255,.08)',plaza:'rgba(168,85,247,.13)'}[a]||'transparent';ctx.fillRect(x*sx,y*sy,sx,sy)}
+        }
+      }
+      const items:{y:number;kind:'object'|'animal';id:string;obj?:WorldObject;animal?:Animal}[]=[]
+      Object.entries(world.objects).forEach(([id,obj])=>items.push({y:Math.max(...obj.tiles.map(t=>t[1]))+.5,kind:'object',id,obj}))
+      props.animals.forEach(animal=>{const p=props.positions.current[animal.id];if(p)items.push({y:p.y,kind:'animal',id:String(animal.id),animal})})
+      items.sort((a,b)=>a.y-b.y)
+      for(const item of items){
+        if(item.obj){const o=item.obj,x=Math.min(...o.tiles.map(t=>t[0])),y=Math.min(...o.tiles.map(t=>t[1])),tw=Math.max(...o.tiles.map(t=>t[0]))-x+1,th=Math.max(...o.tiles.map(t=>t[1]))-y+1,img=images.current[`/tiles/objects/${o.sprite}.png`];if(img)ctx.drawImage(img,(x-.25)*sx,(y-Math.max(0,th-1)-.7)*sy,(tw+.5)*sx,(th+1.4)*sy)}
+        else if(item.animal){const a=item.animal,p=props.positions.current[a.id],img=images.current[props.frameFor(a)];if(!p||!img)continue;const size=Math.max(2.8*sx,42);ctx.save();ctx.translate(p.x*sx,p.y*sy);ctx.scale(p.dir<0?-1:1,1);ctx.drawImage(img,-size/2,-size*.82,size,size);ctx.restore()}
+      }
+      if(props.phase!=='day'){ctx.fillStyle=props.phase==='night'?'rgba(9,18,48,.42)':props.phase==='dusk'?'rgba(91,34,16,.18)':'rgba(37,66,91,.14)';ctx.fillRect(0,0,box.width,box.height)}
+      frame=requestAnimationFrame(draw)
+    };frame=requestAnimationFrame(draw);return()=>cancelAnimationFrame(frame)
+  },[world,ready,debug,props.animals,props.phase,props.intents])
+
+  const clampView=(scale:number,x:number,y:number)=>{const b=viewport.current?.getBoundingClientRect();return b?{scale,x:Math.min(0,Math.max(b.width*(1-scale),x)),y:Math.min(0,Math.max(b.height*(1-scale),y))}:{scale,x,y}}
+  const applyView=(v:{scale:number;x:number;y:number})=>{viewRef.current=v;setView(v)}
+  const zoomAt=(next:number,cx?:number,cy?:number)=>{const b=viewport.current?.getBoundingClientRect();if(!b)return;const old=viewRef.current,scale=Math.max(1,Math.min(4,next)),px=cx??b.width/2,py=cy??b.height/2;applyView(clampView(scale,px-(px-old.x)*scale/old.scale,py-(py-old.y)*scale/old.scale))}
+  const reset=()=>{pointers.current.clear();gesture.current.moved=false;setDragging(false);applyView({scale:1,x:0,y:0})}
+  const pointerDown=(e:React.PointerEvent)=>{pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});const ps=[...pointers.current.values()],g=gesture.current;g.moved=false;g.baseX=viewRef.current.x;g.baseY=viewRef.current.y;g.scale=viewRef.current.scale;if(ps.length===1){g.startX=ps[0].x;g.startY=ps[0].y}else g.distance=Math.hypot(ps[1].x-ps[0].x,ps[1].y-ps[0].y)}
+  const pointerMove=(e:React.PointerEvent<HTMLDivElement>)=>{if(!pointers.current.has(e.pointerId))return;pointers.current.set(e.pointerId,{x:e.clientX,y:e.clientY});const ps=[...pointers.current.values()],g=gesture.current;if(ps.length===1){const dx=ps[0].x-g.startX,dy=ps[0].y-g.startY;if(!g.moved&&Math.hypot(dx,dy)<=5)return;g.moved=true;setDragging(true);applyView(clampView(g.scale,g.baseX+dx,g.baseY+dy))}else{const dist=Math.hypot(ps[1].x-ps[0].x,ps[1].y-ps[0].y);g.moved=true;setDragging(true);const b=viewport.current!.getBoundingClientRect(),cx=(ps[0].x+ps[1].x)/2-b.left,cy=(ps[0].y+ps[1].y)/2-b.top,scale=Math.max(1,Math.min(4,g.scale*dist/Math.max(1,g.distance)));applyView(clampView(scale,cx-(cx-g.baseX)*scale/g.scale,cy-(cy-g.baseY)*scale/g.scale))}}
+  const pointerUp=(e:React.PointerEvent)=>{pointers.current.delete(e.pointerId);if(!pointers.current.size)setDragging(false)}
+  const clickMap=(e:React.MouseEvent)=>{if(!world||gesture.current.moved){gesture.current.moved=false;return}const b=viewport.current!.getBoundingClientRect(),v=viewRef.current,x=(e.clientX-b.left-v.x)/v.scale/b.width*world.width,y=(e.clientY-b.top-v.y)/v.scale/b.height*world.height;let bestA:Animal|undefined,best=1.2;for(const a of props.animals){const p=props.positions.current[a.id];if(p){const d=Math.hypot(x-p.x,y-p.y);if(d<=best){best=d;bestA=a}}}if(bestA){props.onAnimal(bestA);return}const tx=Math.floor(x),ty=Math.floor(y),oid=world.layers.object[ty]?.[tx];if(oid){const src=world.objects[oid]?.sourceId,def=src&&sourceDef(src);if(def)props.onCollect(def)}}
+
+  if(!world)return <div className="map-shell"><div className="map-loading">正在加载瓦片世界…</div></div>
   return <div className="map-shell">
-    <div ref={viewport} className={`zoo-map-viewport ${dragging ? 'dragging' : ''}`} aria-label="可缩放的涂鸦动物园大地图"
-      onWheel={e => { e.preventDefault(); const box = e.currentTarget.getBoundingClientRect(); zoomAt(viewRef.current.scale * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX - box.left, e.clientY - box.top) }}
-      onDoubleClick={e => { if (gesture.current.moved) return; const box = e.currentTarget.getBoundingClientRect(); viewRef.current.scale > 1 ? reset() : zoomAt(2, e.clientX - box.left, e.clientY - box.top) }}
-      onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
-      onClickCapture={e => { if (gesture.current.moved) { e.preventDefault(); e.stopPropagation(); gesture.current.moved = false } }}>
-      <div className={`zoo-map-canvas phase-${props.phase}`} style={{ transform: `translate3d(${view.x}px,${view.y}px,0) scale(${view.scale})` }}>
-        <img className="map-pixel-base" src="/img/zoo-images/scenes/zoo-map-pixel.png" alt="像素风动物园地图，包含草原、竹林、水池、雪地、林地和雨林" draggable={false}/>
-        <div className="map-atmosphere" aria-hidden />
-        {props.phase === 'night' && <div className="map-night-effects" aria-hidden><span className="map-stars"/>{[18,31,46,59,73,86].map((left,i)=><i key={left} style={{left:`${left}%`,top:`${20+(i%3)*22}%`,animationDelay:`${i*.42}s`}}/>)}</div>}
-        {Object.entries(ZONE_RECTS).map(([name, rect]) => {
-          const count = props.animals.filter(a => a.habitat === name).length
-          return <section key={name} ref={node => props.habitatRef(name, node)} className={`map-zone ${props.flashHabitat === name && props.flash ? 'flash' : ''}`} style={{left:`${rect.x}%`,top:`${rect.y}%`,width:`${rect.w}%`,height:`${rect.h}%`}} aria-label={`${name}栖息地`}>
-            <h3 className="habitat-label">{name}<small>{count} 位居民</small></h3>
-            {props.mapSources[name]?.map(source => {
-              const state = props.sources[source.id] || { stock: 0 }, pos = props.sourcePositions[source.id]
-              return <button key={source.id} className={`map-source ${state.stock < 1 ? 'empty-source' : ''}`} style={{left:`${pos.x}%`,top:`${pos.y}%`}} onClick={()=>props.onCollect(source)} aria-label={`${source.label}，库存 ${state.stock}`} title={state.stock < 5 ? '每分钟恢复 1 份' : '库存已满'}>
-                <span className="source-icon">{source.emoji}</span>
-                <span className="source-label">{source.label}<b>×{state.stock}</b></span>
-              </button>
-            })}
-          </section>
-        })}
-        {ordered.map(a => {
-          const p = props.positions.current[a.id] || {x:45,y:48,dir:1,scaredUntil:0,jumping:false}, rect = ZONE_RECTS[a.habitat]
-          if (!rect) return null
-          const shown = displayPositions.get(a.id), left = shown?.left ?? rect.x + rect.w * p.x / 100, top = shown?.top ?? rect.y + rect.h * p.y / 100
-          const intent = props.intents[a.id], status = meaningfulIntent(intent)
-          const sleeping = intent?.label?.includes('睡') && a.customKind !== 'plant'
-          const eating = /觅食|吃饭|吃饱/.test(intent?.label || '')
-          return <button key={a.id} aria-label={`打开${a.name}的档案`} className={`animal map-animal ${p.jumping?'jump':''} ${a.customKind==='plant'?'plant':''} ${props.birthId===a.id&&props.flash?'newborn':''}`} style={{left:`${left}%`,top:`${top}%`,zIndex:20+Math.round(top)}} onClick={event=>props.onAnimal(nearestAnimal(event,a.habitat)||a)}>
-            <span className="animal-shadow"/><img src={props.frameFor(a)} alt={a.name} style={{transform:`scaleX(${p.dir})`}} draggable={false}/><span className="aname">{a.name}{a.guestCreated&&!a.ownerUserId?' · 游客':''}</span>
-            {status&&<span className={`intent-bubble ${intent?.interaction?'interaction':''}`} title={intent?.label}>{status}</span>}{sleeping&&<span className="sleep-zzz">Zzz</span>}{Date.now()<p.scaredUntil&&<span className="badge scared">！受惊了</span>}{a.satiety<35&&!eating&&<span className="badge hungry">{dietIcon(a)}饿了</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}
-          </button>
-        })}
-        {props.feedStation}
-        <div className="map-clock" aria-label={`上海时间${PHASE_NAMES[props.phase]}${props.time}`}><span>{props.phase==='night'?'🌙':props.phase==='dusk'?'🌇':props.phase==='dawn'?'🌅':'☀️'}</span><b>{PHASE_NAMES[props.phase]}</b><time>{props.time}</time></div>
+    <div ref={viewport} className={`zoo-map-viewport ${dragging?'dragging':''}`} onWheel={e=>{e.preventDefault();const b=e.currentTarget.getBoundingClientRect();zoomAt(viewRef.current.scale*(e.deltaY<0?1.15:1/1.15),e.clientX-b.left,e.clientY-b.top)}} onDoubleClick={e=>{const b=e.currentTarget.getBoundingClientRect();viewRef.current.scale>1?reset():zoomAt(2,e.clientX-b.left,e.clientY-b.top)}} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerUp} onClick={clickMap}>
+      <div className="tile-world" style={{transform:`translate3d(${view.x}px,${view.y}px,0) scale(${view.scale})`}}>
+        <canvas ref={canvas} className="tile-canvas" aria-label="瓦片动物园地图"/>
+        {Object.entries(world.sectorRects).map(([sector,[x,y,w,h]])=>sector==='plaza'?null:<section key={sector} ref={n=>props.habitatRef(SECTOR_LABEL[sector],n)} className="tile-zone-label" style={{left:`${(x+w/2)/world.width*100}%`,top:`${(y+1)/world.height*100}%`}}><b>{SECTOR_LABEL[sector]}</b><small>{props.animals.filter(a=>a.habitat===SECTOR_LABEL[sector]).length} 位居民</small></section>)}
+        {Object.entries(world.objects).filter(([,o])=>o.sourceId).map(([id,o])=>{const t=o.tiles[0],def=sourceDef(o.sourceId!);if(!def)return null;const state=props.sources[o.sourceId!]||{stock:0};return <button key={id} className="tile-source-badge" style={project(t[0]+.5,t[1]-.25)} onClick={e=>{e.stopPropagation();props.onCollect(def)}} title={o.name}><span>{def.emoji}</span><b>×{state.stock}</b></button>})}
+        {props.animals.map(a=>{const p=props.positions.current[a.id];if(!p)return null;const intent=props.intents[a.id],label=intent?.interaction||(/觅食|吃饭|吃饱|睡|相遇/.test(intent?.label||'')?intent?.label:'');return <div key={a.id} className="tile-animal-overlay" style={project(p.x,p.y)}><button onClick={e=>{e.stopPropagation();props.onAnimal(a)}} aria-label={`打开${a.name}的档案`}/><span className="aname">{a.name}</span>{label&&<span className="intent-bubble">{label}</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}</div>})}
+        {props.phase==='night'&&<div className="map-night-effects" aria-hidden><span className="map-stars"/>{[18,31,46,59,73,86].map((left,i)=><i key={left} style={{left:`${left}%`,top:`${20+(i%3)*22}%`,animationDelay:`${i*.42}s`}}/>)}</div>}
+        <div className="map-clock"><span>{props.phase==='night'?'🌙':props.phase==='dusk'?'🌇':props.phase==='dawn'?'🌅':'☀️'}</span><b>{PHASE_NAMES[props.phase]}</b><time>{props.time}</time></div>
       </div>
     </div>
-    <div className="map-controls" aria-label="地图缩放控制"><button onClick={()=>zoomAt(viewRef.current.scale+.35)} aria-label="放大">＋</button><button onClick={()=>zoomAt(viewRef.current.scale-.35)} aria-label="缩小">－</button><button onClick={reset} aria-label="复位">⌂</button></div>
+    <div className="map-controls"><button onClick={()=>zoomAt(viewRef.current.scale+.35)}>＋</button><button onClick={()=>zoomAt(viewRef.current.scale-.35)}>－</button><button onClick={reset}>⌂</button></div>
   </div>
 }

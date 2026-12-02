@@ -387,9 +387,19 @@ async def retry_frames(aid:int, body:BirthRetryIn, user=Depends(get_current_user
     return await _retry_birth(aid, body, user, frames_only=True)
 
 
+@app.get("/api/world/map")
+async def get_world_map():
+    from .world import world_map
+    return world_map()
+
+
 @app.get("/api/world/snapshot")
 async def world_snapshot():
-    return {"animals": await app.state.harness.get_snapshot(), "serverTime": datetime.now(timezone.utc).isoformat()}
+    snapshot = await app.state.harness.get_snapshot()
+    from .world import advance_movement
+    for state in snapshot.values():
+        advance_movement(state)
+    return {"animals": snapshot, "serverTime": datetime.now(timezone.utc).isoformat()}
 
 
 @app.get("/api/world/stream")
