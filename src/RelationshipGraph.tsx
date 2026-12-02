@@ -2,30 +2,51 @@ import { useEffect, useMemo, useState } from 'react'
 import { api } from './api'
 
 const EDGE_COLORS:Record<string,string>={好友:'#16a34a',亲密:'#ec4899',熟悉:'#0ea5e9',紧张:'#f97316',陌生:'#94a3b8'}
-const LABEL_HEIGHT=20,LABEL_GAP=10
+const LABEL_HEIGHT=20,NODE_RADIUS=34,NAME_HEIGHT=16
+const EDGE_POSITIONS=[.5,.42,.58,.35,.65,.28,.72]
+const VERTICAL_OFFSETS=[0,14,-14,28,-28,42,-42]
 
 type Point={x:number;y:number}
+type Box={x:number;y:number;width:number;height:number}
 type EdgeLabel={edge:any;text:string;x:number;y:number;width:number;height:number}
 
-function layoutEdgeLabels(edges:any[],positions:Map<number,Point>):EdgeLabel[]{
+function boxOverlap(a:Box,b:Box){
+  return Math.max(0,(a.width+b.width)/2-Math.abs(a.x-b.x))*Math.max(0,(a.height+b.height)/2-Math.abs(a.y-b.y))
+}
+
+function circleConflictArea(box:Box,center:Point){
+  const halfDiagonal=Math.hypot(box.width,box.height)/2
+  const penetration=NODE_RADIUS+halfDiagonal-Math.hypot(box.x-center.x,box.y-center.y)
+  return penetration>0?penetration*Math.min(box.width,box.height):0
+}
+
+function layoutEdgeLabels(edges:any[],positions:Map<number,Point>,nodes:any[]):EdgeLabel[]{
   const placed:EdgeLabel[]=[]
+  const circles=[...positions.values()]
+  const names:Box[]=nodes.flatMap(node=>{
+    const point=positions.get(node.id)
+    if(!point)return []
+    return [{x:point.x,y:point.y+44,width:Math.max(13,String(node.name||'').length*13),height:NAME_HEIGHT}]
+  })
   edges.forEach(edge=>{
     const a=positions.get(edge.a_id),b=positions.get(edge.b_id)
     if(!a||!b)return
     const text=`${edge.kind} · ${Number(edge.affinity).toFixed(2)}`
-    const labelWidth=Math.max(54,text.length*7+14)
-    const dx=b.x-a.x,dy=b.y-a.y,length=Math.hypot(dx,dy)||1
-    const shortEdge=length<labelWidth*1.5
-    const offset=shortEdge?LABEL_GAP+LABEL_HEIGHT:LABEL_GAP
-    const nx=-dy/length,ny=dx/length
-    const x=a.x+dx*.6+nx*offset
-    let y=a.y+dy*.6+ny*offset
-    const overlaps=(candidateY:number)=>placed.some(label=>
-      Math.abs(x-label.x)<(labelWidth+label.width)/2+4&&
-      Math.abs(candidateY-label.y)<(LABEL_HEIGHT+label.height)/2+3
-    )
-    while(overlaps(y))y+=LABEL_HEIGHT+4
-    placed.push({edge,text,x,y,width:labelWidth,height:LABEL_HEIGHT})
+    const width=Math.max(54,text.length*7+14)
+    const candidates=EDGE_POSITIONS.flatMap(t=>VERTICAL_OFFSETS.map(offset=>({
+      x:a.x+(b.x-a.x)*t,
+      y:a.y+(b.y-a.y)*t+offset,
+      width,
+      height:LABEL_HEIGHT,
+    })))
+    const score=(candidate:Box)=>{
+      const protectedTextArea=
+        names.reduce((sum,name)=>sum+boxOverlap(candidate,name),0)+
+        placed.reduce((sum,label)=>sum+boxOverlap(candidate,label),0)
+      return protectedTextArea*1000+circles.reduce((sum,circle)=>sum+circleConflictArea(candidate,circle),0)
+    }
+    const candidate=candidates.find(item=>score(item)===0)||candidates.reduce((best,item)=>score(item)<score(best)?item:best)
+    placed.push({edge,text,...candidate})
   })
   return placed
 }
@@ -38,7 +59,7 @@ export default function RelationshipGraph({ focusId, onAnimal }: { focusId?:numb
   const edges=selectedNode?allEdges.filter((e:any)=>e.a_id===selectedNode||e.b_id===selectedNode):allEdges
   const width=760,height=520
   const positions=useMemo(()=>{const m=new Map<number,{x:number;y:number}>(),count=Math.max(nodes.length,1);nodes.forEach((x:any,i:number)=>{const ring=Math.floor(i/14),inRing=i%14,ringCount=Math.min(14,count-ring*14),angle=(inRing/ringCount)*Math.PI*2-Math.PI/2,radius=ring===0?Math.min(185,70+ringCount*8):225;m.set(x.id,{x:width/2+Math.cos(angle)*radius,y:height/2+Math.sin(angle)*radius})});return m},[nodes])
-  const edgeLabels=useMemo(()=>selectedNode?layoutEdgeLabels(edges,positions):[],[edges,positions,selectedNode])
+  const edgeLabels=useMemo(()=>selectedNode?layoutEdgeLabels(edges,positions,nodes):[],[edges,positions,nodes,selectedNode])
   if(!data)return <section className="panel graph-page"><h2>全园关系图谱</h2><div className="loading-skeleton"><span/>正在展开动物关系…</div>{error&&<p className="err">{error}</p>}</section>
   return <section className="panel graph-page"><div className="row"><h2>全园关系图谱</h2>{selectedNode&&<button className="btn small" onClick={()=>setSelectedNode(null)}>显示全部</button>}</div>
     <div className="graph-legend"><b>图例</b><span>🟢 好友/亲密</span><span>🔵 熟悉</span><span>🟠 紧张</span><span>箭头表示关系方向</span><span>亲近度 −1～1（点连线查看）</span></div>
