@@ -4,6 +4,10 @@
 # Also runnable manually:                      /home/ubuntu/zoo-deploy.sh vX.Y.Z
 set -euo pipefail
 
+# 全机部署互斥锁：2026-12-02 两次并行构建压垮 3.6GB 服务器后定，与 homepage 共用同一把锁，部署排队执行
+exec 9>/tmp/maxime-deploy.lock
+flock -w 1800 9
+
 REPO=/home/ubuntu/zoo
 ENV_FILE=/home/ubuntu/.zoo-prod.env
 REMOTE_SSH=git@github.com:chengyingshe/doodle-zoo.git
