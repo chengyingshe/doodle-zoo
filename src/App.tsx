@@ -221,6 +221,29 @@ export default function App() {
 
   useEffect(() => { refresh() }, [refresh, user])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
+  const pendingBirthIds = (stateData?.animals || []).filter(a => {
+    const b = a.birth || {}
+    const done = a.birthStatus === 'born' && b.analysis === 'complete' && ['complete', 'partial'].includes(b.frames || '') && ['complete', 'partial'].includes(b.relationships || '')
+    const failed = a.birthStatus === 'failed' || b.analysis === 'failed'
+    return !done && !failed
+  }).map(a => a.id)
+  const pendingBirthKey = pendingBirthIds.join(',')
+  const previousPendingBirths = useRef<Set<number>>(new Set())
+  useEffect(() => {
+    const current = new Set(pendingBirthIds)
+    for (const id of previousPendingBirths.current) {
+      if (!current.has(id)) {
+        const born = stateData?.animals?.find(a => a.id === id && a.birthStatus === 'born')
+        if (born) { setBirthId(id); showToast(`${born.name} 已出生，欢迎入园！`) }
+      }
+    }
+    previousPendingBirths.current = current
+  }, [pendingBirthKey])
+  useEffect(() => {
+    if (!pendingBirthIds.length) return
+    const t = window.setInterval(() => void refresh(), 5000)
+    return () => window.clearInterval(t)
+  }, [pendingBirthKey, refresh])
   const refreshSpecies = useCallback(async () => {
     try { setSpeciesCatalog(await api.species()) } catch { setSpeciesCatalog(old => old.predefined.length ? old : { predefined: SPECIES, custom: [] }) }
   }, [])
@@ -610,7 +633,7 @@ export default function App() {
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
 
-      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:(stateData.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}</div>})}</>}</section>}
+      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:(stateData.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}</div>})}</>}</section>}
 
       {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={setPanelId}/>}
 
@@ -633,7 +656,7 @@ export default function App() {
               <button type="button" className={`species-chip guess ${speciesMode==='ai'?'on':''}`} onClick={()=>{setSpeciesMode('ai');setSpeciesKey('');setCustomSpeciesName('')}}>✨ 让园长猜（园长看画猜物种）</button>
             </div>
             {!user&&<label>画师昵称（署名用）<input value={nickname} onChange={(e)=>{setNick(e.target.value);setNickname(e.target.value)}} placeholder="访客"/></label>}
-            <p className="submit-note">提交后它会自己出生，约 1 分钟后入园；进度在「我的动物」里看。</p>
+            <p className="submit-note">提交后它会自己出生，约 1–3 分钟后入园；进度在「我的动物」里看。</p>
             {reviewErr&&<p className="err">{reviewErr}</p>}
             <div className="row"><button className="btn" disabled={submittingBirth} onClick={()=>setDrawStep('draw')}>← 回去重画</button><button className="btn primary" disabled={submittingBirth} onClick={startBirth}>{submittingBirth?'正在提交…':'提交入园'}</button></div>
           </div>}

@@ -59,14 +59,29 @@ export default function ZooMap(props: Props) {
     if (!box) return { scale, x, y }
     return { scale, x: Math.min(0, Math.max(box.width * (1 - scale), x)), y: Math.min(0, Math.max(box.height * (1 - scale), y)) }
   }
+  const applyView = (next: { scale: number; x: number; y: number }) => {
+    viewRef.current = next
+    setView(next)
+  }
   const zoomAt = (nextScale: number, cx?: number, cy?: number) => {
     const box = viewport.current?.getBoundingClientRect(); if (!box) return
     const old = viewRef.current
     const scale = Math.max(1, Math.min(3, nextScale))
     const px = cx ?? box.width / 2, py = cy ?? box.height / 2
-    setView(clamp(scale, px - (px - old.x) * scale / old.scale, py - (py - old.y) * scale / old.scale))
+    applyView(clamp(scale, px - (px - old.x) * scale / old.scale, py - (py - old.y) * scale / old.scale))
   }
-  const reset = () => setView({ scale: 1, x: 0, y: 0 })
+  const reset = () => {
+    // Update the ref synchronously as well as React state. A wheel/pointer event
+    // already queued in this frame must not calculate from the old zoom and
+    // overwrite the reset before the effect above runs.
+    const fullView = { scale: 1, x: 0, y: 0 }
+    viewRef.current = fullView
+    pointers.current.clear()
+    const g = gesture.current
+    g.startX = 0; g.startY = 0; g.baseX = 0; g.baseY = 0; g.distance = 0; g.scale = 1; g.moved = false
+    setDragging(false)
+    setView(fullView)
+  }
   const beginDrag = (node: HTMLDivElement) => {
     const g = gesture.current
     if (g.moved) return
@@ -92,14 +107,14 @@ export default function ZooMap(props: Props) {
       const dx = pts[0].x - g.startX, dy = pts[0].y - g.startY
       if (!g.moved && Math.hypot(dx, dy) <= 5) return
       beginDrag(e.currentTarget)
-      setView(clamp(g.scale, g.baseX + dx, g.baseY + dy))
+      applyView(clamp(g.scale, g.baseX + dx, g.baseY + dy))
     } else {
       const distance = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y)
       if (!g.moved && Math.abs(distance - g.distance) <= 5) return
       beginDrag(e.currentTarget)
       const box = viewport.current!.getBoundingClientRect(), cx = (pts[0].x + pts[1].x) / 2 - box.left, cy = (pts[0].y + pts[1].y) / 2 - box.top
       const scale = Math.max(1, Math.min(3, g.scale * distance / Math.max(1, g.distance)))
-      setView(clamp(scale, cx - (cx - g.baseX) * scale / g.scale, cy - (cy - g.baseY) * scale / g.scale))
+      applyView(clamp(scale, cx - (cx - g.baseX) * scale / g.scale, cy - (cy - g.baseY) * scale / g.scale))
     }
   }
   const onPointerUp = (e: React.PointerEvent) => {
