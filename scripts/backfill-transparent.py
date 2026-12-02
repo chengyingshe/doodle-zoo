@@ -48,6 +48,11 @@ async def main() -> None:
                     await asyncio.to_thread(put_object, drawing_key, drawing)
                     await conn.execute("UPDATE animals SET image_key=$2,image_url=$3 WHERE id=$1", row["id"], drawing_key, public_url(drawing_key))
                     await conn.execute("UPDATE personas SET source_image_key=$2 WHERE animal_id=$1", row["id"], drawing_key)
+            elif args.apply:
+                # Drawing already transparent: still heal stale serving references
+                # (image_url / personas.source_image_key may point at an older object).
+                await conn.execute("UPDATE animals SET image_url=$2 WHERE id=$1 AND image_url IS DISTINCT FROM $2", row["id"], public_url(drawing_key))
+                await conn.execute("UPDATE personas SET source_image_key=$2 WHERE animal_id=$1 AND source_image_key IS DISTINCT FROM $2", row["id"], drawing_key)
             raw_frames = row["frames"] or {}
             frames = json.loads(raw_frames) if isinstance(raw_frames, str) else dict(raw_frames)
             frame_results = {}
