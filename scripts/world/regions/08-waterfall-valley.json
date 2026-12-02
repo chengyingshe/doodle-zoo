@@ -279,5 +279,9 @@
     }
   ],
   "decor": [],
-  "fence": false
+  "fence": false,
+  "labelAnchor": [
+    10,
+    3
+  ]
 }

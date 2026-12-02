@@ -48,3 +48,28 @@ def test_world_version_migration_preserves_needs():
     assert migrate_snapshot_state(state,{"habitat":"林地"})
     assert state["worldVersion"]==2 and state["path"]==[] and state["state"]=={"satiety":12,"energy":44}
     assert state["tile"] in tiles_of_address("forest:rest")
+
+
+def test_fix2_bamboo_placement_and_landmark_labels():
+    import math
+    world = world_map()
+    layers = world['layers']
+    bamboo = [o for o in world['objects'].values() if o['type'] == 'bamboo'
+              and layers['sector'][o['tiles'][0][1]][o['tiles'][0][0]] == 'bamboo']
+    assert len(bamboo) >= 40
+    reserved = {tuple(t) for o in world['objects'].values() if o.get('sourceId') for t in o['interactTiles']}
+    for obj in bamboo:
+        if obj.get('sourceId'):
+            continue
+        for x, y in obj['tiles']:
+            assert layers['terrain'][y][x] == 'bamboo-floor'
+            assert not layers['arena'][y][x]
+            assert (x, y) not in reserved
+    landmarks = [o for o in world['objects'].values() if len(o['tiles']) >= 6
+                 or o['type'] in {'waterfall', 'fountain', 'hut', 'cabin'}]
+    for region in world['regions']:
+        x, y = region['labelAnchor']
+        for obj in landmarks:
+            dx = max(min(t[0] for t in obj['tiles'])-.2-x, 0, x-max(t[0] for t in obj['tiles'])-1.2)
+            dy = max(min(t[1] for t in obj['tiles'])-1.1-y, 0, y-max(t[1] for t in obj['tiles'])-1)
+            assert math.hypot(dx, dy) >= 4

@@ -104,6 +104,16 @@ def build_world():
    eligible=[(x,y) for y in range(oy+1,oy+rh-1) for x in range(ox+1,ox+rw-1) if terrain[y][x] in rule["on"] and not obj_layer[y][x] and not collision[y][x] and arena[y][x] not in {"rest","activity","forage","drink","social"}]
    count=min(len(eligible),round(len(eligible)*rule["density"])); sprites.add(rule["type"])
    decor += [{"type":rule["type"],"x":x,"y":y,"region":rid} for x,y in sorted(eligible,key=lambda q:unit(rid,rule["type"],*q))[:count]]
+ # Data-driven label placement, clear of the full landmark footprint (plus canopy).
+ landmarks=[o for o in objects.values() if len(o['tiles'])>=6 or o['type'] in {'waterfall','fountain','hut','cabin'}]
+ def label_clear(point):
+  x,y=point
+  return all(math.hypot(max(min(t[0] for t in o['tiles'])-.2-x,0,x-max(t[0] for t in o['tiles'])-1.2),max(min(t[1] for t in o['tiles'])-1.1-y,0,y-max(t[1] for t in o['tiles'])-1))>=4 for o in landmarks)
+ for p,r in zip(packs,regions):
+  ox,oy,rw,rh=p['rect']; local=p.get('labelAnchor',[rw/2,2]); preferred=[ox+local[0],oy+local[1]]
+  candidates=[preferred]+sorted(([x,y] for y in range(oy+2,oy+rh-2) for x in range(ox+6,ox+rw-6)),key=lambda q:math.dist(q,preferred))
+  r['labelAnchor']=next((q for q in candidates if label_clear(q)),None)
+  if r['labelAnchor'] is None: raise ValueError(f"No clear label anchor: {r['id']}")
  # shore transition only replaces sand touching water
  water={(x,y) for y in range(H) for x in range(W) if terrain[y][x]=="water"}
  for x,y in water:
