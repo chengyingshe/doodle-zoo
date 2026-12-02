@@ -13,7 +13,22 @@ def _as_png(image: Image.Image) -> bytes:
     return output.getvalue()
 
 
-def ensure_transparent_png(data: bytes) -> bytes:
+def trim_alpha(image: Image.Image, padding_ratio: float = 0.02) -> Image.Image:
+    """Crop transparent edges while retaining a small transparent border."""
+    image = image.convert("RGBA")
+    bbox = image.getchannel("A").getbbox()
+    if bbox is None:
+        return image
+    pad_x = max(1, round(image.width * padding_ratio))
+    pad_y = max(1, round(image.height * padding_ratio))
+    left, top, right, bottom = bbox
+    content = image.crop(bbox)
+    result = Image.new("RGBA", (content.width + 2 * pad_x, content.height + 2 * pad_y))
+    result.alpha_composite(content, (pad_x, pad_y))
+    return result
+
+
+def ensure_transparent_png(data: bytes, *, trim: bool = True) -> bytes:
     """Return a PNG with connected, background-coloured edge pixels removed.
 
     Already-transparent images take a fast path. Processing errors never escape:
@@ -26,7 +41,7 @@ def ensure_transparent_png(data: bytes) -> bytes:
         alpha = image.getchannel("A")
         transparent = alpha.histogram()[0]
         if transparent / max(1, image.width * image.height) > 0.02:
-            return _as_png(image)
+            return _as_png(trim_alpha(image) if trim else image)
 
         width, height = image.size
         pixels = image.load()
@@ -69,7 +84,7 @@ def ensure_transparent_png(data: bytes) -> bytes:
         foreground = foreground.filter(ImageFilter.GaussianBlur(0.7))
         # Preserve any pre-existing partial alpha while applying the new mask.
         image.putalpha(ImageChops.darker(alpha, foreground))
-        return _as_png(image)
+        return _as_png(trim_alpha(image) if trim else image)
     except Exception:
         if image is not None:
             try:
