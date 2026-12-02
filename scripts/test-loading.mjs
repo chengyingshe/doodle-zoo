@@ -69,7 +69,9 @@ try {
  await page.locator('.tile-source-badge').first().click({force:true})
  regression.collect=(await collected).status()
  const panel=page.waitForResponse(r=>/\/api\/animals\/\d+\/panel/.test(r.url()))
- await page.locator('.tile-animal-overlay button').first().click({force:true})
+ // Animals move between pointer-down/up; dispatch to the actual button to avoid
+ // a coordinate race with the continually repositioned overlay.
+ await page.locator('.tile-animal-overlay button').first().dispatchEvent('click')
  regression.panel=(await panel).status()
  await page.screenshot({path:`${prefix}-regression.png`})
  await context.close()
