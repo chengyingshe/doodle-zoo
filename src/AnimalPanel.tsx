@@ -25,7 +25,7 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
       const result:any=await api.interact(localAnimal.id,'feed',deviceId,nickname,foodId)
       const food=FOOD_MAP[foodId], effect=result.feedEffect, before=localAnimal.satiety, after=result.animal?.satiety
       if(result.animal)setLocalAnimal(result.animal)
-      if(effect==='main')notify(`吃得很香！饱食 +${Math.max(0,n(after)-n(before))||40}`)
+      if(effect==='main')notify(`吃得很香！饱食 +${Math.max(0,n(after)-n(before))||30}`)
       else if(effect==='supplement')notify(`还行，它更爱吃${mainNames}（已消耗 1 个${food?.label||foodId}）`)
       else notify(`它不爱吃${food?.label||foodId}，主食是${mainNames}（已消耗 1 个）`)
       await onChanged(); await load()
