@@ -14,18 +14,36 @@ from agentscope.model import OpenAIChatModel
 from agentscope.state import AgentState
 
 from .core import clamp, llm_json, render_prompt, state_default
+from .legacy import DIETS, DIET_FOODS, FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
 INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
 HABITAT_BOUNDS = {name: (7, 92, 12, 82) for name in ("草原", "竹林", "水池", "雪地", "林地", "雨林")}
 HABITAT_POINTS = {
-    "草原": {"food": (20, 70), "water": (88, 76), "rest": (13, 24)},
-    "竹林": {"food": (80, 70), "water": (91, 78), "rest": (18, 22)},
-    "水池": {"food": (76, 68), "water": (24, 58), "rest": (82, 24)},
-    "雪地": {"food": (28, 66), "water": (87, 20), "rest": (18, 76)},
-    "林地": {"food": (82, 70), "water": (91, 18), "rest": (18, 72)},
-    "雨林": {"food": (24, 68), "water": (8, 18), "rest": (82, 72)},
+    "草原": {"water": (88, 76), "rest": (13, 24)},
+    "竹林": {"water": (91, 78), "rest": (18, 22)},
+    "水池": {"water": (24, 58), "rest": (82, 24)},
+    "雪地": {"water": (87, 20), "rest": (18, 76)},
+    "林地": {"water": (91, 18), "rest": (18, 72)},
+    "雨林": {"water": (8, 18), "rest": (82, 72)},
+}
+# Keep these natural source homes and habitat-local percentages aligned with App.tsx.
+NATURAL_SOURCES = {
+    "apple-tree": {"home": "林地", "x": 82, "y": 20},
+    "carrot-patch": {"home": "草原", "x": 20, "y": 73},
+    "bamboo-grove": {"home": "竹林", "x": 80, "y": 72},
+    "berry-bush": {"home": "雨林", "x": 76, "y": 72},
+    "nut-tree": {"home": "林地", "x": 82, "y": 72},
+    "fish-pond": {"home": "水池", "x": 76, "y": 70},
+    "banana-tree": {"home": "雨林", "x": 22, "y": 72},
+    "grass-meadow": {"home": "草原", "x": 18, "y": 74},
+    "leaf-tree": {"home": "林地", "x": 18, "y": 20},
+    "veg-patch": {"home": "草原", "x": 78, "y": 72},
+    "watergrass": {"home": "水池", "x": 20, "y": 72},
+    "seed-feeder": {"home": "雨林", "x": 78, "y": 20},
+    "bug-log": {"home": "林地", "x": 20, "y": 72},
+    "snow-fish": {"home": "雪地", "x": 28, "y": 66},
 }
 
 
@@ -124,7 +142,8 @@ class AnimalHarness:
         elif action.startswith("rating") or action == "visitor_rate": text, importance = "收到了游客的新评分", 6
         elif action in {"play", "encounter_play"}: text, importance = "和伙伴玩了一会儿", 8
         elif action in {"encounter_yield", "encounter_confront"}: text, importance = f"与另一只动物相遇并{('退让' if 'yield' in action else '短暂对峙')}", 8
-        elif action == "self_forage": text, importance = "在栖息地的采集点找到了一点食物", 3
+        elif action == "self_forage":
+            text, importance = (str(delta.get("memoryText") or "在栖息地没找到什么吃的"), 4)
         elif action == "drink": text, importance = "去水边喝了水", 2
         elif action in {"rest", "sleep"}: text, importance = "在熟悉的休息点安静休息", 1
         elif action == "animal_born": text, importance = "注意到一位新伙伴来到园里", 6
@@ -227,10 +246,21 @@ class AnimalHarness:
                 return str(item.get("activity","walk"))
         return "walk"
 
+    @staticmethod
+    def choose_activity(planned: str, state: dict[str, Any]) -> str:
+        if planned == "sleep" and float(state["satiety"]) >= 15:
+            return "sleep"
+        if float(state["satiety"]) < 35:
+            return "forage"
+        if float(state["energy"]) < 25:
+            return "rest"
+        if float(state["mood"]) < 35:
+            return "drink"
+        return planned
+
     def destination(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int) -> tuple[dict[str,float], int|None]:
         habitat = own.get("habitat", "林地"); points = HABITAT_POINTS.get(habitat, HABITAT_POINTS["林地"]); target_id = None
-        if activity == "forage": x,y=points["food"]
-        elif activity == "drink": x,y=points["water"]
+        if activity == "drink": x,y=points["water"]
         elif activity in {"rest","sleep"}: x,y=points["rest"]
         elif activity == "social":
             peers=[(int(k),v) for k,v in snapshot.items() if int(k)!=aid and v.get("habitat")==habitat]
@@ -239,16 +269,46 @@ class AnimalHarness:
         else: x,y=self.random_point(habitat)
         return {"x":float(x)+random.uniform(-2,2),"y":float(y)+random.uniform(-2,2)},target_id
 
+    async def forage_destination(self, own: dict[str, Any], animal: dict[str, Any]) -> tuple[dict[str, float], str]:
+        habitat = own.get("habitat", "林地")
+        candidates = [(sid, data) for sid, data in NATURAL_SOURCES.items() if data["home"] == habitat]
+        async with self.pool.acquire() as conn, conn.transaction():
+            await _ensure_and_refresh_sources(conn)
+            stocks = {r["id"]: int(r["stock"]) for r in await conn.fetch("SELECT id,stock FROM sources")}
+        custom_foods = animal.get("custom_foods") or []
+        mains = list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"), []) if animal.get("species") == "custom" else DIETS.get(animal.get("species"), []))
+        position = own.get("position", {"x": 50, "y": 50})
+        distance = lambda item: math.dist((position["x"], position["y"]), (item[1]["x"], item[1]["y"]))
+        preferred = [item for item in candidates if stocks.get(item[0], 0) >= 1 and SOURCE_MAP[item[0]]["food"] in mains]
+        available = [item for item in candidates if stocks.get(item[0], 0) >= 1]
+        source_id, source = min(preferred or available or candidates, key=distance)
+        return {"x": float(source["x"])+random.uniform(-2,2), "y": float(source["y"])+random.uniform(-2,2)}, source_id
+
     def random_point(self, habitat: str) -> tuple[float,float]:
         x1,x2,y1,y2=HABITAT_BOUNDS.get(habitat,HABITAT_BOUNDS["林地"]); return random.uniform(x1,x2),random.uniform(y1,y2)
 
-    async def complete_activity(self, aid: int, own: dict[str, Any], activity: str):
-        state=own.setdefault("state",{}); event_action=activity
-        if activity=="forage": state["satiety"]=clamp(float(state.get("satiety",75))+4,0,100); event_action="self_forage"
-        elif activity=="drink": state["mood"]=clamp(float(state.get("mood",70))+2,0,100)
-        elif activity in {"rest","sleep"}: state["energy"]=clamp(float(state.get("energy",80))+(7 if activity=="rest" else 12),0,100)
+    async def complete_activity(self, aid: int, own: dict[str, Any], activity: str, animal: dict[str, Any]):
+        state=own.setdefault("state",{}); event_action=activity; delta: dict[str, Any] = {"source":"autonomous"}
+        if activity=="forage":
+            source_id = own.get("forageTarget"); source = SOURCE_MAP.get(source_id or ""); ate = False
+            if source:
+                async with self.pool.acquire() as conn, conn.transaction():
+                    await _ensure_and_refresh_sources(conn)
+                    row = await conn.fetchrow("SELECT stock FROM sources WHERE id=$1 FOR UPDATE", source_id)
+                    if row and row["stock"] >= 1:
+                        await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, int(datetime.now(timezone.utc).timestamp()*1000)); ate=True
+            before=float(state.get("satiety",75)); food = source["food"] if source else ""
+            custom_foods=animal.get("custom_foods") or []; mains=list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"),[]) if animal.get("species")=="custom" else DIETS.get(animal.get("species"),[]))
+            gain=20 if ate and food in mains else 12 if ate else 5; state["satiety"]=clamp(before+gain,0,100); event_action="self_forage"
+            source_label = source["label"] if source else "采集点"; food_label=FOOD_LABEL.get(food,"食物")
+            memory = f"在{source_label}吃到了{food_label}，肚子舒服多了" if ate else f"去了{source_label}，但没找到什么吃的"
+            delta.update({"sourceId":source_id,"food":food,"foodLabel":food_label,"satietyBefore":before,"satietyAfter":state["satiety"],"found":ate,"memoryText":memory})
+            own["phaseLabel"]="😋 吃饱了" if ate else "🍂 没找到吃的"
+        elif activity=="drink": state["mood"]=clamp(float(state.get("mood",70))+6,0,100)
+        elif activity in {"rest","sleep"}: state["energy"]=clamp(float(state.get("energy",80))+(8 if activity=="rest" else 14),0,100)
         else: return
-        await self.write_event(aid,event_action,delta={"source":"autonomous","state":state})
+        delta["state"] = state
+        await self.write_event(aid,event_action,delta=delta)
 
     async def process_encounters(self, snapshot: dict[str, Any]):
         ids=sorted(int(k) for k in snapshot)
@@ -280,25 +340,37 @@ class AnimalHarness:
         for row in missing: await self.add_agent(dict(row))
         snapshot=await self.get_snapshot(); today=local_now().date()
         plans={r["animal_id"]:r["plan"] for r in await self.pool.fetch("SELECT animal_id,plan FROM daily_plans WHERE plan_date=$1",today)}
+        animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,species,diet,custom_foods FROM animals WHERE birth_status='born'")}
         for aid in list(self.agents):
-            own=snapshot.get(str(aid));
-            if not own: continue
-            state=own.setdefault("state",{}); state["satiety"]=clamp(float(state.get("satiety",75))-.35,0,100); state["energy"]=clamp(float(state.get("energy",80))-.2,0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
+            own=snapshot.get(str(aid)); animal=animals.get(aid)
+            if not own or not animal: continue
+            state=own.setdefault("state",{}); previous_action=own.get("action")
+            state["satiety"]=clamp(float(state.get("satiety",75))-(.4 if previous_action=="sleep" else 1.6 if previous_action=="move" else 1.2),0,100)
+            state["energy"]=clamp(float(state.get("energy",80))-(1.2 if previous_action=="move" else .8),0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
+            mood=float(state.get("mood",70)); state["mood"]=clamp(mood+(.5 if mood<60 else -.5 if mood>60 else 0),0,100)
             if own.get("interaction") and float(own["interaction"].get("until",0)) < datetime.now(timezone.utc).timestamp(): own.pop("interaction",None)
             planned=self.current_activity(plans.get(aid) or fallback_plan())
-            activity="forage" if state["satiety"]<30 else "rest" if state["energy"]<20 else planned
-            if own.get("intent")!=activity or not own.get("destination"):
-                dest,target=self.destination(activity,own,snapshot,aid); own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"destination":dest,"targetId":target,"phase":"moving"})
+            if planned=="sleep" and state["satiety"]>=15: activity="sleep"
+            elif state["satiety"]<35: activity="forage"
+            elif state["energy"]<25: activity="rest"
+            elif state["mood"]<35: activity="drink"
+            else: activity=planned
+            if own.get("intent")!=activity or not own.get("destination") or (activity=="forage" and not own.get("forageTarget")):
+                if activity=="forage": dest,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
+                else: dest,target=self.destination(activity,own,snapshot,aid); own["forageTarget"]=None
+                own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"destination":dest,"targetId":target,"phase":"moving"})
             if activity=="social" and own.get("targetId") and str(own["targetId"]) in snapshot:
                 t=snapshot[str(own["targetId"])]["position"]; own["destination"]={"x":t["x"],"y":t["y"]}
             pos,dest=own.setdefault("position",{"x":50,"y":50}),own["destination"]; dx,dy=dest["x"]-pos["x"],dest["y"]-pos["y"]; distance=math.hypot(dx,dy)
             if distance>2:
-                step=min(6,distance); pos["x"]+=dx/distance*step; pos["y"]+=dy/distance*step; own["action"]="move"; own["phase"]="moving"
+                step=min(10,distance); pos["x"]+=dx/distance*step; pos["y"]+=dy/distance*step; own["action"]="move"; own["phase"]="moving"
+                own["phaseLabel"]="🍎 去觅食" if activity=="forage" else "💧 去喝水" if activity=="drink" else ACTIVITY_LABELS[activity]
             else:
                 own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
+                own["phaseLabel"]="🍎 吃饭中" if activity=="forage" else "💧 喝水中" if activity=="drink" else "💤 休息中" if activity in {"rest","sleep"} else ACTIVITY_LABELS[activity]
                 last=own.get("completedIntentAt",{}); now_ts=datetime.now(timezone.utc).timestamp()
-                if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity); last[activity]=now_ts; own["completedIntentAt"]=last
-            own["updated_at"]=datetime.now(timezone.utc).isoformat()
+                if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity,animal); last[activity]=now_ts; own["completedIntentAt"]=last
+            own.setdefault("forageTarget",None); own["updated_at"]=datetime.now(timezone.utc).isoformat()
         await self.process_encounters(snapshot); await self.save_snapshot(snapshot); await self.snapshot_daily(snapshot)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):

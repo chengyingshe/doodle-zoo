@@ -32,14 +32,14 @@ const scene = (name: string) => `/img/zoo-images/scenes/${name}`
 const SOURCE_HOME: Record<string, string> = {
   'apple-tree': '林地', 'carrot-patch': '草原', 'bamboo-grove': '竹林', 'berry-bush': '雨林',
   'nut-tree': '林地', 'fish-pond': '水池', 'banana-tree': '雨林', 'grass-meadow': '草原',
-  'leaf-tree': '林地', 'veg-patch': '草原', watergrass: '水池', 'seed-feeder': '雨林', 'bug-log': '林地',
+  'leaf-tree': '林地', 'veg-patch': '草原', watergrass: '水池', 'seed-feeder': '雨林', 'bug-log': '林地', 'snow-fish': '雪地',
 }
 const SOURCE_POSITIONS: Record<string, { x: number; y: number }> = {
   'apple-tree': { x: 82, y: 20 }, 'carrot-patch': { x: 20, y: 73 }, 'bamboo-grove': { x: 80, y: 72 },
   'berry-bush': { x: 76, y: 72 }, 'nut-tree': { x: 82, y: 72 }, 'fish-pond': { x: 76, y: 70 },
   'banana-tree': { x: 22, y: 72 }, 'grass-meadow': { x: 18, y: 74 }, 'leaf-tree': { x: 18, y: 20 },
   'veg-patch': { x: 78, y: 72 }, watergrass: { x: 20, y: 72 }, 'seed-feeder': { x: 78, y: 20 },
-  'bug-log': { x: 20, y: 72 },
+  'bug-log': { x: 20, y: 72 }, 'snow-fish': { x: 28, y: 66 },
 }
 const MAP_SOURCES = HABITATS.reduce<Record<string, FoodSourceDef[]>>((grouped, habitat) => {
   grouped[habitat] = FOOD_SOURCES.filter((source) => SOURCE_HOME[source.id] === habitat)
@@ -236,7 +236,7 @@ export default function App() {
           p.x = Number(position.x); p.y = Number(position.y); p.tx = Number(world.destination?.x ?? p.x); p.ty = Number(world.destination?.y ?? p.y)
         }
         actionRef.current[id] = String(world.action || 'rest')
-        next[id] = { icon: String(world.intentIcon || '🐾'), label: String(world.intentLabel || world.intent || '散步'), interaction: world.interaction?.icon }
+        next[id] = { icon: String(world.intentIcon || '🐾'), label: String(world.phaseLabel || world.intentLabel || world.intent || '散步'), interaction: world.interaction?.icon }
       }
       setIntents(next); setTick(t => t + 1)
     } catch { /* keep last world snapshot */ }
@@ -275,7 +275,7 @@ export default function App() {
         }
         if (event.type === 'frames_complete') refresh()
         if (event.type === 'animal_released') refresh()
-        if (event.action?.startsWith('settle_') || event.action?.startsWith('visitor_')) refresh()
+        if (event.action?.startsWith('settle_') || event.action?.startsWith('visitor_') || event.action === 'self_forage') refresh()
         setTick((t) => t + 1)
       } catch { /* EventSource reconnects automatically */ }
     }
@@ -327,8 +327,8 @@ export default function App() {
     if (!f) return a.imageUrl
     const now = Date.now()
     if (f.eat && ((eatingUntilRef.current[a.id] || 0) > now || ['eat','self_forage'].includes(actionRef.current[a.id] || '') || (actionRef.current[a.id] || '').includes('feed'))) return f.eat
-    if (f.sleep && (phase === 'night' || actionRef.current[a.id] === 'sleep')) return f.sleep
-    if ((f.walk1 || f.walk2) && movingRef.current[a.id]) {
+    if (f.sleep && actionRef.current[a.id] === 'sleep') return f.sleep
+    if ((f.walk1 || f.walk2) && (actionRef.current[a.id] === 'move' || movingRef.current[a.id])) {
       return tick % 2 === 0 ? (f.walk1 || (f.walk2 as string)) : (f.walk2 || (f.walk1 as string))
     }
     return a.imageUrl
@@ -405,10 +405,7 @@ export default function App() {
         if (Math.hypot(p.tx - p.x, p.ty - p.y) < 3 || Math.random() < 0.05) {
           p.tx = 5 + Math.random() * 80; p.ty = 5 + Math.random() * 60
         }
-        let speed = (a.satiety < 30 ? 0.7 : 1.6) * (phase === 'dawn' || phase === 'dusk' ? 0.5 : 1)
-        // hungry: head to the tree
-        const foodTarget = MAP_SOURCES[a.habitat]?.[0]
-        if (a.satiety < 30 && foodTarget) { const target = SOURCE_POSITIONS[foodTarget.id]; p.tx = target.x; p.ty = target.y; speed = 1.2 }
+        let speed = 1.6 * (phase === 'dawn' || phase === 'dusk' ? 0.5 : 1)
         // predator chase
         for (const other of shown) {
           if (other.id === a.id || other.customKind === 'plant') continue
