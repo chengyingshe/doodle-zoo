@@ -62,6 +62,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
     scheduler.add_job(app.state.harness.run_daily_cognition, "cron", hour=5, minute=0, id="daily-animal-cognition", max_instances=1, coalesce=True)
     scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
+    scheduler.add_job(app.state.harness.advance_paths, "interval", seconds=20, id="world-movement-advance", max_instances=1, coalesce=True)
     scheduler.start()
     app.state.scheduler = scheduler
     try: yield

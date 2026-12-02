@@ -104,11 +104,12 @@ def build_world():
         ("rainforest", 87, 65, "water"),
     ]
     for sid, x, y, ground in features:
+        bank = cells(x - 1, y - 1, 6, 1) + cells(x - 1, y + 3, 6, 1) + cells(x - 1, y, 1, 3) + cells(x + 4, y, 1, 3)
+        for xx, yy in bank:
+            if 0 <= xx < W and 0 <= yy < H and sector[yy][xx] == sid:
+                terrain[yy][xx] = "sand"; arena[yy][xx] = "drink"; collision[yy][xx] = 0
         rect(terrain, x, y, 4, 3, ground)
         if ground == "water": rect(collision, x, y, 4, 3, 1)
-        for xx, yy in cells(x - 1, y - 1, 6, 1) + cells(x - 1, y + 3, 6, 1) + cells(x - 1, y, 1, 3) + cells(x + 4, y, 1, 3):
-            if 0 <= xx < W and 0 <= yy < H and sector[yy][xx] == sid:
-                arena[yy][xx] = "drink"; collision[yy][xx] = 0
 
     def add_object(oid, typ, sprite, x, y, w=1, h=1, source_id=None, name="", blocking=True):
         occupied = cells(x, y, w, h)

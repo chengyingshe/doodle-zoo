@@ -28,7 +28,7 @@ const loadImage=(src:string)=>new Promise<HTMLImageElement>((resolve,reject)=>{c
 
 export default function ZooMap(props:Props){
   const viewport=useRef<HTMLDivElement>(null), canvas=useRef<HTMLCanvasElement>(null), terrainCanvas=useRef<HTMLCanvasElement>()
-  const [world,setWorld]=useState<WorldMap|null>(null), [ready,setReady]=useState(false), [view,setView]=useState({scale:1,x:0,y:0})
+  const [world,setWorld]=useState<WorldMap|null>(null), [ready,setReady]=useState(false), [terrainReady,setTerrainReady]=useState(false), [view,setView]=useState({scale:1,x:0,y:0})
   const viewRef=useRef(view), images=useRef<Record<string,HTMLImageElement>>({}), pointers=useRef(new Map<number,{x:number;y:number}>())
   const gesture=useRef({startX:0,startY:0,baseX:0,baseY:0,distance:0,scale:1,moved:false})
   const [dragging,setDragging]=useState(false), debug=new URLSearchParams(location.search).get('debug')==='map'
@@ -40,9 +40,9 @@ export default function ZooMap(props:Props){
     const sprites=new Set<string>()
     world.layers.terrain.forEach(row=>row.forEach(v=>sprites.add(`/tiles/ground/${v}.png`)))
     Object.values(world.objects).forEach(o=>sprites.add(`/tiles/objects/${o.sprite}.png`))
-    props.animals.forEach(a=>sprites.add(props.frameFor(a)))
     Promise.all([...sprites].map(async src=>{try{images.current[src]=await loadImage(src)}catch{/* keep rendering */}})).then(()=>setReady(true))
-  },[world,props.animals.length])
+    props.animals.forEach(a=>{const src=props.frameFor(a);if(!images.current[src])loadImage(src).then(img=>{images.current[src]=img}).catch(()=>{})})
+  },[world])
 
   useEffect(()=>{
     if(!world||!ready)return
@@ -52,12 +52,13 @@ export default function ZooMap(props:Props){
       const id=world.layers.terrain[y][x],img=images.current[`/tiles/ground/${id}.png`]
       if(img)ctx.drawImage(img,x*tile,y*tile,tile,tile)
     }
-    terrainCanvas.current=off
+    terrainCanvas.current=off;setTerrainReady(true)
   },[world,ready])
 
   const foodDefs=useMemo(()=>Object.values(props.mapSources).flat(),[props.mapSources])
   const sourceDef=(id:string)=>foodDefs.find(s=>s.id===id)
   const project=(x:number,y:number)=>({left:`${x/(world?.width||120)*100}%`,top:`${y/(world?.height||80)*100}%`})
+  const labelLift=(animal:Animal)=>{const p=props.positions.current[animal.id];if(!p)return 0;return props.animals.filter(other=>{const q=props.positions.current[other.id];return other.id<animal.id&&q&&Math.hypot(q.x-p.x,q.y-p.y)<2.5}).length%3}
 
   useEffect(()=>{
     if(!world||!ready||!terrainCanvas.current)return
@@ -70,24 +71,24 @@ export default function ZooMap(props:Props){
       const sx=box.width/world.width,sy=box.height/world.height
       const terrain=terrainCanvas.current;if(!terrain)return
       ctx.drawImage(terrain,0,0,box.width,box.height)
-      if(debug){
-        for(let y=0;y<world.height;y++)for(let x=0;x<world.width;x++){
-          if(world.layers.collision[y][x]){ctx.fillStyle='rgba(239,68,68,.34)';ctx.fillRect(x*sx,y*sy,sx,sy)}
-          const a=world.layers.arena[y][x];if(a){ctx.fillStyle={rest:'rgba(59,130,246,.16)',activity:'rgba(34,197,94,.14)',forage:'rgba(234,179,8,.18)',drink:'rgba(6,182,212,.19)',path:'rgba(255,255,255,.08)',plaza:'rgba(168,85,247,.13)'}[a]||'transparent';ctx.fillRect(x*sx,y*sy,sx,sy)}
-        }
-      }
       const items:{y:number;kind:'object'|'animal';id:string;obj?:WorldObject;animal?:Animal}[]=[]
-      Object.entries(world.objects).forEach(([id,obj])=>items.push({y:Math.max(...obj.tiles.map(t=>t[1]))+.5,kind:'object',id,obj}))
-      props.animals.forEach(animal=>{const p=props.positions.current[animal.id];if(p)items.push({y:p.y,kind:'animal',id:String(animal.id),animal})})
+      Object.entries(world.objects).forEach(([id,obj])=>items.push({y:Math.max(...obj.tiles.map(t=>t[1]))+1,kind:'object',id,obj}))
+      props.animals.forEach(animal=>{const p=props.positions.current[animal.id];if(p)items.push({y:p.y+1,kind:'animal',id:String(animal.id),animal})})
       items.sort((a,b)=>a.y-b.y)
       for(const item of items){
-        if(item.obj){const o=item.obj,x=Math.min(...o.tiles.map(t=>t[0])),y=Math.min(...o.tiles.map(t=>t[1])),tw=Math.max(...o.tiles.map(t=>t[0]))-x+1,th=Math.max(...o.tiles.map(t=>t[1]))-y+1,img=images.current[`/tiles/objects/${o.sprite}.png`];if(img)ctx.drawImage(img,(x-.25)*sx,(y-Math.max(0,th-1)-.7)*sy,(tw+.5)*sx,(th+1.4)*sy)}
-        else if(item.animal){const a=item.animal,p=props.positions.current[a.id],img=images.current[props.frameFor(a)];if(!p||!img)continue;const size=Math.max(2.8*sx,42);ctx.save();ctx.translate(p.x*sx,p.y*sy);ctx.scale(p.dir<0?-1:1,1);ctx.drawImage(img,-size/2,-size*.82,size,size);ctx.restore()}
+        if(item.obj){const o=item.obj,x=Math.min(...o.tiles.map(t=>t[0])),bottom=Math.max(...o.tiles.map(t=>t[1]))+1,tw=Math.max(...o.tiles.map(t=>t[0]))-x+1,th=Math.max(...o.tiles.map(t=>t[1]))-Math.min(...o.tiles.map(t=>t[1]))+1,img=images.current[`/tiles/objects/${o.sprite}.png`];if(img){const dh=Math.max((th+1.15)*sy,24),dw=Math.max((tw+.4)*sx,20);ctx.drawImage(img,(x+tw/2)*sx-dw/2,bottom*sy-dh,dw,dh)}}
+        else if(item.animal){const a=item.animal,p=props.positions.current[a.id],img=images.current[props.frameFor(a)];if(!p||!img)continue;const size=Math.max(1.5*sy,28);ctx.save();ctx.translate((p.x+.5)*sx,(p.y+1)*sy);ctx.fillStyle='rgba(20,24,18,.3)';ctx.filter='blur(2px)';ctx.beginPath();ctx.ellipse(0,0,size*.34,size*.1,0,0,Math.PI*2);ctx.fill();ctx.filter='none';ctx.scale(p.dir<0?-1:1,1);ctx.shadowColor='rgba(255,250,225,.9)';ctx.shadowBlur=1;for(const [dx,dy] of [[-1,0],[1,0],[0,-1],[0,1]])ctx.drawImage(img,-size/2+dx,-size+dy,size,size);ctx.shadowBlur=0;ctx.drawImage(img,-size/2,-size,size,size);ctx.restore()}
       }
       if(props.phase!=='day'){ctx.fillStyle=props.phase==='night'?'rgba(9,18,48,.42)':props.phase==='dusk'?'rgba(91,34,16,.18)':'rgba(37,66,91,.14)';ctx.fillRect(0,0,box.width,box.height)}
+      if(debug){
+        for(let y=0;y<world.height;y++)for(let x=0;x<world.width;x++){
+          const a=world.layers.arena[y][x];if(a){ctx.fillStyle={rest:'rgba(59,130,246,.2)',activity:'rgba(34,197,94,.18)',forage:'rgba(234,179,8,.22)',drink:'rgba(6,182,212,.23)',path:'rgba(255,255,255,.12)',plaza:'rgba(168,85,247,.17)'}[a]||'transparent';ctx.fillRect(x*sx,y*sy,sx,sy)}
+          if(world.layers.collision[y][x]){ctx.fillStyle='rgba(255,0,0,.62)';ctx.fillRect(x*sx,y*sy,sx,sy)}
+        }
+      }
       frame=requestAnimationFrame(draw)
     };frame=requestAnimationFrame(draw);return()=>cancelAnimationFrame(frame)
-  },[world,ready,debug,props.animals,props.phase,props.intents])
+  },[world,ready,terrainReady,debug,props.animals,props.phase,props.intents])
 
   const clampView=(scale:number,x:number,y:number)=>{const b=viewport.current?.getBoundingClientRect();return b?{scale,x:Math.min(0,Math.max(b.width*(1-scale),x)),y:Math.min(0,Math.max(b.height*(1-scale),y))}:{scale,x,y}}
   const applyView=(v:{scale:number;x:number;y:number})=>{viewRef.current=v;setView(v)}
@@ -104,8 +105,8 @@ export default function ZooMap(props:Props){
       <div className="tile-world" style={{transform:`translate3d(${view.x}px,${view.y}px,0) scale(${view.scale})`}}>
         <canvas ref={canvas} className="tile-canvas" aria-label="瓦片动物园地图"/>
         {Object.entries(world.sectorRects).map(([sector,[x,y,w,h]])=>sector==='plaza'?null:<section key={sector} ref={n=>props.habitatRef(SECTOR_LABEL[sector],n)} className="tile-zone-label" style={{left:`${(x+w/2)/world.width*100}%`,top:`${(y+1)/world.height*100}%`}}><b>{SECTOR_LABEL[sector]}</b><small>{props.animals.filter(a=>a.habitat===SECTOR_LABEL[sector]).length} 位居民</small></section>)}
-        {Object.entries(world.objects).filter(([,o])=>o.sourceId).map(([id,o])=>{const t=o.tiles[0],def=sourceDef(o.sourceId!);if(!def)return null;const state=props.sources[o.sourceId!]||{stock:0};return <button key={id} className="tile-source-badge" style={project(t[0]+.5,t[1]-.25)} onClick={e=>{e.stopPropagation();props.onCollect(def)}} title={o.name}><span>{def.emoji}</span><b>×{state.stock}</b></button>})}
-        {props.animals.map(a=>{const p=props.positions.current[a.id];if(!p)return null;const intent=props.intents[a.id],label=intent?.interaction||(/觅食|吃饭|吃饱|睡|相遇/.test(intent?.label||'')?intent?.label:'');return <div key={a.id} className="tile-animal-overlay" style={project(p.x,p.y)}><button onClick={e=>{e.stopPropagation();props.onAnimal(a)}} aria-label={`打开${a.name}的档案`}/><span className="aname">{a.name}</span>{label&&<span className="intent-bubble">{label}</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}</div>})}
+        {Object.entries(world.objects).filter(([,o])=>o.sourceId).map(([id,o])=>{const x=Math.max(...o.tiles.map(t=>t[0]))+1,y=Math.min(...o.tiles.map(t=>t[1])),def=sourceDef(o.sourceId!);if(!def)return null;const state=props.sources[o.sourceId!]||{stock:0};return <button key={id} className="tile-source-badge" style={project(x,y)} onClick={e=>{e.stopPropagation();props.onCollect(def)}} title={o.name} aria-label={`${o.name}，库存${state.stock}`}><b>×{state.stock}</b></button>})}
+        {props.animals.map(a=>{const p=props.positions.current[a.id];if(!p)return null;const intent=props.intents[a.id],label=intent?.interaction||(/觅食|吃饭|吃饱|睡|相遇/.test(intent?.label||'')?intent?.label:'');return <div key={a.id} className="tile-animal-overlay" style={{...project(p.x+.5,p.y+1),['--label-lift' as string]:labelLift(a)}}><button onClick={e=>{e.stopPropagation();props.onAnimal(a)}} aria-label={`打开${a.name}的档案`}/><span className="aname">{a.name}</span>{label&&<span className="intent-bubble">{label}</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}</div>})}
         {props.phase==='night'&&<div className="map-night-effects" aria-hidden><span className="map-stars"/>{[18,31,46,59,73,86].map((left,i)=><i key={left} style={{left:`${left}%`,top:`${20+(i%3)*22}%`,animationDelay:`${i*.42}s`}}/>)}</div>}
         <div className="map-clock"><span>{props.phase==='night'?'🌙':props.phase==='dusk'?'🌇':props.phase==='dawn'?'🌅':'☀️'}</span><b>{PHASE_NAMES[props.phase]}</b><time>{props.time}</time></div>
       </div>

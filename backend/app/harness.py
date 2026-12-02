@@ -320,11 +320,46 @@ class AnimalHarness:
             memory = f"在{source_label}吃到了{food_label}，肚子舒服多了" if ate else f"去了{source_label}，但没找到什么吃的"
             delta.update({"sourceId":source_id,"food":food,"foodLabel":food_label,"satietyBefore":before,"satietyAfter":state["satiety"],"found":ate,"memoryText":memory})
             own["phaseLabel"]="😋 吃饱了" if ate else "🍂 没找到吃的"
-        elif activity=="drink": state["mood"]=clamp(float(state.get("mood",70))+6,0,100)
-        elif activity in {"rest","sleep"}: state["energy"]=clamp(float(state.get("energy",80))+(8 if activity=="rest" else 14),0,100)
+        elif activity=="drink":
+            state["mood"]=clamp(float(state.get("mood",70))+6,0,100); own["phaseLabel"]="💧 喝过水了"
+        elif activity in {"rest","sleep"}:
+            state["energy"]=clamp(float(state.get("energy",80))+(8 if activity=="rest" else 14),0,100); own["phaseLabel"]="💤 休息中"
         else: return
         delta["state"] = state
         await self.write_event(aid,event_action,delta=delta)
+
+    async def advance_paths(self):
+        """Advance active routes and settle arrivals without making new decisions."""
+        lock = self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20)
+        async with lock:
+            snapshot = await self.get_snapshot()
+            moving_ids = [int(key) for key, own in snapshot.items()
+                          if str(key).isdigit() and own.get("path")]
+            if not moving_ids:
+                return 0
+            animals = {row["id"]: dict(row) for row in await self.pool.fetch(
+                "SELECT id,species,diet,custom_foods,habitat FROM animals WHERE id=ANY($1::bigint[]) AND birth_status='born'",
+                moving_ids,
+            )}
+            settled = 0
+            for aid in moving_ids:
+                own, animal = snapshot.get(str(aid)), animals.get(aid)
+                if not own or not animal or not advance_movement(own):
+                    continue
+                activity = str(own.get("intent") or "")
+                own["phase"] = "acting"
+                own["action"] = "sleep" if activity == "sleep" else ("eat" if activity == "forage" else "rest")
+                own["phaseLabel"] = ("🍎 吃饭中" if activity == "forage" else "💧 喝水中" if activity == "drink"
+                                     else "💤 休息中" if activity in {"rest", "sleep"} else ACTIVITY_LABELS.get(activity, activity))
+                if activity in {"forage", "drink", "rest", "sleep"}:
+                    await self.complete_activity(aid, own, activity, animal)
+                    last = own.get("completedIntentAt") or {}
+                    last[activity] = datetime.now(timezone.utc).timestamp()
+                    own["completedIntentAt"] = last
+                    settled += 1
+                own["updated_at"] = datetime.now(timezone.utc).isoformat()
+            await self.save_snapshot(snapshot)
+            return settled
 
     async def process_encounters(self, snapshot: dict[str, Any]):
         ids=sorted(int(k) for k in snapshot)
