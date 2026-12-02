@@ -42,3 +42,24 @@
 5. 提交并部署；正式发版由验收方打 tag。
 
 编排失败时不会写出地图。区域 ID、食物 `sourceId` 一经上线应保持稳定，以保护地址索引和库存记录。
+
+## 流式地图与图集
+
+- `author_world.py` 同时导出 `frontend/public/world-v2/manifest.json` 和 24 个 40×40 分块。manifest 内含 4×4 主导地形缩略色板、区域、类型表、灯和食物源索引；分块保留完整图层与跨边界物体。
+- `python3 scripts/build_atlas.py`（Pillow 11.3.0）生成 `frontend/public/atlases-v2/` 的两张 WebP（quality 85）、PNG 回退与源矩形索引。Docker 构建也执行此步骤并校验已发布字节，不下载第三方素材。
+- 两个目录使用一年 immutable 缓存。生成器拒绝覆盖内容不同的文件；后续地图或素材更改必须升级目录版本、manifest 图集 URL 和前端入口 URL，并同步 nginx/Vite 对应路径。不要删除旧版本来绕过校验。
+- 前端首访仅请求 manifest、共享动物快照、视口块、图集；随后周边一圈，剩余块在空闲时单并发加载。平移会取消非可见请求并优先请求目标块。离屏 canvas 最多 12 块，缩放跨档按需重绘。
+- `window.__zooStreaming` 提供 loadedIds、visibleIds、requests（priority）、cacheSize 和 marks，供验收定位；`zoo:palette`、`zoo:viewport-textured` 为绘制后的帧标记，`zoo:all-chunks` 表示数据全部到达，而非全世界已预渲染。
+
+验收命令：
+
+```bash
+python3 scripts/test-loading-data.py
+python3 scripts/test-loading-transport.py
+docker compose exec -T backend python - < scripts/test-loading-api.py
+node scripts/test-loading.mjs /home/ubuntu/zoo-loading
+```
+
+浏览器测试需本机 `playwright-core` 和 Chromium（可用 `CHROME` 指定路径）；通过临时回环代理连接真实容器，清缓存测冷加载、保留缓存测热加载，并覆盖平移、PNG 回退、错误重试、采集、动物面板和小地图。API 测试使用独立测试设备库存，并执行一次真实采集/投喂。
+
+手动不打 tag 部署：`bash scripts/deploy-loading.sh`，使用 `/tmp/maxime-deploy.lock` 全机部署锁、逐服务构建及 `compose up --wait`。

@@ -12,6 +12,7 @@ import redis.asyncio as redis
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -75,6 +76,8 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="Doodle Zoo API", version="2.0.0", lifespan=lifespan)
+# Traefik routes /api directly here, bypassing the frontend nginx gzip rules.
+app.add_middleware(GZipMiddleware, minimum_size=512, compresslevel=6)
 app.add_exception_handler(AuthError, auth_error_handler)
 app.include_router(auth_router)
 app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])

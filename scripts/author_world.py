@@ -166,8 +166,39 @@ def validate(world,verbose=True):
  if missing: raise AssertionError(f"missing assets {missing}")
  if verbose: print(f"ASSETS OK: {len(world['assets']['ground'])} ground + {len(world['assets']['objects'])} objects; pond water {len(water)} tiles")
 
+CHUNK_SIZE=40
+TERRAIN_PALETTE={"water":"#397aa2","ice":"#b7dcea","snow":"#e9f0ee","sand":"#d9bd78","beach-sand":"#caa866","dune":"#c99d51","cobble":"#8d8b7d","cliff":"#66675f","flower-meadow":"#78a850","forest-floor":"#49623d","rainforest-floor":"#315b3d","bamboo-floor":"#678650","dirt-path":"#9a7148","worn-dirt":"#af8b60","bridge":"#946b42"}
+
+def json_bytes(value):
+ return json.dumps(value,ensure_ascii=False,separators=(",",":")).encode()
+
+def immutable_write(path,content):
+ # A published version must never silently change under an immutable cache URL.
+ if path.exists() and path.read_bytes()!=content:
+  raise ValueError(f"Immutable asset changed: {path}; publish a new version directory")
+ path.parent.mkdir(parents=True,exist_ok=True)
+ path.write_bytes(content)
+
+def export_chunks(world,output):
+ from collections import Counter
+ width,height=world['width'],world['height']; types=world['assets']['ground']; chunks=[]; object_chunks={oid:[] for oid in world['objects']}
+ for y in range(0,height,CHUNK_SIZE):
+  for x in range(0,width,CHUNK_SIZE):
+   cx,cy=x//CHUNK_SIZE,y//CHUNK_SIZE; cid=f'{cx}-{cy}'; w,h=min(CHUNK_SIZE,width-x),min(CHUNK_SIZE,height-y)
+   objects={oid:o for oid,o in world['objects'].items() if any(x<=tx<x+w and y<=ty<y+h for tx,ty in o['tiles'])}
+   for oid in objects: object_chunks[oid].append(cid)
+   chunk={'version':2,'id':cid,'cx':cx,'cy':cy,'x':x,'y':y,'width':w,'height':h,'layers':{k:[row[x:x+w] for row in layer[y:y+h]] for k,layer in world['layers'].items()},'decor':[d for d in world['decor'] if x<=d['x']<x+w and y<=d['y']<y+h],'objects':objects}
+   content=json_bytes(chunk); filename=f'chunk-{cid}.json'; immutable_write(output/filename,content)
+   chunks.append({k:chunk[k] for k in ('id','cx','cy','x','y','width','height')}|{'url':f'/{output.name}/{filename}','bytes':len(content),'sha256':hashlib.sha256(content).hexdigest()})
+ preview_size=4
+ preview=[[types.index(Counter(world['layers']['terrain'][yy][xx] for yy in range(y,min(y+preview_size,height)) for xx in range(x,min(x+preview_size,width))).most_common(1)[0][0]) for x in range(0,width,preview_size)] for y in range(0,height,preview_size)]
+ manifest={'version':2,'width':width,'height':height,'tileSize':world['tileSize'],'chunkSize':CHUNK_SIZE,'chunks':chunks,'terrainTypes':types,'objectTypes':world['assets']['objects'],'sectorTypes':sorted({v for row in world['layers']['sector'] for v in row}),'arenaTypes':sorted({v for row in world['layers']['arena'] for v in row}),'terrainPalette':{t:TERRAIN_PALETTE.get(t,'#568453') for t in types},'preview':{'cellSize':preview_size,'width':math.ceil(width/preview_size),'height':math.ceil(height/preview_size),'terrain':preview},'regions':world['regions'],'lamps':world['lamps'],'gates':world['gates'],'sectorRects':world['sectorRects'],'sources':{o['sourceId']:{'objectId':oid,**{k:o[k] for k in ('type','name','tiles','interactTiles')},'chunkIds':object_chunks[oid]} for oid,o in world['objects'].items() if o.get('sourceId')},'atlas':'/atlases-v2/atlas-index.json'}
+ immutable_write(output/'manifest.json',json_bytes(manifest))
+ print(f"CHUNKS: {len(chunks)}, manifest {len(json_bytes(manifest))} bytes")
+
 def main():
  ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world_map.json"); ap.add_argument("--validate-only",action="store_true"); args=ap.parse_args(); world=build_world(); validate(world)
  if not args.validate_only:
+  export_chunks(world,ROOT/'frontend/public/world-v2')
   out=ROOT/args.output; out.write_text(json.dumps(world,ensure_ascii=False,separators=(",",":"))); print(f"WROTE {out}: {W}x{H}, version 2, {len(world['regions'])} regions, {sum(bool(o.get('sourceId')) for o in world['objects'].values())} food sources")
 if __name__=="__main__": main()

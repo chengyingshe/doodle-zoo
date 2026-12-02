@@ -1,3 +1,4 @@
+import { loadManifest } from './worldStreaming'
 const ACCESS_KEY = 'zoo-access'
 const REFRESH_KEY = 'zoo-refresh'
 const GUEST_KEY = 'zoo-guest-session'
@@ -87,6 +88,13 @@ export const authApi = {
   adminLogin: (username:string,password:string) => apiFetch<AuthResult>('/api/v1/auth/admin-login',{method:'POST',body:JSON.stringify({username,password})}),
 }
 export function acceptAuth(result:AuthResult){ setTokens(result.access_token,result.refresh_token); return result.user }
+let snapshotPromise:Promise<{animals:Record<string,any>}>|undefined
+let snapshotAt=0
+let snapshotPending=false
+function sharedWorldSnapshot(){
+  if(!snapshotPromise||(!snapshotPending&&Date.now()-snapshotAt>1000)){snapshotPending=true;snapshotPromise=loadManifest().then(()=>apiFetch<{animals:Record<string,any>}>('/api/world/snapshot',{signal:AbortSignal.timeout(15000)})).catch(e=>{snapshotPromise=undefined;throw e}).finally(()=>{snapshotPending=false;snapshotAt=Date.now()})}
+  return snapshotPromise
+}
 export const api = {
   list:(deviceId:string)=>apiFetch(`/api/listAnimals?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   state:(deviceId:string)=>apiFetch(`/api/state?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
@@ -96,7 +104,7 @@ export const api = {
   birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),
   retryBirth:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/birth/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
   retryFrames:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
-  panel:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/panel?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),graph:()=>apiFetch('/api/world/graph'),worldMap:()=>apiFetch<any>('/api/world/map'),worldSnapshot:()=>apiFetch<{animals:Record<string,any>}>('/api/world/snapshot'),
+  panel:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/panel?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),graph:()=>apiFetch('/api/world/graph'),worldMap:()=>apiFetch<any>('/api/world/map'),worldSnapshot:sharedWorldSnapshot,
   event:(animalId:number,action:'feed'|'pet'|'soothe'|'call',deviceId:string,nickname:string,foodId?:string)=>apiFetch('/api/world/events',{method:'POST',body:JSON.stringify({animalId,action,deviceId,nickname,foodId,guestSessionId:guest()})}),
   interact:(animalId:number,action:'feed'|'play'|'soothe',deviceId:string,nickname:string,foodId?:string)=>apiFetch('/api/interactAnimal',{method:'POST',body:JSON.stringify({animalId,action,deviceId,nickname,foodId,guestSessionId:guest()})}),
   rate:(animalId:number,stars:number,deviceId:string,nickname:string)=>apiFetch('/api/rateAnimal',{method:'POST',body:JSON.stringify({animalId,stars,deviceId,nickname,guestSessionId:guest()})}),
