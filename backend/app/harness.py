@@ -3,6 +3,7 @@ import json
 import math
 import os
 import random
+import traceback
 from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -43,6 +44,8 @@ NATURAL_SOURCES = {
     "watergrass": {"home": "水池", "x": 20, "y": 72},
     "seed-feeder": {"home": "雨林", "x": 78, "y": 20},
     "bug-log": {"home": "林地", "x": 20, "y": 72},
+    "hunting-ground": {"home": "草原", "x": 84, "y": 42},
+    "stream-fish": {"home": "林地", "x": 52, "y": 82},
     "snow-fish": {"home": "雪地", "x": 28, "y": 66},
 }
 
@@ -341,36 +344,47 @@ class AnimalHarness:
         snapshot=await self.get_snapshot(); today=local_now().date()
         plans={r["animal_id"]:r["plan"] for r in await self.pool.fetch("SELECT animal_id,plan FROM daily_plans WHERE plan_date=$1",today)}
         animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,species,diet,custom_foods FROM animals WHERE birth_status='born'")}
+        born_ids = set(animals)
+        for key in list(snapshot):
+            if not str(key).isdigit() or int(key) not in born_ids:
+                snapshot.pop(key, None)
         for aid in list(self.agents):
-            own=snapshot.get(str(aid)); animal=animals.get(aid)
-            if not own or not animal: continue
-            state=own.setdefault("state",{}); previous_action=own.get("action")
-            state["satiety"]=clamp(float(state.get("satiety",75))-(.4 if previous_action=="sleep" else 1.6 if previous_action=="move" else 1.2),0,100)
-            state["energy"]=clamp(float(state.get("energy",80))-(1.2 if previous_action=="move" else .8),0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
-            mood=float(state.get("mood",70)); state["mood"]=clamp(mood+(.5 if mood<60 else -.5 if mood>60 else 0),0,100)
-            if own.get("interaction") and float(own["interaction"].get("until",0)) < datetime.now(timezone.utc).timestamp(): own.pop("interaction",None)
-            planned=self.current_activity(plans.get(aid) or fallback_plan())
-            if planned=="sleep" and state["satiety"]>=15: activity="sleep"
-            elif state["satiety"]<35: activity="forage"
-            elif state["energy"]<25: activity="rest"
-            elif state["mood"]<35: activity="drink"
-            else: activity=planned
-            if own.get("intent")!=activity or not own.get("destination") or (activity=="forage" and not own.get("forageTarget")):
-                if activity=="forage": dest,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
-                else: dest,target=self.destination(activity,own,snapshot,aid); own["forageTarget"]=None
-                own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"destination":dest,"targetId":target,"phase":"moving"})
-            if activity=="social" and own.get("targetId") and str(own["targetId"]) in snapshot:
-                t=snapshot[str(own["targetId"])]["position"]; own["destination"]={"x":t["x"],"y":t["y"]}
-            pos,dest=own.setdefault("position",{"x":50,"y":50}),own["destination"]; dx,dy=dest["x"]-pos["x"],dest["y"]-pos["y"]; distance=math.hypot(dx,dy)
-            if distance>2:
-                step=min(10,distance); pos["x"]+=dx/distance*step; pos["y"]+=dy/distance*step; own["action"]="move"; own["phase"]="moving"
-                own["phaseLabel"]="🍎 去觅食" if activity=="forage" else "💧 去喝水" if activity=="drink" else ACTIVITY_LABELS[activity]
-            else:
-                own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
-                own["phaseLabel"]="🍎 吃饭中" if activity=="forage" else "💧 喝水中" if activity=="drink" else "💤 休息中" if activity in {"rest","sleep"} else ACTIVITY_LABELS[activity]
-                last=own.get("completedIntentAt",{}); now_ts=datetime.now(timezone.utc).timestamp()
-                if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity,animal); last[activity]=now_ts; own["completedIntentAt"]=last
-            own.setdefault("forageTarget",None); own["updated_at"]=datetime.now(timezone.utc).isoformat()
+            if aid not in born_ids:
+                self.agents.pop(aid, None); self.locks.pop(aid, None)
+        for aid in list(self.agents):
+            try:
+                own=snapshot.get(str(aid)); animal=animals.get(aid)
+                if not own or not animal: continue
+                state=own.setdefault("state",{}); previous_action=own.get("action")
+                state["satiety"]=clamp(float(state.get("satiety",75))-(.4 if previous_action=="sleep" else 1.6 if previous_action=="move" else 1.2),0,100)
+                state["energy"]=clamp(float(state.get("energy",80))-(1.2 if previous_action=="move" else .8),0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
+                mood=float(state.get("mood",70)); state["mood"]=clamp(mood+(.5 if mood<60 else -.5 if mood>60 else 0),0,100)
+                if own.get("interaction") and float(own["interaction"].get("until",0)) < datetime.now(timezone.utc).timestamp(): own.pop("interaction",None)
+                planned=self.current_activity(plans.get(aid) or fallback_plan())
+                if planned=="sleep" and state["satiety"]>=15: activity="sleep"
+                elif state["satiety"]<35: activity="forage"
+                elif state["energy"]<25: activity="rest"
+                elif state["mood"]<35: activity="drink"
+                else: activity=planned
+                if own.get("intent")!=activity or not own.get("destination") or (activity=="forage" and not own.get("forageTarget")):
+                    if activity=="forage": dest,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
+                    else: dest,target=self.destination(activity,own,snapshot,aid); own["forageTarget"]=None
+                    own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"destination":dest,"targetId":target,"phase":"moving"})
+                if activity=="social" and own.get("targetId") and str(own["targetId"]) in snapshot:
+                    t=snapshot[str(own["targetId"])]["position"]; own["destination"]={"x":t["x"],"y":t["y"]}
+                pos,dest=own.setdefault("position",{"x":50,"y":50}),own["destination"]; dx,dy=dest["x"]-pos["x"],dest["y"]-pos["y"]; distance=math.hypot(dx,dy)
+                if distance>2:
+                    step=min(10,distance); pos["x"]+=dx/distance*step; pos["y"]+=dy/distance*step; own["action"]="move"; own["phase"]="moving"
+                    own["phaseLabel"]="🍎 去觅食" if activity=="forage" else "💧 去喝水" if activity=="drink" else ACTIVITY_LABELS[activity]
+                else:
+                    own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
+                    own["phaseLabel"]="🍎 吃饭中" if activity=="forage" else "💧 喝水中" if activity=="drink" else "💤 休息中" if activity in {"rest","sleep"} else ACTIVITY_LABELS[activity]
+                    last=own.get("completedIntentAt") or {}; now_ts=datetime.now(timezone.utc).timestamp()
+                    if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity,animal); last[activity]=now_ts; own["completedIntentAt"]=last
+                own.setdefault("forageTarget",None); own["updated_at"]=datetime.now(timezone.utc).isoformat()
+            except Exception:
+                print(f"world tick animal {aid} failed:", flush=True)
+                traceback.print_exc()
         await self.process_encounters(snapshot); await self.save_snapshot(snapshot); await self.snapshot_daily(snapshot)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
@@ -384,6 +398,8 @@ class AnimalHarness:
         while not self.stop.is_set():
             try: await self.tick()
             except asyncio.CancelledError: raise
-            except Exception as exc: print("world tick failed:",type(exc).__name__,flush=True)
+            except Exception:
+                print("world tick failed:", flush=True)
+                traceback.print_exc()
             try: await asyncio.wait_for(self.stop.wait(),self.interval)
             except asyncio.TimeoutError: pass

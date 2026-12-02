@@ -14,8 +14,7 @@ export default function DrawPad({ onDone }: { onDone: (dataUrl: string) => void 
   useEffect(() => {
     const c = canvasRef.current!
     const ctx = c.getContext('2d')!
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, c.width, c.height)
+    ctx.clearRect(0, 0, c.width, c.height)
     ctx.lineCap = 'round'
     ctx.lineJoin = 'round'
   }, [])
@@ -36,7 +35,8 @@ export default function DrawPad({ onDone }: { onDone: (dataUrl: string) => void 
     const p = pos(e)
     ctx.beginPath()
     ctx.moveTo(p.x, p.y)
-    ctx.strokeStyle = erasing ? '#ffffff' : color
+    ctx.globalCompositeOperation = erasing ? 'destination-out' : 'source-over'
+    ctx.strokeStyle = color
     ctx.lineWidth = erasing ? size * 3 : size
     ctx.lineTo(p.x + 0.1, p.y + 0.1)
     ctx.stroke()
@@ -64,8 +64,7 @@ export default function DrawPad({ onDone }: { onDone: (dataUrl: string) => void 
   function clear() {
     pushHistory()
     const ctx = canvasRef.current!.getContext('2d')!
-    ctx.fillStyle = '#ffffff'
-    ctx.fillRect(0, 0, 640, 640)
+    ctx.clearRect(0, 0, 640, 640)
   }
 
   return (

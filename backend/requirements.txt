@@ -10,3 +10,4 @@ apscheduler>=3.11,<4
 bcrypt>=4.2,<5
 PyJWT>=2.10,<3
 celery[redis]>=5.4,<6
+Pillow>=11,<13

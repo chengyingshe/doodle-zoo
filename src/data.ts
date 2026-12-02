@@ -133,6 +133,8 @@ export const FOOD_SOURCES: FoodSourceDef[] = [
   { id: 'watergrass', label: '水草丛', food: 'watergrass', emoji: '🌿', habitats: ['水池'] },
   { id: 'seed-feeder', label: '谷物槽', food: 'seed', emoji: '🌾', habitats: ['草原', '雨林'] },
   { id: 'bug-log', label: '朽木虫窝', food: 'bug', emoji: '🐛', habitats: ['林地', '雨林'] },
+  { id: 'hunting-ground', label: '猎场', food: 'meat', emoji: '🍖', habitats: ['草原'] },
+  { id: 'stream-fish', label: '溪鱼', food: 'fish', emoji: '🐟', habitats: ['林地'] },
   { id: 'snow-fish', label: '冰湖鱼洞', food: 'fish', emoji: '🐟', habitats: ['雪地'], image: '/img/zoo-images/scenes/decor-fish-pond.png' },
   { id: 'feed-meat', label: '饲料站·肉块', food: 'meat', emoji: '🍖', habitats: ['饲料站'], image: '/img/zoo-images/scenes/decor-feed-station.png' },
   { id: 'feed-bone', label: '饲料站·肉骨头', food: 'bone', emoji: '🦴', habitats: ['饲料站'], image: '/img/zoo-images/scenes/decor-feed-station.png' },

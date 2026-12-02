@@ -12,6 +12,7 @@ from .core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
                    get_object, llm_json, now_values, public_url, put_object,
                    render_prompt, state_default)
 from .harness import AnimalHarness
+from .imaging import ensure_transparent_png
 
 
 def dsn() -> str:
@@ -116,6 +117,7 @@ async def frames_step(pool, harness: AnimalHarness, aid: int):
     async def one(p):
         try:
             image = await generate_image(source, POSE_PROMPTS[p])
+            image = await asyncio.to_thread(ensure_transparent_png, image)
             key = f"frames/{aid}-{p}.png"
             await asyncio.to_thread(put_object, key, image)
             frames[p] = public_url(key)

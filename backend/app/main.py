@@ -19,6 +19,7 @@ from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS,
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
+from .imaging import ensure_transparent_png
 from .tasks import birth_pipeline
 from .lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal
 from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
@@ -247,7 +248,8 @@ async def legacy_review(body: dict[str, Any]):
             key, info = preset; chosen_species = {"species": key, "species_label": info[0], "default_habitat": info[1]}
         else:
             chosen_species = {"species": "custom", "species_label": label, "default_habitat": "林地"}
-    result, _ = await analyze_image(data, content_type, name, chosen_species)
+    data = await asyncio.to_thread(ensure_transparent_png, data)
+    result, _ = await analyze_image(data, "image/png", name, chosen_species)
     return {"score": 100, "verdict": "分析完成即可入园", "comment": result["keeper_comment"], "suggestion": "", "passed": True, "analysis": result}
 
 
@@ -307,9 +309,10 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
     data = await image.read()
     if not data or len(data) > 12*1024*1024:
         raise HTTPException(400, "图片为空或超过 12MB")
+    data = await asyncio.to_thread(ensure_transparent_png, data)
     chosen = random_name() if randomName or not (name or "").strip() else name.strip()
     key = f"drawings/{uuid.uuid4().hex}.png"
-    await asyncio.to_thread(put_object, key, data, image.content_type or "image/png")
+    await asyncio.to_thread(put_object, key, data, "image/png")
     async with app.state.pool.acquire() as conn, conn.transaction():
         custom_species_id = None
         if custom_norm:

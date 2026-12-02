@@ -32,14 +32,16 @@ const scene = (name: string) => `/img/zoo-images/scenes/${name}`
 const SOURCE_HOME: Record<string, string> = {
   'apple-tree': '林地', 'carrot-patch': '草原', 'bamboo-grove': '竹林', 'berry-bush': '雨林',
   'nut-tree': '林地', 'fish-pond': '水池', 'banana-tree': '雨林', 'grass-meadow': '草原',
-  'leaf-tree': '林地', 'veg-patch': '草原', watergrass: '水池', 'seed-feeder': '雨林', 'bug-log': '林地', 'snow-fish': '雪地',
+  'leaf-tree': '林地', 'veg-patch': '草原', watergrass: '水池', 'seed-feeder': '雨林', 'bug-log': '林地',
+  'hunting-ground': '草原', 'stream-fish': '林地', 'snow-fish': '雪地',
 }
 const SOURCE_POSITIONS: Record<string, { x: number; y: number }> = {
   'apple-tree': { x: 82, y: 20 }, 'carrot-patch': { x: 20, y: 73 }, 'bamboo-grove': { x: 80, y: 72 },
   'berry-bush': { x: 76, y: 72 }, 'nut-tree': { x: 82, y: 72 }, 'fish-pond': { x: 76, y: 70 },
   'banana-tree': { x: 22, y: 72 }, 'grass-meadow': { x: 18, y: 74 }, 'leaf-tree': { x: 18, y: 20 },
   'veg-patch': { x: 78, y: 72 }, watergrass: { x: 20, y: 72 }, 'seed-feeder': { x: 78, y: 20 },
-  'bug-log': { x: 20, y: 72 }, 'snow-fish': { x: 28, y: 66 },
+  'bug-log': { x: 20, y: 72 }, 'hunting-ground': { x: 84, y: 42 }, 'stream-fish': { x: 52, y: 82 },
+  'snow-fish': { x: 28, y: 66 },
 }
 const MAP_SOURCES = HABITATS.reduce<Record<string, FoodSourceDef[]>>((grouped, habitat) => {
   grouped[habitat] = FOOD_SOURCES.filter((source) => SOURCE_HOME[source.id] === habitat)
