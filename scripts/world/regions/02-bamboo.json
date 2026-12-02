@@ -52,6 +52,114 @@
       "h": 1,
       "sourceId": "bamboo-grove",
       "name": "bamboo-grove"
+    },
+    {
+      "id": "bamboo-clump-1",
+      "type": "bamboo",
+      "x": 5,
+      "y": 15,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-2",
+      "type": "bamboo",
+      "x": 13,
+      "y": 18,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-3",
+      "type": "bamboo",
+      "x": 21,
+      "y": 5,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-4",
+      "type": "bamboo",
+      "x": 29,
+      "y": 8,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-5",
+      "type": "bamboo",
+      "x": 38,
+      "y": 5,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-6",
+      "type": "bamboo",
+      "x": 47,
+      "y": 11,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-7",
+      "type": "bamboo",
+      "x": 6,
+      "y": 25,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-8",
+      "type": "bamboo",
+      "x": 17,
+      "y": 29,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-9",
+      "type": "bamboo",
+      "x": 27,
+      "y": 32,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-10",
+      "type": "bamboo",
+      "x": 38,
+      "y": 36,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-11",
+      "type": "bamboo",
+      "x": 49,
+      "y": 31,
+      "w": 2,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "id": "bamboo-clump-12",
+      "type": "bamboo",
+      "x": 46,
+      "y": 20,
+      "w": 2,
+      "h": 3,
+      "blocking": false
     }
   ],
   "arenas": [
@@ -113,7 +221,7 @@
   "decor": [
     {
       "type": "bamboo",
-      "density": 0.007,
+      "density": 0.022,
       "on": [
         "bamboo-floor"
       ]

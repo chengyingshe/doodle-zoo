@@ -20,11 +20,25 @@
       "type": "forest-floor"
     },
     {
+      "op": "fill",
+      "rect": [
+        18,
+        1,
+        15,
+        10
+      ],
+      "type": "cliff"
+    },
+    {
       "op": "path",
       "points": [
         [
           24,
-          0
+          -5
+        ],
+        [
+          24,
+          7
         ],
         [
           26,
@@ -46,6 +60,18 @@
       "op": "ellipse",
       "center": [
         25,
+        12
+      ],
+      "radius": [
+        6,
+        4
+      ],
+      "type": "water"
+    },
+    {
+      "op": "ellipse",
+      "center": [
+        25,
         31
       ],
       "radius": [
@@ -53,6 +79,54 @@
         7
       ],
       "type": "water"
+    },
+    {
+      "op": "path",
+      "points": [
+        [
+          24,
+          -5
+        ],
+        [
+          24,
+          -7
+        ],
+        [
+          -30,
+          -7
+        ],
+        [
+          -30,
+          -22
+        ]
+      ],
+      "width": 3,
+      "type": "water"
+    },
+    {
+      "op": "fill",
+      "rect": [
+        -4,
+        -9,
+        5,
+        5
+      ],
+      "type": "bridge"
+    },
+    {
+      "op": "path",
+      "points": [
+        [
+          15,
+          -3
+        ],
+        [
+          34,
+          -3
+        ]
+      ],
+      "width": 7,
+      "type": "bridge"
     },
     {
       "op": "path",
@@ -73,19 +147,19 @@
       "op": "fill",
       "rect": [
         22,
-        0,
+        44,
         7,
-        3
+        4
       ],
       "type": "bridge"
     },
     {
       "op": "fill",
       "rect": [
-        22,
-        44,
+        -33,
+        -6,
         7,
-        4
+        2
       ],
       "type": "bridge"
     }
@@ -93,17 +167,58 @@
   "objects": [
     {
       "type": "waterfall",
-      "x": 23,
-      "y": 5,
+      "x": 22,
+      "y": 4,
+      "w": 5,
+      "h": 6,
+      "blocking": false
+    },
+    {
+      "type": "rock",
+      "x": 18,
+      "y": 3,
       "w": 3,
-      "h": 4,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "type": "rock",
+      "x": 28,
+      "y": 3,
+      "w": 3,
+      "h": 3,
+      "blocking": false
+    },
+    {
+      "type": "rock",
+      "x": 18,
+      "y": 8,
+      "w": 3,
+      "h": 2,
+      "blocking": false
+    },
+    {
+      "type": "rock",
+      "x": 28,
+      "y": 8,
+      "w": 3,
+      "h": 2,
       "blocking": false
     },
     {
       "type": "bridge-arch",
-      "x": 23,
+      "x": 21,
+      "y": -4,
+      "w": 7,
+      "h": 2,
+      "blocking": false
+    },
+    {
+      "type": "bridge-arch",
+      "x": 21,
       "y": 21,
-      "w": 3,
+      "w": 7,
+      "h": 2,
       "blocking": false
     },
     {
@@ -116,6 +231,14 @@
       "type": "reeds",
       "x": 35,
       "y": 33,
+      "blocking": false
+    },
+    {
+      "type": "bridge-arch",
+      "x": -4,
+      "y": -9,
+      "w": 5,
+      "h": 2,
       "blocking": false
     }
   ],
