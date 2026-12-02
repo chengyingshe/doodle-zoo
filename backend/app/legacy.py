@@ -13,6 +13,7 @@ import asyncpg
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from .auth import get_current_user_optional, user_public
+from .lifecycle import release_guest_animal
 
 router = APIRouter(prefix="/api", tags=["legacy"])
 
@@ -69,7 +70,12 @@ def _week_key(now: date | None = None) -> str:
     return f"{year}-W{week:02d}"
 
 
-def _camel_animal(row: asyncpg.Record, device_id: str | None = None, user_id: int | None = None) -> dict[str, Any]:
+def _camel_animal(
+    row: asyncpg.Record,
+    device_id: str | None = None,
+    user_id: int | None = None,
+    guest_session_id: str | None = None,
+) -> dict[str, Any]:
     data = dict(row)
     owner = data.pop("device_id", None)
     ratings = data.pop("ratings", None) or {}
@@ -91,8 +97,18 @@ def _camel_animal(row: asyncpg.Record, device_id: str | None = None, user_id: in
     result["satiety"] = satiety
     rating_key = f"user:{user_id}" if user_id else device_id
     result["myStars"] = int(ratings.get(rating_key, 0)) if rating_key else 0
-    result["isMine"] = bool((user_id and data.get("owner_user_id") == user_id) or (device_id and owner == device_id and data.get("guest_created") and not data.get("guest_released")))
-    result["claimable"] = bool(device_id and owner == device_id and data.get("guest_created") and data.get("guest_released") and data.get("owner_user_id") is None)
+    same_guest_session = bool(
+        (guest_session_id and data.get("guest_session_id") == guest_session_id)
+        or (data.get("guest_session_id") is None and not data.get("guest_released"))
+    )
+    unclaimed_device_guest = bool(
+        device_id and owner == device_id and data.get("guest_created") and data.get("owner_user_id") is None
+    )
+    result["isMine"] = bool(
+        (user_id and data.get("owner_user_id") == user_id)
+        or (unclaimed_device_guest and same_guest_session and not data.get("guest_released"))
+    )
+    result["claimable"] = bool(not user_id and unclaimed_device_guest and not result["isMine"])
     return result
 
 
@@ -157,16 +173,16 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
         "trees": {r["id"]: {"apples": r["apples"]} for r in tree_rows},
         "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in source_rows},
         "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
-        "animals": [_camel_animal(row, device_id, user["id"] if user else None) for row in await conn.fetch(
+        "animals": [_camel_animal(row, device_id, user["id"] if user else None, guest_session_id) for row in await conn.fetch(
             """SELECT a.*,jsonb_build_object('analysis',b.analysis_status,'frames',b.frames_status,'relationships',b.relationships_status,
                'analysisAttempts',b.analysis_attempts,'frameAttempts',b.frame_attempts,'relationshipAttempts',b.relationship_attempts,'errors',b.errors) AS birth
                FROM animals a LEFT JOIN birth_jobs b ON b.animal_id=a.id WHERE a.owner_user_id=$1 ORDER BY a.created_at DESC""" if user else
             """SELECT a.*,jsonb_build_object('analysis',b.analysis_status,'frames',b.frames_status,'relationships',b.relationships_status,
                'analysisAttempts',b.analysis_attempts,'frameAttempts',b.frame_attempts,'relationshipAttempts',b.relationship_attempts,'errors',b.errors) AS birth
-               FROM animals a LEFT JOIN birth_jobs b ON b.animal_id=a.id WHERE (a.guest_created=true AND a.guest_released=false AND a.guest_session_id=$2)
-               OR (a.device_id=$1 AND a.guest_created=true AND a.guest_released=true AND a.owner_user_id IS NULL)
+               FROM animals a LEFT JOIN birth_jobs b ON b.animal_id=a.id
+               WHERE a.device_id=$1 AND a.guest_created=true AND a.owner_user_id IS NULL
                ORDER BY a.created_at DESC""",
-            *([user["id"]] if user else [device_id, guest_session_id]))],
+            *([user["id"]] if user else [device_id]))],
         "user": user_public(user) if user else None,
     }
 
@@ -194,6 +210,14 @@ async def legacy_state_get(request: Request, deviceId: str | None = None, guestS
         raise HTTPException(400, "需要 deviceId")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         await _ensure_and_refresh_sources(conn)
+        if not user:
+            stale_ids = await conn.fetch(
+                """SELECT id FROM animals WHERE device_id=$1 AND guest_created=true AND owner_user_id IS NULL
+                   AND guest_released=false AND guest_session_id IS DISTINCT FROM $2""",
+                deviceId, guestSessionId,
+            )
+            for row in stale_ids:
+                await release_guest_animal(request.app, row["id"], conn)
         return await _state_payload(conn, deviceId, user, guestSessionId)
 
 

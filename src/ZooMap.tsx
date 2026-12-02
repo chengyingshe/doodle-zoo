@@ -144,7 +144,7 @@ export default function ZooMap(props: Props) {
           const left = rect.x + rect.w * p.x / 100, top = rect.y + rect.h * p.y / 100
           const sleeping = props.phase === 'night' && a.customKind !== 'plant'
           return <button key={a.id} className={`animal map-animal ${p.jumping?'jump':''} ${a.customKind==='plant'?'plant':''} ${props.birthId===a.id&&props.flash?'newborn':''}`} style={{left:`${left}%`,top:`${top}%`,zIndex:20+Math.round(top)}} onClick={()=>props.onAnimal(a)}>
-            <span className="animal-shadow"/><img src={props.frameFor(a)} alt={a.name} style={{transform:`scaleX(${p.dir})`}} draggable={false}/><span className="aname">{a.name}{a.guestCreated&&!a.guestReleased?' · 游客':''}</span>
+            <span className="animal-shadow"/><img src={props.frameFor(a)} alt={a.name} style={{transform:`scaleX(${p.dir})`}} draggable={false}/><span className="aname">{a.name}{a.guestCreated&&!a.ownerUserId?' · 游客':''}</span>
             {props.intents[a.id]&&<span className={`intent-bubble ${props.intents[a.id].interaction?'interaction':''}`} title={props.intents[a.id].label}>{props.intents[a.id].interaction||props.intents[a.id].icon}</span>}{sleeping&&<span className="sleep-zzz">Zzz</span>}{Date.now()<p.scaredUntil&&<span className="badge scared">！受惊了</span>}{a.satiety<30&&<span className="badge hungry">🍎饿</span>}{props.speech[a.id]&&<span className="speech">{props.speech[a.id]}</span>}
           </button>
         })}

@@ -52,9 +52,10 @@ async def delete_animal(app: Any, animal_id: int) -> bool:
     return True
 
 
-async def release_guest_animal(app: Any, animal_id: int) -> bool:
+async def release_guest_animal(app: Any, animal_id: int, conn: Any | None = None) -> bool:
     """Release guest ownership while keeping the animal and all of its resources."""
-    result = await app.state.pool.execute(
+    executor = conn or app.state.pool
+    result = await executor.execute(
         """UPDATE animals SET guest_released=true,guest_session_id=NULL
            WHERE id=$1 AND guest_created=true AND guest_released=false""",
         animal_id,
