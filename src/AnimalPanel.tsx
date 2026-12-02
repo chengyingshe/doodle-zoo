@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ReleaseButton } from './ReleaseAnimal'
 import { api } from './api'
 import { FOOD_MAP, FOODS, dietFor, type Animal } from './data'
 
@@ -8,15 +9,16 @@ const dateText = (v:unknown) => v ? new Date(String(v)).toLocaleString() : '还�
 
 interface Props {
   animal: Animal; deviceId: string; nickname: string; inventory: Record<string,number>
+  canRelease: boolean; onRelease:(animal:Animal)=>void
   onClose:()=>void; onGraph:(id:number)=>void; onAnimal:(id:number)=>void
   onChanged:()=>Promise<void>|void; notify:(message:string)=>void
 }
-export default function AnimalPanel({ animal, deviceId, nickname, inventory, onClose, onGraph, onAnimal, onChanged, notify }:Props) {
+export default function AnimalPanel({ animal, deviceId, nickname, inventory, onClose, onGraph, onAnimal, onChanged, notify, canRelease, onRelease }:Props) {
   const [data,setData]=useState<any>(null), [error,setError]=useState(''), [busy,setBusy]=useState('')
   const [localAnimal,setLocalAnimal]=useState(animal), [open,setOpen]=useState('interaction')
   async function load(){try{setData(await api.panel(animal.id,deviceId));setError('')}catch(e){setError(e instanceof Error?e.message:'面板加载失败')}}
   useEffect(()=>{setLocalAnimal(animal);load()},[animal.id,deviceId])
-  useEffect(()=>{const es=new EventSource('/api/world/stream');es.onmessage=e=>{try{const x=JSON.parse(e.data);if(x.actor_id===animal.id||x.target_id===animal.id)load()}catch{}};return()=>es.close()},[animal.id,deviceId])
+  useEffect(()=>{const es=new EventSource('/api/world/stream');es.onmessage=e=>{try{const x=JSON.parse(e.data);if(x.actor_id===animal.id||x.target_id===animal.id||x.type==='animal_farewell'||x.type==='animal_removed')load()}catch{}};return()=>es.close()},[animal.id,deviceId])
   const relationships=useMemo(()=>[...(data?.relationships||[])].sort((a,b)=>n(b.affinity)-n(a.affinity)),[data])
   const state=data?.currentState?.state||{}, mains=dietFor(localAnimal.species,localAnimal.customFoods), mainNames=mains.map(f=>FOOD_MAP[f]?.label||f).join('、')||'合适的主食'
   async function feed(foodId:string){
@@ -54,5 +56,6 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
     {section('memory','最近记忆',memories.length?memories.map((m:any)=><div className="memory-row" key={m.id}><span>💭</span><b>{m.content}</b><time>{dateText(m.ts)}</time></div>):<p>最近还没有留下显著记忆。</p>)}
     {section('relations','关系',relationships.length?relationships.map((r:any)=><button className="relation-row" key={`${r.a_id}-${r.b_id}`} onClick={()=>onAnimal(r.other_id||r.otherId||(r.a_id===animal.id?r.b_id:r.a_id))}><b>{r.other_name}</b><span>{r.kind}</span><small>{r.summary}</small><i>打开档案 →</i></button>):<p>还没有关系记录。</p>)}
     {error&&<p className="err">{error}</p>}<button className="btn graph-link" onClick={()=>onGraph(animal.id)}>查看全园关系图谱</button>
+    {canRelease && <div className="panel-release"><ReleaseButton animal={animal} onRelease={onRelease} disabled={!!busy}/></div>}
   </div></div>
 }

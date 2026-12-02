@@ -92,6 +92,7 @@ export const api = {
   state:(deviceId:string)=>apiFetch(`/api/state?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   species:()=>apiFetch<SpeciesCatalog>('/api/species'),
   analyze:(imageData:string,name:string,randomName:boolean,deviceId:string,artistName:string,chosen:AnalyzeSpecies)=>{const f=new FormData();f.append('image',dataUrlFile(imageData));f.append('name',name);f.append('randomName',String(randomName));f.append('deviceId',deviceId);f.append('guestSessionId',guest());f.append('artistName',artistName||'访客');f.append('speciesMode',chosen.speciesMode);if(chosen.speciesKey)f.append('speciesKey',chosen.speciesKey);if(chosen.customSpecies)f.append('customSpecies',chosen.customSpecies);return apiFetch<BirthResponse>('/api/animals/analyze',{method:'POST',body:f})},
+  release:(id:number,deviceId:string)=>apiFetch<{released:true;animalId:number}>(`/api/animals/${id}/release`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
   birth:(id:number)=>apiFetch<BirthStatus>(`/api/animals/${id}/birth`),
   retryBirth:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/birth/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),
   retryFrames:(id:number,deviceId:string)=>apiFetch(`/api/animals/${id}/frames/retry`,{method:'POST',body:JSON.stringify({deviceId,guestSessionId:guest()})}),

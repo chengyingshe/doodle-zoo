@@ -289,3 +289,17 @@ html[data-theme="dark"] .intent-bubble.interaction{background:#42222d;border-col
 /* Keep the enlarged map readable after the legacy mobile rules above. */
 @media (min-width:481px) and (max-width:640px){.map-animal{width:78px}.map-animal img{width:70px;height:70px}.map-animal .aname{max-width:84px;font-size:10px}.map-source{width:58px;min-height:58px}.map-source .source-icon{font-size:27px;line-height:27px}}
 @media(max-width:480px){body{padding-bottom:70px}.app{padding:6px}.brand-row{gap:5px}.brand{font-size:19px}.brand-row>.live,.utility-nav,.login-button,.account-trigger b{display:none}.main-action{padding:7px 9px;font-size:11px}.account-menu{margin-left:0}.page-tabs{display:none}.zoo-map-panel{margin-top:2px}.map-heading p,.map-help{display:none}.map-heading{padding:3px 8px}.map-heading h2{font-size:17px}.map-shell{height:max(68dvh,560px);min-height:560px}.zoo-map-canvas{width:100%;height:100%}.map-animal{width:72px;min-width:44px;min-height:44px}.map-animal img{width:64px;height:64px}.map-animal .aname{max-width:76px;font-size:9px;line-height:15px}.map-source{transform:translate(-50%,-50%) scale(.86)!important}.broadcast{font-size:12px}.modal{align-items:flex-end;padding:0}.card.animal-panel{max-height:88vh;border-radius:20px 20px 0 0;padding:14px}.panel-head img{width:68px;height:68px}.status-strip{gap:3px}.status-strip>div{grid-template-columns:1fr}.status-strip b{display:none}.inventory-feed{grid-template-columns:repeat(2,1fr)}.draw-workspace{display:flex;flex-direction:column}.drawing-tip{order:0;width:100%}.drawpad{order:1}.tools{gap:5px}.species-group{grid-template-columns:1fr}.mobile-nav{position:fixed;display:grid;grid-template-columns:repeat(4,1fr);left:0;right:0;bottom:0;z-index:120;height:62px;border-top:1px solid var(--panel-border);background:var(--panel);padding-bottom:env(safe-area-inset-bottom)}.mobile-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;border:0;background:none;color:var(--muted);font-size:18px}.mobile-nav button span{font-size:10px}.mobile-nav button.active{color:var(--accent);background:var(--accent-bg)}footer{margin-bottom:64px}.toast{bottom:72px}.graph-scroll svg{min-width:650px}.popover{right:6px;top:50px}.stepper span{font-size:11px;padding:7px 3px}}
+
+/* Destructive release stays separate from everyday animal interactions. */
+.panel-release { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--panel-border); }
+.release-control { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 5px; flex-shrink: 0; }
+.release-control small { color: var(--muted); font-size: 11px; max-width: 150px; }
+.btn.release-button { color: var(--danger); border-color: var(--danger); background: transparent; }
+.btn.release-confirm { background: #b91c1c; border-color: #b91c1c; color: white; }
+.release-modal { z-index: 150; align-items: center; padding: 16px; }
+.card.release-dialog { width: min(460px, 100%); max-height: 85dvh; overflow-y: auto; }
+.release-dialog p { line-height: 1.8; overflow-wrap: anywhere; }
+.release-warning { color: var(--danger); }
+.release-dialog .row { justify-content: flex-end; gap: 12px; }
+.release-dialog button:focus-visible, .release-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+.my-animal { flex-wrap: wrap; }

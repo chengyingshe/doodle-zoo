@@ -188,6 +188,7 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
                 animal[field] = state[field]
         return animal
     return {
+        "guestCreated": bool(not user and dev.get("guest_created")),
         "apples": (dev["inventory"] or {}).get("apple", 0), "inventory": dev["inventory"] or {},
         "tasks": [{**task, "progress": tasks.get(task["id"], 0), "claimed": task["id"] in claimed} for task in TASKS],
         "achievements": dev["achievements"] or [], "newAchievements": [],

@@ -5,6 +5,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -289,9 +290,26 @@ async def _provider_request(client: httpx.AsyncClient, method: str, url: str, **
     payload: dict[str, Any] = {"target": _RELAY_TARGETS[url], "method": method, "headers": kwargs.get("headers") or {}}
     if kwargs.get("json") is not None: payload["json"] = kwargs["json"]
     if kwargs.get("data") is not None: payload["data"] = kwargs["data"]
-    response = await client.post(relay.rstrip("/"), headers={"X-Relay-Key": key}, json=payload, timeout=30)
-    response.raise_for_status(); envelope = response.json()
-    return httpx.Response(int(envelope.get("status", 502)), text=str(envelope.get("body", "")), request=httpx.Request(method, url))
+    logger = logging.getLogger(__name__)
+    for attempt in range(2):
+        try:
+            response = await client.post(relay.rstrip("/"), headers={"X-Relay-Key": key}, json=payload, timeout=45)
+            break
+        except httpx.RequestError as exc:
+            # Never log exception text/URLs, request bodies or credentials.
+            logger.warning("OAuth relay target=%s status=unavailable error=%s attempt=%d", payload["target"], type(exc).__name__, attempt + 1)
+            if attempt: raise
+            await asyncio.sleep(1)
+    try:
+        response.raise_for_status()
+        envelope = response.json()
+        upstream = httpx.Response(int(envelope.get("status", 502)), text=str(envelope.get("body", "")), request=httpx.Request(method, url))
+        upstream.raise_for_status()
+        return upstream
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else response.status_code
+        logger.warning("OAuth relay target=%s status=%s error=%s", payload["target"], status, type(exc).__name__)
+        raise
 
 
 async def _identity(provider: str, code: str, verifier: str) -> dict:
@@ -317,7 +335,10 @@ async def oauth_callback(provider: str, body: OAuthCallbackIn, request: Request)
     state = json.loads(raw)
     if state["provider"] != provider: raise AuthError(400, "登录状态校验失败")
     try: identity = await _identity(provider, body.code, state["verifier"])
-    except (httpx.HTTPError, ValueError, KeyError, TypeError): raise AuthError(400, "第三方授权失败，请重试")
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        status = exc.response.status_code if isinstance(exc, httpx.HTTPStatusError) else "unavailable"
+        logging.getLogger(__name__).warning("OAuth callback provider=%s status=%s error=%s", provider, status, type(exc).__name__)
+        raise AuthError(400, "第三方授权失败，请重试") from None
     existing = await request.app.state.pool.fetchrow("SELECT * FROM oauth_accounts WHERE provider=$1 AND provider_user_id=$2", provider, identity["provider_user_id"])
     if state["mode"] == "link":
         uid = state.get("user_id")

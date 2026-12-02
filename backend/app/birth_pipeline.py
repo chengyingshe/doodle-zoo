@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+from functools import wraps
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
@@ -63,6 +64,27 @@ async def _finalize_admission(pool, harness: AnimalHarness, aid: int):
         await pool.execute("UPDATE world_events SET published_at=now() WHERE id=$1 AND published_at IS NULL", event["id"])
 
 
+def alive_step(fn):
+    """Serialize each birth stage with deletion, including external uploads.
+
+    A session lock on a dedicated connection avoids holding a DB transaction
+    open during image/LLM calls. Delete uses the matching transaction lock.
+    """
+    @wraps(fn)
+    async def guarded(pool, *args):
+        aid = args[-1]
+        async with pool.acquire() as guard:
+            await guard.execute("SELECT pg_advisory_lock($1)", aid)
+            try:
+                if not await guard.fetchval("SELECT 1 FROM animals WHERE id=$1", aid):
+                    return False
+                return await fn(pool, *args)
+            finally:
+                await guard.execute("SELECT pg_advisory_unlock($1)", aid)
+    return guarded
+
+
+@alive_step
 async def analysis_step(pool, harness: AnimalHarness, aid: int):
     row = await pool.fetchrow("""SELECT a.id,a.name,a.image_key,a.birth_status,a.species,a.species_label,a.habitat,a.custom_species_id,b.analysis_status
       FROM animals a JOIN birth_jobs b ON b.animal_id=a.id WHERE a.id=$1""", aid)
@@ -104,6 +126,7 @@ async def analysis_step(pool, harness: AnimalHarness, aid: int):
     return True
 
 
+@alive_step
 async def frames_step(pool, harness: AnimalHarness, aid: int):
     row = await pool.fetchrow("SELECT image_key,frames FROM animals WHERE id=$1 AND birth_status='born'", aid)
     if not row:
@@ -135,6 +158,7 @@ async def frames_step(pool, harness: AnimalHarness, aid: int):
         await harness.publish({"type": "frames_complete", "animalId": aid, "ts": datetime.now(timezone.utc).isoformat()})
 
 
+@alive_step
 async def relationships_step(pool, aid: int):
     status = await pool.fetchval("SELECT relationships_status FROM birth_jobs WHERE animal_id=$1", aid)
     if status == "complete":
@@ -156,10 +180,15 @@ async def relationships_step(pool, aid: int):
             except Exception:
                 failures.append(old["id"])
         a, b = sorted((aid, old["id"]))
-        await pool.execute("""INSERT INTO relationships(a_id,b_id,kind,affinity,trust,summary) VALUES($1,$2,$3,$4,$5,$6)
-          ON CONFLICT(a_id,b_id) DO UPDATE SET kind=EXCLUDED.kind,affinity=EXCLUDED.affinity,trust=EXCLUDED.trust,summary=EXCLUDED.summary""",
-          a, b, str(rel.get("kind", "淡漠"))[:50], clamp(float(rel.get("affinity", 0)), -1, 1),
-          clamp(float(rel.get("trust", 0)), 0, 1), str(rel.get("summary", "尚未有深入交集"))[:500])
+        async with pool.acquire() as conn, conn.transaction():
+            # The other animal may have been released during the LLM call.
+            living = await conn.fetch("SELECT id FROM animals WHERE id=ANY($1::bigint[]) ORDER BY id FOR KEY SHARE", [a, b])
+            if len(living) != 2:
+                continue
+            await conn.execute("""INSERT INTO relationships(a_id,b_id,kind,affinity,trust,summary) VALUES($1,$2,$3,$4,$5,$6)
+              ON CONFLICT(a_id,b_id) DO UPDATE SET kind=EXCLUDED.kind,affinity=EXCLUDED.affinity,trust=EXCLUDED.trust,summary=EXCLUDED.summary""",
+              a, b, str(rel.get("kind", "淡漠"))[:50], clamp(float(rel.get("affinity", 0)), -1, 1),
+              clamp(float(rel.get("trust", 0)), 0, 1), str(rel.get("summary", "尚未有深入交集"))[:500])
     final = "complete" if not failures else "partial"
     await pool.execute("""UPDATE birth_jobs SET relationships_status=$2,errors=errors||$3::jsonb,updated_at=now(),
       completed_at=CASE WHEN $2='complete' AND frames_status='complete' THEN now() ELSE completed_at END WHERE animal_id=$1""",
@@ -180,9 +209,10 @@ async def mark_failure(aid: int, exc: Exception, exhausted: bool):
     async with worker_context() as (pool, _redis, _harness):
         job = await pool.fetchrow("SELECT analysis_status,frames_status,relationships_status FROM birth_jobs WHERE animal_id=$1", aid)
         if not job:
-            return
+            return False
         step = "analysis" if job["analysis_status"] != "complete" else ("frames" if job["frames_status"] == "running" else "relationships")
         status = "failed" if exhausted else "queued"
         await pool.execute(f"UPDATE birth_jobs SET {step}_status=$2,errors=errors||$3::jsonb,updated_at=now() WHERE animal_id=$1", aid, status, {step: type(exc).__name__})
         if step == "analysis" and exhausted:
             await pool.execute("UPDATE animals SET birth_status='failed' WHERE id=$1", aid)
+        return bool(await pool.fetchval("SELECT 1 FROM animals WHERE id=$1", aid))

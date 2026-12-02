@@ -51,11 +51,12 @@ function layoutEdgeLabels(edges:any[],positions:Map<number,Point>,nodes:any[]):E
   return placed
 }
 
-export default function RelationshipGraph({ focusId, onAnimal }: { focusId?:number|null; onAnimal:(id:number)=>void }) {
+export default function RelationshipGraph({ focusId, onAnimal, removedIds = [] }: { removedIds?: number[]; focusId?:number|null; onAnimal:(id:number)=>void }) {
   const [data,setData]=useState<any>(null),[selectedEdge,setSelectedEdge]=useState<any>(null),[selectedNode,setSelectedNode]=useState<number|null>(focusId||null),[error,setError]=useState('')
   useEffect(()=>{const load=()=>api.graph().then(d=>{setData(d);setError('')}).catch(()=>setError('图谱暂时加载失败'));load();const es=new EventSource('/api/world/stream');es.onmessage=e=>{try{if(String(JSON.parse(e.data).action||'').startsWith('encounter_'))load()}catch{}};return()=>es.close()},[])
   useEffect(()=>{if(focusId)setSelectedNode(focusId)},[focusId])
-  const nodes=data?.nodes||[], allEdges=data?.edges||[], nodeMap=useMemo(()=>new Map<number,any>(nodes.map((x:any)=>[x.id,x])),[nodes])
+  useEffect(()=>{setSelectedNode(old=>old && removedIds.includes(old)?null:old);setSelectedEdge((old:any)=>old&&(removedIds.includes(old.a_id)||removedIds.includes(old.b_id))?null:old)},[removedIds])
+  const nodes=(data?.nodes||[]).filter((a:any)=>!removedIds.includes(a.id)), allEdges=(data?.edges||[]).filter((e:any)=>!removedIds.includes(e.a_id)&&!removedIds.includes(e.b_id)), nodeMap=useMemo(()=>new Map<number,any>(nodes.map((x:any)=>[x.id,x])),[nodes])
   const edges=selectedNode?allEdges.filter((e:any)=>e.a_id===selectedNode||e.b_id===selectedNode):allEdges
   const width=760,height=520
   const positions=useMemo(()=>{const m=new Map<number,{x:number;y:number}>(),count=Math.max(nodes.length,1);nodes.forEach((x:any,i:number)=>{const ring=Math.floor(i/14),inRing=i%14,ringCount=Math.min(14,count-ring*14),angle=(inRing/ringCount)*Math.PI*2-Math.PI/2,radius=ring===0?Math.min(185,70+ringCount*8):225;m.set(x.id,{x:width/2+Math.cos(angle)*radius,y:height/2+Math.sin(angle)*radius})});return m},[nodes])

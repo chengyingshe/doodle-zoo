@@ -11,7 +11,8 @@ def birth_pipeline(self, animal_id: int):
         return asyncio.run(run_pipeline(animal_id))
     except Exception as exc:
         exhausted = self.request.retries >= self.max_retries
-        asyncio.run(mark_failure(animal_id, exc, exhausted))
+        if not asyncio.run(mark_failure(animal_id, exc, exhausted)):
+            return "deleted"
         if exhausted:
             raise
         delay = min(300, 2 ** (self.request.retries + 1)) + random.uniform(0, 1)

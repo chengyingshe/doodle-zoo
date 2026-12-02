@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { canReleaseAnimal, ReleaseButton, ReleaseDialog } from './ReleaseAnimal'
 import DrawPad from './DrawPad'
 import AnimalPanel from './AnimalPanel'
 import RelationshipGraph from './RelationshipGraph'
@@ -156,6 +157,12 @@ export default function App() {
   const [flash, setFlash] = useState(0)
   const [controlled, setControlled] = useState<number | null>(null)
   const [inventoryOpen, setInventoryOpen] = useState(false)
+  const [releaseTarget, setReleaseTarget] = useState<Animal | null>(null)
+  const [releaseBusy, setReleaseBusy] = useState(false)
+  const [releaseError, setReleaseError] = useState('')
+  const releaseLock = useRef(false)
+  const removedIds = useRef(new Set<number>())
+  const [farewellIds, setFarewellIds] = useState<number[]>([])
   const [toast, setToast] = useState('')
   const [broadcast, setBroadcast] = useState(BROADCASTS[0])
   const [showTasks, setShowTasks] = useState(false)
@@ -209,7 +216,7 @@ export default function App() {
   const refresh = useCallback(async () => {
     try {
       const d = await api.list(deviceId) as { animals: Animal[]; customSpecies: CustomSpecies[]; recentArtists: string[]; keeperBoard: { nickname: string; points: number }[]; popular: Animal[] }
-      setAnimals(d.animals); setCustomSpecies(d.customSpecies || []); setRecentArtists(d.recentArtists); setKeeperBoard(d.keeperBoard); setPopular(d.popular)
+      setAnimals(d.animals.filter(a => !removedIds.current.has(a.id))); setCustomSpecies(d.customSpecies || []); setRecentArtists(d.recentArtists); setKeeperBoard(d.keeperBoard); setPopular((d.popular || []).filter(a => !removedIds.current.has(a.id)))
     } catch { /* offline: keep old list */ }
     try {
       const s = await api.state(deviceId) as StateData & { newAchievements?: string[] }
@@ -217,9 +224,48 @@ export default function App() {
         const names = ACHIEVEMENTS.filter((a) => s.newAchievements!.includes(a.id)).map((a) => a.label)
         if (names.length) showToast(`解锁成就：${names.join('、')}！`)
       }
-      setStateData(s)
+      setStateData({ ...s, animals: s.animals?.filter(a => !removedIds.current.has(a.id)) })
     } catch { /* ignore */ }
   }, [deviceId])
+
+  const removeAnimal = useCallback((id: number) => {
+    if (!id) return
+    removedIds.current.add(id)
+    setFarewellIds([...removedIds.current])
+    setAnimals(old => old.filter(a => a.id !== id))
+    setPopular(old => old.filter(a => a.id !== id))
+    setStateData(old => old ? { ...old, animals: old.animals?.filter(a => a.id !== id) } : old)
+    setPanelId(old => old === id ? null : old)
+    setGraphFocus(old => old === id ? null : old)
+    setControlled(old => old === id ? null : old)
+    setBirthId(old => old === id ? null : old)
+    setReleaseTarget(old => old?.id === id ? null : old)
+    for (const ref of [posRef, prevPosRef, movingRef, lastMoveRef, eatingUntilRef, actionRef, tileMovementRef, scaredRef]) delete ref.current[id]
+    setSpeech(old => { const next = { ...old }; delete next[id]; return next })
+    setIntents(old => { const next = { ...old }; delete next[id]; return next })
+  }, [])
+  const mayRelease = (a: Animal) => canReleaseAnimal(a, user, authStatus === 'checking')
+  function requestRelease(a: Animal) {
+    if (!mayRelease(a) || a.birthStatus !== 'born' || releaseLock.current) return
+    setReleaseError(''); setReleaseTarget(a)
+  }
+  async function confirmRelease() {
+    if (!releaseTarget || releaseLock.current || !mayRelease(releaseTarget)) return
+    const animal = releaseTarget
+    releaseLock.current = true; setReleaseBusy(true); setReleaseError('')
+    try {
+      await api.release(animal.id, deviceId)
+      removeAnimal(animal.id)
+      showToast(`${animal.name} 已放生，愿它在远方过得好`)
+      void refresh(); void syncWorld()
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) removeAnimal(animal.id)
+      const message = e instanceof Error ? e.message : '放生失败，请稍后再试'
+      setReleaseError(message); showToast(message)
+      void refresh()
+    } finally { releaseLock.current = false; setReleaseBusy(false) }
+  }
+  useEffect(() => { setReleaseTarget(null); setReleaseError('') }, [user?.id, authStatus])
 
   useEffect(() => { refresh() }, [refresh, user])
   useEffect(() => { const t = setInterval(refresh, 30000); return () => clearInterval(t) }, [refresh])
@@ -255,6 +301,7 @@ export default function App() {
       const data = await api.worldSnapshot()
       const next: Record<number, { icon: string; label: string; interaction?: string }> = {}
       for (const [rawId, world] of Object.entries(data.animals || {})) {
+        if (removedIds.current.has(Number(rawId))) continue
         const id = Number(rawId), tilePos = world.pos || world.tile
         if (tilePos) {
           const x=Number(tilePos[0]), y=Number(tilePos[1]), facing=world.facing==='left'?-1:1
@@ -286,6 +333,7 @@ export default function App() {
       try {
         const event = JSON.parse(message.data)
         const id = Number(event.actor_id || event.target_id)
+        if (removedIds.current.has(id)) return
         if (id) {
           if (event.action) actionRef.current[id] = String(event.action).replace(/^settle_/, '')
           if (event.speech) { setSpeech((old) => ({ ...old, [id]: event.speech })); window.setTimeout(() => setSpeech((old) => { const next={...old}; delete next[id]; return next }), 8000) }
@@ -294,7 +342,7 @@ export default function App() {
           if (event.action === 'feed' || event.action === 'visitor_feed' || event.action === 'settle_feed_main') eatingUntilRef.current[id] = Date.now() + 6000
         }
         if (event.speech) setBroadcast(`园区现场：${event.speech}`)
-        if (event.type === 'animal_removed') { const removed=Number(event.animalId); setAnimals(old=>old.filter(a=>a.id!==removed)); refresh() }
+        if (event.type === 'animal_removed' || event.type === 'animal_farewell') { removeAnimal(Number(event.animalId)); refresh(); syncWorld(); return }
         if (event.action === 'animal_born') {
           const bornId=Number(event.actor_id); const mine=stateData?.animals?.find(a=>a.id===bornId)
           if (mine) showToast(`${mine.name} 入园啦！`)
@@ -307,7 +355,7 @@ export default function App() {
       } catch { /* EventSource reconnects automatically */ }
     }
     return () => es.close()
-  }, [refresh, syncWorld, stateData?.animals])
+  }, [refresh, syncWorld, removeAnimal, stateData?.animals])
   useEffect(() => {
     const t = setInterval(() => setBroadcast(BROADCASTS[Math.floor(Math.random() * BROADCASTS.length)]), 30000)
     return () => clearInterval(t)
@@ -634,16 +682,16 @@ export default function App() {
         </section>
       )}
 
-      {view === 'profile' && <ProfilePage user={user} authStatus={authStatus} onUser={setUser} onAnimal={setPanelId}/>}
+      {view === 'profile' && <ProfilePage user={user} authStatus={authStatus} onUser={setUser} onAnimal={setPanelId} animals={stateData?.animals || []} onRelease={requestRelease} canRelease={mayRelease}/>}
       {view === 'admin-login' && <AdminLogin user={user} authStatus={authStatus} onNavigate={()=>setView('admin')} onSuccess={loggedIn}/>}
       {view === 'admin' && <AdminPage user={user} authStatus={authStatus}/>}
       {view === 'privacy' && <PrivacyPage/>}
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
 
-      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:(stateData.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}</div>})}</>}</section>}
+      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:(stateData.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}{mayRelease(a)&&<ReleaseButton animal={a} onRelease={requestRelease}/>}</div>})}</>}</section>}
 
-      {view === 'graph' && <RelationshipGraph focusId={graphFocus} onAnimal={setPanelId}/>}
+      {view === 'graph' && <RelationshipGraph removedIds={farewellIds} focusId={graphFocus} onAnimal={setPanelId}/>}
 
       {view === 'draw' && (
         <section className="panel birth-flow">
@@ -694,9 +742,10 @@ export default function App() {
         </>
       )}
 
-      {panelId !== null && animals.find(a=>a.id===panelId) && <AnimalPanel animal={animals.find(a=>a.id===panelId)!} deviceId={deviceId} nickname={nickname} inventory={inventory} notify={showToast} onChanged={refresh} onAnimal={setPanelId} onClose={()=>setPanelId(null)} onGraph={(id)=>{setPanelId(null);setGraphFocus(id);setView('graph')}}/>}
+      {panelId !== null && animals.find(a=>a.id===panelId) && <AnimalPanel canRelease={mayRelease(animals.find(a=>a.id===panelId)!)} onRelease={requestRelease} animal={animals.find(a=>a.id===panelId)!} deviceId={deviceId} nickname={nickname} inventory={inventory} notify={showToast} onChanged={refresh} onAnimal={setPanelId} onClose={()=>setPanelId(null)} onGraph={(id)=>{setPanelId(null);setGraphFocus(id);setView('graph')}}/>}
+      {releaseTarget && <ReleaseDialog animal={releaseTarget} guest={!user} busy={releaseBusy} error={releaseError} onCancel={()=>setReleaseTarget(null)} onConfirm={confirmRelease}/>}
       {showLogin && <LoginModal message={loginMessage} onClose={()=>{setShowLogin(false);setLoginMessage('');if(location.pathname==='/login')history.replaceState(null,'','/')}} onSuccess={loggedIn}/>}
-      {toast && <div className="toast">{toast}</div>}
+      {toast && <div className="toast" role="status">{toast}</div>}
       <nav className="mobile-nav"><button className={mapVisible?'active':''} onClick={()=>setView('zoo')}>🗺️<span>地图</span></button><button className={view==='draw'?'active':''} onClick={()=>setView('draw')}>✏️<span>画画</span></button><button className={view==='mine'?'active':''} onClick={()=>setView('mine')}>🐾<span>我的</span></button><button className={view==='graph'?'active':''} onClick={()=>setView('graph')}>🕸️<span>图谱</span></button></nav>
       <footer>
         <div>涂鸦动物园 · 画画、评分、喂食、一起玩 · <a href="/privacy" onClick={e=>{e.preventDefault();setView('privacy')}}>隐私说明</a></div>

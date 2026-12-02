@@ -172,6 +172,7 @@ export interface Animal {
   suggestion: string; specialApproval: boolean; createdAt: string; lastFedAt: string
   affection: number; level: number; feedCount: number; playCount: number
   ratingAvg: number | null; ratingCount: number; satiety: number
+  birthStatus?: string
   myStars: number; isMine: boolean
   guestCreated?: boolean; guestReleased?: boolean; claimable?: boolean; ownerUserId?: number | null
   isCustom?: boolean; customKind?: 'animal' | 'plant'; customDescription?: string

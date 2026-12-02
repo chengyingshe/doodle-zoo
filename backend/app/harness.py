@@ -100,7 +100,16 @@ class AnimalHarness:
         except (ValueError, TypeError): return {}
 
     async def save_snapshot(self, snapshot: dict[str, Any]):
-        await self.redis.set("world:snapshot", json.dumps(snapshot, ensure_ascii=False))
+        # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
+        # a deleted animal by saving an older copy of the snapshot.
+        await self.redis.eval("""
+          local snap = cjson.decode(ARGV[1])
+          for _, aid in ipairs(redis.call('SMEMBERS', 'world:deleted')) do
+            snap[aid] = nil
+          end
+          redis.call('SET', 'world:snapshot', cjson.encode(snap))
+          return 1
+        """, 0, json.dumps(snapshot, ensure_ascii=False))
 
     async def publish(self, event: dict[str, Any]):
         await self.redis.publish("world:events", json.dumps(event, ensure_ascii=False, default=str))

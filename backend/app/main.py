@@ -21,7 +21,7 @@ from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS,
 from .harness import AnimalHarness
 from .imaging import ensure_transparent_png
 from .tasks import birth_pipeline
-from .lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal
+from .lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal, retry_animal_deletions
 from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
                    get_current_user_optional, router as auth_router, seed_admin)
 
@@ -63,6 +63,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(app.state.harness.run_daily_cognition, "cron", hour=5, minute=0, id="daily-animal-cognition", max_instances=1, coalesce=True)
     scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
     scheduler.add_job(app.state.harness.advance_paths, "interval", seconds=20, id="world-movement-advance", max_instances=1, coalesce=True)
+    scheduler.add_job(retry_animal_deletions, "interval", seconds=30, args=[app], id="animal-deletion-cleanup", max_instances=1)
     scheduler.start()
     app.state.scheduler = scheduler
     try: yield
@@ -302,7 +303,7 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
         artistName = user.get("nickname") or "访客"
     if not user:
         exists = await app.state.pool.fetchval(
-            "SELECT 1 FROM animals WHERE guest_created=true AND (device_id=$1 OR ($2::text IS NOT NULL AND guest_session_id=$2)) LIMIT 1",
+            """SELECT 1 WHERE EXISTS(SELECT 1 FROM devices WHERE device_id=$1 AND guest_created) OR EXISTS(SELECT 1 FROM animals WHERE guest_created=true AND (device_id=$1 OR ($2::text IS NOT NULL AND guest_session_id=$2)))""",
             deviceId, guestSessionId,
         )
         if exists:
@@ -313,8 +314,13 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
     data = await asyncio.to_thread(ensure_transparent_png, data)
     chosen = random_name() if randomName or not (name or "").strip() else name.strip()
     key = f"drawings/{uuid.uuid4().hex}.png"
-    await asyncio.to_thread(put_object, key, data, "image/png")
     async with app.state.pool.acquire() as conn, conn.transaction():
+        if not user:
+            reserved = await conn.fetchval("""INSERT INTO devices(device_id,guest_created) VALUES($1,true)
+              ON CONFLICT(device_id) DO UPDATE SET guest_created=true
+              WHERE devices.guest_created=false RETURNING device_id""", deviceId)
+            if not reserved:
+                raise HTTPException(403, "游客只能添加一只动物，登录后可以保存更多")
         custom_species_id = None
         if custom_norm:
             row = await conn.fetchrow("""INSERT INTO custom_species(label,label_norm,created_by_device,created_by_user,usage_count)
@@ -324,6 +330,7 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
             if not row:
                 raise HTTPException(400, "这个物种名不太合适，换一个吧")
             custom_species_id = row["id"]
+        await asyncio.to_thread(put_object, key, data, "image/png")
         animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
         await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status,custom_species_id,is_custom)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,'出生中',$9,75,now(),$10,$11,$12,CASE WHEN $11 THEN now() ELSE NULL END,'queued',$13,$14)""",
@@ -350,6 +357,14 @@ async def birth(aid:int):
 class BirthRetryIn(BaseModel):
     deviceId: str | None = None
     guestSessionId: str | None = None
+
+
+@app.post("/api/animals/{aid}/release")
+async def release_animal(aid: int, body: BirthRetryIn, user=Depends(get_current_user_optional)):
+    if not await delete_animal(app, aid, release=True, user=user,
+                               device_id=body.deviceId, guest_session_id=body.guestSessionId):
+        raise HTTPException(404, "找不到这只动物")
+    return {"released": True, "animalId": aid}
 
 
 async def _retry_birth(aid: int, body: BirthRetryIn, user, frames_only: bool = False):
