@@ -69,9 +69,9 @@ FOOD_SOURCES = [
 ]
 SOURCE_MAP = {source["id"]: source for source in FOOD_SOURCES}
 TASKS = [
-    {"id": "feed", "label": "喂 3 只动物（喂对主食才算）", "target": 3},
-    {"id": "rate", "label": "给 2 只动物打分", "target": 2},
-    {"id": "play", "label": "让一对好友一起玩", "target": 1},
+    {"id": "feed", "label": "喂对 3 次主食", "target": 3, "route": "map"},
+    {"id": "rate", "label": "给 2 只动物打分", "target": 2, "route": "map"},
+    {"id": "soothe", "label": "安抚 1 只动物", "target": 1, "route": "map"},
 ]
 TREE_IDS = ("forest", "grassland", "rainforest")
 
@@ -132,7 +132,7 @@ async def _device(conn: asyncpg.Connection, device_id: str, *, lock: bool = Fals
     data = dict(row)
     today = datetime.now(timezone.utc).date().isoformat()
     if data["tasks_date"] != today:
-        data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "play": 0}, []
+        data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "soothe": 0}, []
         await conn.execute("UPDATE devices SET tasks_date=$2,tasks=$3,tasks_claimed=$4 WHERE device_id=$1", device_id, today, data["tasks"], data["tasks_claimed"])
     return data
 
@@ -167,14 +167,14 @@ async def _user_state(conn: asyncpg.Connection, user_id: int, *, lock: bool = Fa
     data = dict(row)
     today = datetime.now(timezone.utc).date().isoformat()
     if data["tasks_date"] != today:
-        data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "play": 0}, []
+        data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "soothe": 0}, []
         await conn.execute("UPDATE users SET tasks_date=$2,tasks=$3,tasks_claimed=$4,updated_at=now() WHERE id=$1", user_id, today, data["tasks"], data["tasks_claimed"])
     return data
 
 
 async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=None, guest_session_id: str | None = None) -> dict[str, Any]:
     dev = await _user_state(conn, user["id"]) if user else await _device(conn, device_id or "guest")
-    tasks = dev["tasks"] or {"feed": 0, "rate": 0, "play": 0}
+    tasks = dev["tasks"] or {"feed": 0, "rate": 0, "soothe": 0}
     claimed = dev.get("tasks_claimed") or []
     source_rows = await conn.fetch("SELECT id,stock,updated_at FROM sources")
     tree_rows = await conn.fetch("SELECT id,apples FROM trees")
@@ -307,10 +307,11 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
                     await conn.execute("UPDATE devices SET play_count=play_count+1,tasks=$2 WHERE device_id=$1", device_id, tasks)
             await conn.execute("UPDATE animals SET play_count=play_count+1 WHERE id=$1", int(animal_id))
         elif dev:
+            tasks = dict(dev["tasks"] or {}); tasks["soothe"] = tasks.get("soothe", 0) + 1
             if user:
-                await conn.execute("UPDATE users SET soothe_count=soothe_count+1,keeper_points=keeper_points+$2,updated_at=now() WHERE id=$1", user["id"], points)
+                await conn.execute("UPDATE users SET soothe_count=soothe_count+1,tasks=$2,keeper_points=keeper_points+$3,updated_at=now() WHERE id=$1", user["id"], tasks, points)
             else:
-                await conn.execute("UPDATE devices SET soothe_count=soothe_count+1,keeper_points=keeper_points+$2 WHERE device_id=$1", device_id, points)
+                await conn.execute("UPDATE devices SET soothe_count=soothe_count+1,tasks=$2,keeper_points=keeper_points+$3 WHERE device_id=$1", device_id, tasks, points)
         if dev and points:
             await _add_board(conn, nickname, points)
         event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,$1,$2,$3) RETURNING *", f"visitor_{action}", int(animal_id), event_delta)
