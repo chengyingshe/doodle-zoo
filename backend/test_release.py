@@ -13,6 +13,9 @@ from unittest.mock import AsyncMock, Mock, patch
 try:
     import agentscope.agent
 except ImportError:
+    package = types.ModuleType("agentscope")
+    package.__path__ = []
+    sys.modules[package.__name__] = package
     for module, symbol in (("agent", "Agent"), ("credential", "OpenAICredential"),
                            ("formatter", "OpenAIMultiAgentFormatter"),
                            ("model", "OpenAIChatModel"), ("state", "AgentState")):

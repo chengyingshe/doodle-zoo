@@ -1,7 +1,7 @@
 """Offline regressions: python3 -m unittest discover -s backend -p test_account_uxfix.py -v."""
 import os
 import unittest
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -101,10 +101,35 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(conn.execute.call_args.args[1], 42)
 
     async def test_rate_task_falls_back_when_none_eligible(self):
-        conn = SimpleNamespace(fetchval=AsyncMock(return_value=False))
-        self.assertEqual((await legacy.available_tasks(conn, 'device', {'id': 42}))[1]['id'], 'pet')
-        conn.fetchval.return_value = True
-        self.assertEqual((await legacy.available_tasks(conn, 'device', {'id': 42}))[1]['id'], 'rate')
+        conn = SimpleNamespace(fetchval=AsyncMock())
+        tasks = {task['id']: dict(task) for task in legacy.TASKS}
+        pet = {'id': 'pet', 'label': '抚摸 2 只动物', 'target': 2, 'route': 'map'}
+        for ids in (('feed', 'rate', 'soothe'), ('feed', 'plant', 'harvest')):
+            rotation = [tasks[task_id] for task_id in ids]
+            for eligible in (False, True):
+                with self.subTest(rotation=ids, eligible=eligible):
+                    conn.fetchval.return_value = eligible
+                    expected = [pet if task['id'] == 'rate' and not eligible else dict(task)
+                                for task in rotation]
+                    with patch.object(legacy, 'daily_tasks', return_value=rotation), \
+                            patch.object(legacy, 'task_day', return_value='2040-01-01'):
+                        self.assertEqual(await legacy.available_tasks(conn, 'device', {'id': 42}), expected)
+                    self.assertEqual(rotation, [tasks[task_id] for task_id in ids])
+
+        # Exercise the real rotation across fixed days, independent of wall time.
+        rate_positions = set()
+        for offset in range(30):
+            day = (date(2040, 1, 1) + timedelta(days=offset)).isoformat()
+            rotation = legacy.daily_tasks(day)
+            rate_positions.add(next((i for i, task in enumerate(rotation) if task['id'] == 'rate'), None))
+            for eligible in (False, True):
+                with self.subTest(day=day, eligible=eligible):
+                    conn.fetchval.return_value = eligible
+                    expected = [pet if task['id'] == 'rate' and not eligible else dict(task)
+                                for task in rotation]
+                    with patch.object(legacy, 'task_day', return_value=day):
+                        self.assertEqual(await legacy.available_tasks(conn, 'device', {'id': 42}), expected)
+        self.assertEqual(rate_positions, {None, 0, 1, 2})
 
     async def test_full_feed_preserves_inventory_and_counters(self):
         @asynccontextmanager
