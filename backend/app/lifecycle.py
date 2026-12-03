@@ -10,6 +10,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from .core import POSES, minio_client
+from .thumbnails import remove_derivatives
 
 log = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ async def finish_animal_deletion(app: Any, animal_id: int):
             return
         client = minio_client()
         for key in pending["object_keys"]:
+            await asyncio.to_thread(remove_derivatives, client, os.environ["MINIO_BUCKET"], key)
             await asyncio.to_thread(client.remove_object, os.environ["MINIO_BUCKET"], key)
         lock = app.state.redis.lock("lock:world:snapshot", timeout=20, blocking_timeout=20)
         async with lock:

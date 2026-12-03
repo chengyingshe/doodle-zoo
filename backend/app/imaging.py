@@ -7,6 +7,19 @@ from io import BytesIO
 from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 
+def webp_thumbnail(data: bytes, longest_edge: int, quality: int) -> bytes:
+    """Downsample without cropping/upscaling; keep the original alpha canvas."""
+    from PIL import features
+    if not features.check("webp"):
+        raise RuntimeError("Pillow WebP encoder is unavailable")
+    with Image.open(BytesIO(data)) as source:
+        image = source.convert("RGBA")
+        image.thumbnail((longest_edge, longest_edge), Image.Resampling.LANCZOS)
+        output = BytesIO()
+        image.save(output, format="WEBP", quality=quality, method=6)
+        return output.getvalue()
+
+
 def _as_png(image: Image.Image) -> bytes:
     output = BytesIO()
     image.convert("RGBA").save(output, format="PNG", optimize=True)

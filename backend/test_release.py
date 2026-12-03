@@ -106,13 +106,57 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
         app.state.redis = redis
         app.state.harness = types.SimpleNamespace(agents={7: object()}, locks={7: object()})
         client = Mock()
+        client.list_objects.side_effect = [
+            [types.SimpleNamespace(object_name="thumbs/drawings/test.png/640-hash.webp")],
+            [types.SimpleNamespace(object_name="thumbs/frames/7-walk1.png/256-hash.webp")],
+        ]
         with patch.object(lifecycle, "minio_client", return_value=client), patch.dict(os.environ, MINIO_BUCKET="test-only"):
             await lifecycle.finish_animal_deletion(app, 7)
-        self.assertEqual(client.remove_object.call_count, 2)
+        self.assertEqual(client.remove_object.call_count, 4)
+        removed = [call.args[1] for call in client.remove_object.call_args_list]
+        self.assertIn("thumbs/drawings/test.png/640-hash.webp", removed)
+        self.assertIn("thumbs/frames/7-walk1.png/256-hash.webp", removed)
         self.assertIn("world:deleted", redis.eval.call_args.args[0])
         self.assertEqual(json.loads(redis.publish.call_args.args[1]), pending["event"])
         self.assertNotIn(7, app.state.harness.agents)
         self.assertIn("DELETE FROM animal_deletions", conn.execute.call_args.args[0])
+
+    async def test_analyze_generates_drawing_derivatives(self):
+        app, conn = self.setup_app(None)
+        conn.fetchval = AsyncMock(return_value=7)
+        app.state.pool.execute = AsyncMock()
+        original = getattr(main.app.state, "pool", None)
+        main.app.state.pool = app.state.pool
+        try:
+            with patch.object(main, "ensure_transparent_png", return_value=b"png"), \
+                 patch.object(main, "put_object") as upload, \
+                 patch.object(main, "generate_thumbnails_safe") as thumbs, \
+                 patch.object(main.birth_pipeline, "delay", return_value=types.SimpleNamespace(id="job")), \
+                 patch.dict(os.environ, MINIO_BUCKET="test"):
+                result = await main.analyze(image=types.SimpleNamespace(read=AsyncMock(return_value=b"input")),
+                    name="test", randomName=False, deviceId="device", artistName="artist",
+                    guestSessionId=None, speciesMode="preset", speciesKey="cat", customSpecies=None,
+                    user={"id": 1})
+            self.assertEqual(result["animalId"], 7)
+            thumbs.assert_called_once_with(upload.call_args.args[0], b"png")
+        finally:
+            main.app.state.pool = original
+
+    async def test_birth_generates_each_frame_derivatives(self):
+        pool = types.SimpleNamespace(fetchrow=AsyncMock(return_value={"image_key": "drawings/test.png", "frames": {}}),
+                                     execute=AsyncMock())
+        harness = types.SimpleNamespace(publish=AsyncMock())
+        with patch.object(birth_pipeline, "get_object", return_value=b"source"), \
+             patch.object(birth_pipeline, "generate_image", AsyncMock(return_value=b"frame")), \
+             patch.object(birth_pipeline, "ensure_transparent_png", side_effect=lambda x: x), \
+             patch.object(birth_pipeline, "put_object") as upload, \
+             patch.object(birth_pipeline, "generate_thumbnails_safe") as thumbs, \
+             patch.dict(os.environ, MINIO_BUCKET="test"):
+            await birth_pipeline.frames_step.__wrapped__(pool, harness, 7)
+        self.assertEqual(upload.call_count, 4)
+        self.assertEqual(thumbs.call_count, 4)
+        self.assertEqual({c.args[0] for c in thumbs.call_args_list},
+                         {f"frames/7-{pose}.png" for pose in lifecycle.POSES})
 
     async def test_worker_deleted_all_steps_noop(self):
         app, conn = self.setup_app(None)

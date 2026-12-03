@@ -5,6 +5,8 @@ recorded as world events; the world harness performs dynamic-state changes.
 """
 from __future__ import annotations
 
+from .thumbnails import image_fields, refresh_thumbnails
+
 import asyncio
 from datetime import date, datetime, timezone
 from typing import Any
@@ -108,6 +110,7 @@ def _camel_animal(
     }
     hidden = {"attrs", "traits", "diet", "image_key"}
     result = {mapping.get(k, k): v for k, v in data.items() if k not in hidden}
+    result.update(image_fields(data))
     result["satiety"] = satiety
     rating_key = f"user:{user_id}" if user_id else device_id
     result["myStars"] = int(ratings.get(rating_key, 0)) if rating_key else 0
@@ -211,6 +214,7 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
 
 @router.get("/listAnimals")
 async def list_animals(request: Request, deviceId: str | None = None) -> dict[str, Any]:
+    await refresh_thumbnails()
     snapshot = await request.app.state.harness.get_snapshot()
     async with request.app.state.pool.acquire() as conn:
         animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY created_at DESC")]
@@ -233,6 +237,7 @@ async def list_animals(request: Request, deviceId: str | None = None) -> dict[st
 
 @router.get("/state")
 async def legacy_state_get(request: Request, deviceId: str | None = None, guestSessionId: str | None = None, user=Depends(get_current_user_optional)) -> dict[str, Any]:
+    await refresh_thumbnails()
     if not user and not deviceId:
         raise HTTPException(400, "需要 deviceId")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
@@ -251,6 +256,7 @@ async def legacy_state_get(request: Request, deviceId: str | None = None, guestS
 
 @router.post("/state")
 async def legacy_state_post(request: Request, body: dict[str, Any] = Body(...), user=Depends(get_current_user_optional)) -> dict[str, Any]:
+    await refresh_thumbnails()
     device_id, claim = body.get("deviceId"), body.get("claimTask")
     if not user and not device_id:
         raise HTTPException(400, "需要 deviceId")

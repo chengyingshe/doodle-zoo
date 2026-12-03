@@ -15,6 +15,7 @@ from .core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
 from .harness import AnimalHarness
 from .world import spawn_state
 from .imaging import ensure_transparent_png
+from .thumbnails import generate_thumbnails_safe
 
 
 def dsn() -> str:
@@ -145,6 +146,7 @@ async def frames_step(pool, harness: AnimalHarness, aid: int):
             image = await asyncio.to_thread(ensure_transparent_png, image)
             key = f"frames/{aid}-{p}.png"
             await asyncio.to_thread(put_object, key, image)
+            await asyncio.to_thread(generate_thumbnails_safe, key, image)
             frames[p] = public_url(key)
         except Exception as exc:
             failures[p] = type(exc).__name__

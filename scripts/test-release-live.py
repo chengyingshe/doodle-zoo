@@ -20,6 +20,8 @@ if not os.getenv('RELEASE_LIVE_IN_CONTAINER'):
 import asyncpg, httpx, redis.asyncio as redis
 from app.core import minio_client, POSES
 from app.auth import create_token
+from app.thumbnails import generate_thumbnails, derivative_prefix
+from PIL import Image
 
 async def main():
     tag='release-live-'+uuid.uuid4().hex
@@ -35,7 +37,11 @@ async def main():
     red=redis.from_url(os.environ['REDIS_URL'],decode_responses=True)
     storage=minio_client(); bucket=os.environ['MINIO_BUCKET']
     png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1cAAAAASUVORK5CYII=')
-    keys=[]; events=[]; task=None
+    # Valid RGBA input also exercises actual WebP encoding, not fake suffixes.
+    image_buffer=io.BytesIO()
+    Image.new('RGBA',(32,24),(230,80,40,160)).save(image_buffer,format='PNG')
+    png=image_buffer.getvalue()
+    keys=[]; derived_keys={}; events=[]; task=None
     def check(name,ok,**evidence):
         report['checks'].append({'name':name,'passed':bool(ok),**evidence})
         if not ok: raise AssertionError(name)
@@ -55,6 +61,15 @@ async def main():
             objects=[drawing]+[f'frames/{aid}-{p}.png' for p in POSES]
             for key in objects:
                 storage.put_object(bucket,key,io.BytesIO(png),len(png),content_type='image/png'); keys.append(key)
+                generated=generate_thumbnails(key,png,client=storage)
+                check(f'derivatives_generated_{key}',generated['created']==2,**generated)
+                # Keep an older content-hash version too: deletion must remove
+                # every version, not only the currently selected derivative.
+                old_buffer=io.BytesIO()
+                Image.new('RGBA',(32,24),(40,80,230,160)).save(old_buffer,format='PNG')
+                generate_thumbnails(key,old_buffer.getvalue(),client=storage)
+                derived_keys[key]=[o.object_name for o in storage.list_objects(bucket,prefix=derivative_prefix(key),recursive=True)]
+                check(f'derivative_versions_exist_{key}',len(derived_keys[key])==4,objects=derived_keys[key])
             await conn.execute('''INSERT INTO animals(id,name,species,species_label,habitat,image_url,image_key,frames,device_id,owner_user_id,guest_created,guest_released,guest_session_id,last_heartbeat_at,birth_status)
                 VALUES($1,$2,'cat','猫','林地',$3,$4,$5,$6,$7,$8,$9,$10,now(),$11)''',aid,tag+str(i),f'/img/{bucket}/{drawing}',drawing,frames,tag+str(i),users[0] if i<2 else None,i>=2,i==3,tag+'session' if i!=3 else None,'queued' if i==1 else 'born')
             await conn.execute("INSERT INTO personas(animal_id,diet,source_image_key) VALUES($1,'杂食',$2)",aid,drawing)
@@ -119,6 +134,20 @@ async def main():
             r=await api.get(f'http://minio:9000/{bucket}/{key}'); anonymous.append(r.status_code)
             r=await api.get(storage.presigned_get_object(bucket,key)); statuses.append(r.status_code)
         check('minio_original_four_frames_404',statuses==[404]*5,signed_http_statuses=statuses,anonymous_http_statuses=anonymous)
+        released_keys=[key for i in [0,2,3] for key in keys[i*5:(i+1)*5]]
+        derivative_statuses=[]
+        for source in released_keys:
+            remaining_versions=[o.object_name for o in storage.list_objects(bucket,prefix=derivative_prefix(source),recursive=True)]
+            check(f'derivative_prefix_empty_{source}',not remaining_versions,remaining=remaining_versions)
+            for key in derived_keys[source]:
+                response=await api.get(storage.presigned_get_object(bucket,key))
+                derivative_statuses.append(response.status_code)
+        check('minio_all_released_derivative_versions_404',
+              len(derivative_statuses)==60 and all(status==404 for status in derivative_statuses),
+              objects=len(derivative_statuses),signed_http_statuses=derivative_statuses)
+        # The denied queued fixture must retain its derivatives until admin cleanup.
+        retained=[key for source in keys[5:10] for key in derived_keys[source]]
+        check('denied_fixture_derivatives_retained',all(storage.stat_object(bucket,key).size>0 for key in retained),objects=len(retained))
         final_snap=json.loads(await red.get('world:snapshot') or '{}')
         check('redis_snapshot_removed',all(str(ids[i]) not in final_snap for i in [0,2,3]))
         report['passed']=True
@@ -144,6 +173,9 @@ async def main():
         report['protected_present_after']=[r['id'] for r in after]
         leftovers=[o.object_name for o in storage.list_objects(bucket,prefix='drawings/'+tag)]
         for aid in ids: leftovers.extend(o.object_name for o in storage.list_objects(bucket,prefix=f'frames/{aid}-'))
+        for source in keys:
+            leftovers.extend(o.object_name for o in storage.list_objects(bucket,prefix=derivative_prefix(source),recursive=True))
+        report['fixture_derivatives_created']=sum(map(len,derived_keys.values()))
         report['fixture_objects_remaining']=leftovers
         report['passed']=report['passed'] and not remaining and not leftovers and report['protected_identity_and_assets_unchanged']
         await conn.close(); await red.aclose()

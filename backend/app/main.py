@@ -21,6 +21,7 @@ from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
 from .imaging import ensure_transparent_png
+from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
 from .tasks import birth_pipeline
 from .lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal, retry_animal_deletions
 from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
@@ -205,6 +206,7 @@ def public_animal(row, device_id=None, user_id=None):
     out["myStars"] = ratings.get(f"user:{user_id}", 0) if user_id else (ratings.get(device_id, 0) if device_id else 0)
     out["isMine"] = bool((user_id and owner_user_id == user_id) or (device_id and owner == device_id and d.get("guest_created") and not d.get("guest_released")))
     out["claimable"] = bool(not user_id and device_id and owner == device_id and d.get("guest_created") and d.get("guest_released") and owner_user_id is None)
+    out.update(image_fields(d))
     return out
 
 
@@ -334,6 +336,7 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
                 raise HTTPException(400, "这个物种名不太合适，换一个吧")
             custom_species_id = row["id"]
         await asyncio.to_thread(put_object, key, data, "image/png")
+        await asyncio.to_thread(generate_thumbnails_safe, key, data)
         animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
         await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status,custom_species_id,is_custom)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,'出生中',$9,75,now(),$10,$11,$12,CASE WHEN $11 THEN now() ELSE NULL END,'queued',$13,$14)""",
@@ -486,10 +489,11 @@ async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
 
 @app.get("/api/world/graph")
 async def graph():
-    nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,guest_created AS \"guestCreated\",guest_released AS \"guestReleased\",owner_user_id AS \"ownerUserId\" FROM animals WHERE birth_status='born' ORDER BY id")
+    await refresh_thumbnails()
+    nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,frames,guest_created AS \"guestCreated\",guest_released AS \"guestReleased\",owner_user_id AS \"ownerUserId\" FROM animals WHERE birth_status='born' ORDER BY id")
     edges=await app.state.pool.fetch("""SELECT r.a_id,r.b_id,r.kind,r.affinity,r.trust,r.summary,r.last_interaction_at FROM relationships r
       JOIN animals a ON a.id=r.a_id AND a.birth_status='born' JOIN animals b ON b.id=r.b_id AND b.birth_status='born' ORDER BY r.a_id,r.b_id""")
-    return {"nodes":[dict(x) for x in nodes],"edges":[dict(x) for x in edges]}
+    return {"nodes":[{**dict(x), **image_fields(dict(x))} for x in nodes],"edges":[dict(x) for x in edges]}
 
 
 async def mind_data(aid:int):
@@ -508,7 +512,10 @@ async def mind(aid:int): return await mind_data(aid)
 
 @app.get("/api/animals/{aid}/panel")
 async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, user=Depends(get_current_user_optional)):
+    await refresh_thumbnails()
     pub=await mind_data(aid)
+    pub["animal"].update(image_fields(pub["animal"]))
+    pub["mediumUrl"] = pub["animal"]["mediumUrl"]
     owner=await app.state.pool.fetchrow("SELECT device_id,owner_user_id,guest_created,guest_released,guest_session_id FROM animals WHERE id=$1",aid)
     is_owner = bool(owner and (
         (user and owner["owner_user_id"] == user["id"])
