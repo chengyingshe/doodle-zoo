@@ -82,7 +82,7 @@ def jwt_secret() -> str:
 def create_token(user: dict, refresh: bool = False) -> str:
     now = datetime.now(timezone.utc)
     payload = {"sub": str(user["id"]), "role": user["role"], "type": "refresh" if refresh else "access",
-               "iat": now, "exp": now + (timedelta(days=30) if refresh else timedelta(hours=24))}
+               "ver": user.get("token_version", 0), "iat": now, "exp": now + (timedelta(days=30) if refresh else timedelta(hours=24))}
     return jwt.encode(payload, jwt_secret(), algorithm="HS256")
 
 
@@ -100,15 +100,14 @@ async def _bearer_user(request: Request, required: bool) -> dict | None:
     if not value.lower().startswith("bearer "):
         if required: raise AuthError(401, "请先登录")
         return None
-    try: payload = decode_token(value[7:].strip())
-    except AuthError:
-        if required: raise
-        return None
+    payload = decode_token(value[7:].strip())
     row = await request.app.state.pool.fetchrow("SELECT * FROM users WHERE id=$1", int(payload["sub"]))
     if not row:
         if required: raise AuthError(401, "用户不存在")
         return None
     user = dict(row)
+    if payload.get("ver") != user.get("token_version", 0):
+        raise AuthError(401, "登录已过期，请重新登录")
     if not user["is_active"]: raise AuthError(403, "账号已被封禁，无法登录")
     return user
 
@@ -211,7 +210,7 @@ async def email_login(body: LoginIn, request: Request):
 async def refresh(body: RefreshIn, request: Request):
     payload = decode_token(body.refresh_token, "refresh")
     row = await request.app.state.pool.fetchrow("SELECT * FROM users WHERE id=$1", int(payload["sub"]))
-    if not row or not row["is_active"]: raise AuthError(401, "刷新令牌无效")
+    if not row or not row["is_active"] or payload.get("ver") != row["token_version"]: raise AuthError(401, "刷新令牌无效")
     return auth_response(dict(row))
 
 
@@ -219,14 +218,14 @@ async def refresh(body: RefreshIn, request: Request):
 async def change_password(body: ChangePasswordIn, request: Request, user: Annotated[dict, Depends(get_current_user)]):
     password_ok(body.new_password)
     if not user["password_hash"] or not verify_password(body.old_password, user["password_hash"]): raise AuthError(400, "原密码不正确")
-    await request.app.state.pool.execute("UPDATE users SET password_hash=$2,must_change_password=false,updated_at=now() WHERE id=$1", user["id"], hash_password(body.new_password))
+    await request.app.state.pool.execute("UPDATE users SET password_hash=$2,token_version=token_version+1,must_change_password=false,updated_at=now() WHERE id=$1", user["id"], hash_password(body.new_password))
     return {"message": "密码已修改"}
 
 
 @router.post("/auth/reset-password")
 async def reset_password(body: ResetPasswordIn, request: Request):
     email = normalize_email(body.email); password_ok(body.new_password); await _verify_code(request, email, body.code)
-    result = await request.app.state.pool.execute("UPDATE users SET password_hash=$2,must_change_password=false,updated_at=now() WHERE email=$1", email, hash_password(body.new_password))
+    result = await request.app.state.pool.execute("UPDATE users SET password_hash=$2,token_version=token_version+1,must_change_password=false,updated_at=now() WHERE email=$1", email, hash_password(body.new_password))
     if result.endswith("0"): raise AuthError(404, "用户不存在")
     return {"message": "密码已重置"}
 

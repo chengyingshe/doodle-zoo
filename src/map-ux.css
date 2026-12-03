@@ -1,0 +1,39 @@
+/* Scoped overrides: keep map UI inside its available viewport, not the zoomed world. */
+.map-shell.zoo-map-ux { height:calc(100dvh - 260px); min-height:160px; max-height:100dvh; }
+.zoo-map-ux .tile-world { transition:none; }
+.zoo-map-ux .map-controls { bottom:max(10px,env(safe-area-inset-bottom)); }
+.zoo-map-ux .minimap { bottom:max(10px,env(safe-area-inset-bottom)); }
+.zoo-map-ux .map-clock { right:12px; top:12px; }
+.zoo-map-ux .tile-source-badge { width:auto; height:auto; transform:scale(calc(1 / var(--map-scale,1))) translate(5px,-100%); transform-origin:0 0; padding:4px; }
+.zoo-map-ux .tile-source-badge b { position:static; display:block; white-space:nowrap; min-width:36px; height:auto; padding:2px 5px; border-radius:8px; font-size:12px; }
+/* Counter-scale text only: sprite hit boxes remain in world coordinates. */
+.zoo-map-ux .tile-animal-overlay .aname {
+ bottom:calc(var(--sprite-height,48px) + (4px + var(--label-lift,0)*11px) / var(--map-scale,1));
+ transform:translateX(-50%) scale(calc(1 / var(--map-scale,1))); transform-origin:50% 100%;
+}
+.zoo-map-ux .tile-animal-overlay .intent-bubble,
+.zoo-map-ux .tile-animal-overlay .speech {
+ bottom:calc(var(--sprite-height,48px) + (23px + var(--label-lift,0)*11px) / var(--map-scale,1));
+ top:auto; width:max-content; min-width:0; max-width:160px; min-height:0;
+ box-sizing:border-box; display:block; padding:3px 7px; border:1px solid #fff;
+ border-radius:11px; background:#fffde8; color:#422006;
+ font-size:11px; line-height:16px; white-space:nowrap; writing-mode:horizontal-tb;
+ overflow:hidden; text-overflow:ellipsis; animation:none; visibility:hidden;
+ transform:translateX(-50%) scale(calc(1 / var(--map-scale,1))); transform-origin:50% 100%;
+}
+.zoo-map-ux .collection-float { position:absolute; z-index:80; pointer-events:none; color:#fff; background:#275232dd; padding:3px 7px; border-radius:10px; font-size:18px; font-weight:800; white-space:nowrap; transform-origin:0 0; animation:zoo-collection-rise 1.5s ease-out forwards; }
+@keyframes zoo-collection-rise { from { opacity:1; transform:scale(calc(1 / var(--map-scale,1))) translate(-50%,-20px); } to { opacity:0; transform:scale(calc(1 / var(--map-scale,1))) translate(-50%,-85px); } }
+.zoo-map-panel .map-help { display:block; white-space:normal; overflow:visible; margin:6px 4px; font-size:12px; }
+.graph-page .graph-detail { position:sticky; top:8px; z-index:5; padding:12px 40px 12px 12px; margin:0 0 10px; border:1px solid var(--row-border); background:var(--panel); max-height:220px; overflow:auto; }
+.graph-page .graph-detail h3,.graph-page .graph-detail p { margin:4px 0 8px; }
+.graph-page .graph-scroll { max-height:65dvh; overflow:auto; }
+.graph-page .graph-node.selected circle { stroke:#eab308; stroke-width:5px; }
+.graph-page .graph-node:focus { outline:none; }
+.graph-page .graph-node:focus circle { stroke-width:5px; }
+@media(max-width:640px) { .zoo-map-ux .minimap canvas { width:120px; height:80px; } .zoo-map-ux .minimap { right:58px; } .zoo-map-ux .map-clock { padding:4px 7px; } }
+@media(prefers-reduced-motion:reduce) { .zoo-map-ux .collection-float { animation-name:zoo-collection-still; } }
+@keyframes zoo-collection-still { from { opacity:1; transform:scale(calc(1 / var(--map-scale,1))) translate(-50%,-30px); } to { opacity:0; transform:scale(calc(1 / var(--map-scale,1))) translate(-50%,-30px); } }
+
+/* Reserve a title row so minimap corner taps reach the map, not its toggle. */
+.zoo-map-ux .minimap:not(.closed) { padding-top:25px; }
+.zoo-map-ux .minimap:not(.closed)>button { top:3px; right:4px; height:19px; min-width:24px; }

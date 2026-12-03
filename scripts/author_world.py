@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compile deterministic JSON region packs into tile world v2."""
+"""Compile deterministic JSON region packs into tile world v3."""
 from __future__ import annotations
 import argparse, hashlib, json, math
 from collections import deque
@@ -126,6 +126,12 @@ def build_world():
   ox,oy,rw,rh=p["rect"]; boundary=list(cells(ox,oy,rw,1))+list(cells(ox,oy+rh-1,rw,1))+list(cells(ox,oy,1,rh))+list(cells(ox+rw-1,oy,1,rh))
   for x,y in dict.fromkeys(boundary):
    if collision[y][x] and not obj_layer[y][x]: add(f"fence-{n}","fence",x,y,name="围栏"); n+=1
+ # Outer collision ring stays unchanged; render every boundary tile, including corners.
+ for x,y in dict.fromkeys(list(cells(0,0,W,1))+list(cells(0,H-1,W,1))+list(cells(0,0,1,H))+list(cells(W-1,0,1,H))):
+  add(f"perimeter-{x}-{y}","fence",x,y,name="动物园外围围栏")
+ for p in packs:
+  if p["fence"]:
+   for x,y in gates[p["id"]]: add(f"gate-{p['id']}-{x}-{y}","gate",x,y,name="栖息地入口",blocking=False)
  for obj in objects.values():
   occupied={tuple(t) for t in obj["tiles"]}; adjacent=set()
   for x,y in occupied:
@@ -139,7 +145,7 @@ def build_world():
  for obj in objects.values():
   if obj.get("sourceId"):
    x,y=obj["tiles"][0]; addresses.setdefault(f"{sector[y][x]}:forage:{obj['type']}",[]).extend(obj["interactTiles"])
- return {"version":2,"width":W,"height":H,"tileSize":TILE,"layers":{"terrain":terrain,"collision":collision,"sector":sector,"arena":arena,"object":obj_layer},"decor":decor,"objects":objects,"addressTiles":addresses,"regions":regions,"lamps":lamps,"sectorRects":{r['id']:r['rect'] for r in regions},"gates":gates,"assets":{"ground":sorted(ground),"objects":sorted(sprites)}}
+ return {"version":3,"width":W,"height":H,"tileSize":TILE,"layers":{"terrain":terrain,"collision":collision,"sector":sector,"arena":arena,"object":obj_layer},"decor":decor,"objects":objects,"addressTiles":addresses,"regions":regions,"lamps":lamps,"sectorRects":{r['id']:r['rect'] for r in regions},"gates":gates,"assets":{"ground":sorted(ground),"objects":sorted(sprites)}}
 
 def reachable(world,start,aquatic=False):
  seen={start}; q=deque([start]); terrain=world["layers"]["terrain"]; collision=world["layers"]["collision"]
@@ -187,18 +193,18 @@ def export_chunks(world,output):
    cx,cy=x//CHUNK_SIZE,y//CHUNK_SIZE; cid=f'{cx}-{cy}'; w,h=min(CHUNK_SIZE,width-x),min(CHUNK_SIZE,height-y)
    objects={oid:o for oid,o in world['objects'].items() if any(x<=tx<x+w and y<=ty<y+h for tx,ty in o['tiles'])}
    for oid in objects: object_chunks[oid].append(cid)
-   chunk={'version':2,'id':cid,'cx':cx,'cy':cy,'x':x,'y':y,'width':w,'height':h,'layers':{k:[row[x:x+w] for row in layer[y:y+h]] for k,layer in world['layers'].items()},'decor':[d for d in world['decor'] if x<=d['x']<x+w and y<=d['y']<y+h],'objects':objects}
+   chunk={'version':3,'id':cid,'cx':cx,'cy':cy,'x':x,'y':y,'width':w,'height':h,'layers':{k:[row[x:x+w] for row in layer[y:y+h]] for k,layer in world['layers'].items()},'decor':[d for d in world['decor'] if x<=d['x']<x+w and y<=d['y']<y+h],'objects':objects}
    content=json_bytes(chunk); filename=f'chunk-{cid}.json'; immutable_write(output/filename,content)
    chunks.append({k:chunk[k] for k in ('id','cx','cy','x','y','width','height')}|{'url':f'/{output.name}/{filename}','bytes':len(content),'sha256':hashlib.sha256(content).hexdigest()})
  preview_size=4
  preview=[[types.index(Counter(world['layers']['terrain'][yy][xx] for yy in range(y,min(y+preview_size,height)) for xx in range(x,min(x+preview_size,width))).most_common(1)[0][0]) for x in range(0,width,preview_size)] for y in range(0,height,preview_size)]
- manifest={'version':2,'width':width,'height':height,'tileSize':world['tileSize'],'chunkSize':CHUNK_SIZE,'chunks':chunks,'terrainTypes':types,'objectTypes':world['assets']['objects'],'sectorTypes':sorted({v for row in world['layers']['sector'] for v in row}),'arenaTypes':sorted({v for row in world['layers']['arena'] for v in row}),'terrainPalette':{t:TERRAIN_PALETTE.get(t,'#568453') for t in types},'preview':{'cellSize':preview_size,'width':math.ceil(width/preview_size),'height':math.ceil(height/preview_size),'terrain':preview},'regions':world['regions'],'lamps':world['lamps'],'gates':world['gates'],'sectorRects':world['sectorRects'],'sources':{o['sourceId']:{'objectId':oid,**{k:o[k] for k in ('type','name','tiles','interactTiles')},'chunkIds':object_chunks[oid]} for oid,o in world['objects'].items() if o.get('sourceId')},'atlas':'/atlases-v2/atlas-index.json'}
+ manifest={'version':3,'width':width,'height':height,'tileSize':world['tileSize'],'chunkSize':CHUNK_SIZE,'chunks':chunks,'terrainTypes':types,'objectTypes':world['assets']['objects'],'sectorTypes':sorted({v for row in world['layers']['sector'] for v in row}),'arenaTypes':sorted({v for row in world['layers']['arena'] for v in row}),'terrainPalette':{t:TERRAIN_PALETTE.get(t,'#568453') for t in types},'preview':{'cellSize':preview_size,'width':math.ceil(width/preview_size),'height':math.ceil(height/preview_size),'terrain':preview},'regions':world['regions'],'lamps':world['lamps'],'gates':world['gates'],'sectorRects':world['sectorRects'],'sources':{o['sourceId']:{'objectId':oid,**{k:o[k] for k in ('type','name','tiles','interactTiles')},'chunkIds':object_chunks[oid]} for oid,o in world['objects'].items() if o.get('sourceId')},'atlas':'/atlases-v3/atlas-index.json'}
  immutable_write(output/'manifest.json',json_bytes(manifest))
  print(f"CHUNKS: {len(chunks)}, manifest {len(json_bytes(manifest))} bytes")
 
 def main():
  ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world_map.json"); ap.add_argument("--validate-only",action="store_true"); args=ap.parse_args(); world=build_world(); validate(world)
  if not args.validate_only:
-  export_chunks(world,ROOT/'frontend/public/world-v2')
-  out=ROOT/args.output; out.write_text(json.dumps(world,ensure_ascii=False,separators=(",",":"))); print(f"WROTE {out}: {W}x{H}, version 2, {len(world['regions'])} regions, {sum(bool(o.get('sourceId')) for o in world['objects'].values())} food sources")
+  export_chunks(world,ROOT/'frontend/public/world-v3')
+  out=ROOT/args.output; out.write_text(json.dumps(world,ensure_ascii=False,separators=(",",":"))); print(f"WROTE {out}: {W}x{H}, version 3, {len(world['regions'])} regions, {sum(bool(o.get('sourceId')) for o in world['objects'].values())} food sources")
 if __name__=="__main__": main()

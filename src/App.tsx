@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
 import { canReleaseAnimal, ReleaseButton, ReleaseDialog } from './ReleaseAnimal'
-import DrawPad from './DrawPad'
+import DrawPad, { type DrawDraft } from './DrawPad'
 import AnimalPanel from './AnimalPanel'
 import RelationshipGraph from './RelationshipGraph'
-import ZooMap, { shanghaiTime, type DayPhase } from './ZooMap'
+import ZooMap, { type DayPhase } from './ZooMap'
 import { api, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus, type SpeciesCatalog, type SpeciesMode } from './api'
-import { AdminLogin, AdminPage, LoginModal, OAuthCallback, PrivacyPage, ProfilePage, logout } from './AuthUI'
+import { HeaderAuthSkeleton, AdminLogin, AdminPage, LoginModal, OAuthCallback, PrivacyPage, ProfilePage, logout } from './AuthUI'
 import {
   SPECIES, HABITATS, HABITAT_GROUND, PREDATORS, areFriends, isPreyOf,
   ACHIEVEMENTS, badgesFor, FOODS, FOOD_MAP, SUPPLEMENT_FOODS, dietFor, dietLabel, foodEffectFor,
@@ -16,7 +16,7 @@ interface Pos { x: number; y: number; tx: number; ty: number; scaredUntil: numbe
 interface StateData {
   apples: number; inventory: Record<string, number>; animals?: (Animal & { birthStatus?: string; birth?: any })[]
   tasks: { id: string; label: string; target: number; progress: number; claimed: boolean }[]
-  achievements: string[]; trees: Record<string, { apples: number }>
+  achievements: string[]; achievementProgress?: Record<string, {progress:number;target:number}>; trees: Record<string, { apples: number }>
   sources: Record<string, { stock: number; updated_at?: number }>; keeperPoints: number
 }
 interface Review { score: number; verdict: string; comment: string; suggestion: string; passed: boolean }
@@ -168,15 +168,25 @@ export default function App() {
   const [showTasks, setShowTasks] = useState(false)
   const [showAch, setShowAch] = useState(false)
   const [showBoard, setShowBoard] = useState(false)
+  useEffect(() => {
+    const notice=(e:Event)=>showToast((e as CustomEvent<string>).detail)
+    const expired=()=>{setUser(null);setAuthStatus('anonymous');setLoginMessage('密码已更新，请重新登录');setShowLogin(true)}
+    window.addEventListener('zoo-toast',notice);window.addEventListener('zoo-auth-expired',expired)
+    return()=>{window.removeEventListener('zoo-toast',notice);window.removeEventListener('zoo-auth-expired',expired)}
+  }, [])
+  useEffect(()=>{setShowTasks(false);setShowAch(false);setShowBoard(false);setInventoryOpen(false)},[view])
+  useEffect(()=>{const close=(e:MouseEvent)=>{if(!(e.target as Element).closest('.utility-nav,.utility-panel,.inventory-popover')){setShowTasks(false);setShowAch(false);setShowBoard(false);setInventoryOpen(false)}};document.addEventListener('mousedown',close);return()=>document.removeEventListener('mousedown',close)},[])
   const [themePref, setThemePrefState] = useState<ThemePref>(getThemePref)
   const dark = isDarkTheme(themePref)
-  const [zooTime, setZooTime] = useState(shanghaiTime)
-  useEffect(() => { const update=()=>setZooTime(shanghaiTime()); const t=setInterval(update, 60000); return ()=>clearInterval(t) }, [])
+  const [zooTime, setZooTime] = useState<{phase:DayPhase;time:string;label:string}>({phase:'day',time:'--:--',label:'游戏时间'})
+  const [hungryFirst, setHungryFirst] = useState(false)
   const phase: DayPhase = zooTime.phase
 
   // draw flow
   const [drawStep, setDrawStep] = useState<'draw' | 'info' | 'birth'>('draw')
   const [imageData, setImageData] = useState('')
+  const [drawDraft,setDrawDraft]=useState<DrawDraft|null>(null)
+  const [drawingKey,setDrawingKey]=useState(0)
   const [petName, setPetName] = useState('')
   const [randomPetName, setRandomPetName] = useState(false)
   const [reviewErr, setReviewErr] = useState('')
@@ -299,6 +309,7 @@ export default function App() {
   const syncWorld = useCallback(async () => {
     try {
       const data = await api.worldSnapshot()
+      if (data.gameTime) { const g=data.gameTime; const hour=Number(g.hhmm.split(':')[0]); setZooTime({time:g.hhmm,label:g.phase,phase:hour<6||hour>=22?'night':hour<8?'dawn':hour>=18?'dusk':'day'}) }
       const next: Record<number, { icon: string; label: string; interaction?: string }> = {}
       for (const [rawId, world] of Object.entries(data.animals || {})) {
         if (removedIds.current.has(Number(rawId))) continue
@@ -588,7 +599,7 @@ export default function App() {
     try {
       const result = await api.analyze(imageData, petName.trim(), randomPetName, deviceId, nickname, { speciesMode, speciesKey: speciesMode === 'preset' ? speciesKey : undefined, customSpecies: speciesMode === 'custom' ? customLabel : undefined })
       setBirthId(result.animalId); setBirthName(result.name)
-      setDrawStep('draw'); setImageData(''); setPetName(''); setRandomPetName(false); setSpeciesMode(''); setSpeciesKey(''); setCustomSpeciesName('')
+      setDrawStep('draw'); setDrawDraft(null); setDrawingKey(k=>k+1); setImageData(''); setPetName(''); setRandomPetName(false); setSpeciesMode(''); setSpeciesKey(''); setCustomSpeciesName('')
       setView('mine'); showToast('已提交！正在「我的动物」里等待它出生')
       await refresh()
     } catch (e) {
@@ -605,6 +616,7 @@ export default function App() {
     if (stock < 1) { showToast('采完啦，等一会儿再长出来'); return }
     try {
       const d = await api.collectFood(deviceId, source.id) as { foodLabel: string; stock?: number; inventory?: Record<string, number>; sources?: StateData['sources'] }
+      window.dispatchEvent(new CustomEvent('zoo-collected',{detail:{sourceId:source.id,emoji:source.emoji}}))
       showToast(`采到 1 个${d.foodLabel}（${d.foodLabel}共 ${d.inventory?.[source.food] ?? (inventory[source.food] || 0) + 1} 个）`)
       if (d.inventory || d.sources) setStateData((old) => old ? { ...old, inventory: d.inventory || old.inventory, sources: d.sources || old.sources } : old)
       else refresh()
@@ -635,20 +647,20 @@ export default function App() {
     <div className="app">
       <header className="site-header">
         <div className="brand-row"><button className="brand" onClick={()=>setView('zoo')}>涂鸦动物园</button><span className={`live ${sseStatus}`}>● {sseStatus==='live'?'实时开放':sseStatus==='retrying'?'正在重连':'正在开园'}</span><button className="btn primary main-action" onClick={()=>setView('draw')}>✏️ 画动物入园</button>
-          <div className="utility-nav"><button title="食物背包" onClick={()=>setInventoryOpen(!inventoryOpen)}>🎒<em>{inventoryTotal}</em></button><button title="今日任务" onClick={()=>setShowTasks(!showTasks)}>📋<em>{stateData?.tasks.filter(t=>t.progress>=t.target&&!t.claimed).length||0}</em></button><button title="成就" onClick={()=>setShowAch(!showAch)}>🏅<em>{stateData?.achievements.length||0}</em></button><button title="榜单" onClick={()=>setShowBoard(!showBoard)}>🏆</button><button title="主题" onClick={cycleTheme}>🎨<span>主题</span></button></div>
-          {authStatus==='anonymous'&&<button className="btn login-button" onClick={()=>setShowLogin(true)}>登录</button>}{authStatus==='checking'&&<span className="auth-checking">确认登录…</span>}
+          <div className="utility-nav"><button title="食物背包" onClick={()=>setInventoryOpen(!inventoryOpen)}>🎒{inventoryTotal>0&&<em>{inventoryTotal}</em>}</button><button title="今日任务" onClick={()=>setShowTasks(!showTasks)}>📋{!!stateData?.tasks.filter(t=>t.progress>=t.target&&!t.claimed).length&&<em>{stateData.tasks.filter(t=>t.progress>=t.target&&!t.claimed).length}</em>}</button><button title="成就" onClick={()=>setShowAch(!showAch)}>🏅{!!stateData?.achievements.length&&<em>{stateData.achievements.length}</em>}</button><button title="榜单" onClick={()=>setShowBoard(!showBoard)}>🏆</button><button title="主题" onClick={cycleTheme}>🎨<span>主题</span></button></div>
+          {authStatus==='anonymous'&&<button className="btn login-button" onClick={()=>setShowLogin(true)}>登录</button>}{authStatus==='checking'&&<HeaderAuthSkeleton/>}
           {user?<div className="account-menu" ref={accountRef}><button className="account-trigger" onClick={()=>setAccountOpen(!accountOpen)}>{user.avatar_url||user.avatarUrl?<img src={user.avatar_url||user.avatarUrl||''} alt=""/>:<span>{user.nickname.slice(0,1)}</span>}<b>{user.nickname}</b></button>{accountOpen&&<div className="account-dropdown"><button onClick={()=>{setView('profile');setAccountOpen(false)}}>个人信息</button>{user.role==='admin'&&<button onClick={()=>{setView('admin');setAccountOpen(false)}}>管理后台</button>}<button onClick={logout}>退出登录</button></div>}</div>:null}
         </div>
-        <nav className="page-tabs"><button className={mapVisible?'active':''} onClick={()=>setView('zoo')}>地图</button><button className={view==='graph'?'active':''} onClick={()=>{setGraphFocus(null);setView('graph')}}>图谱</button><button className={view==='mine'?'active':''} onClick={()=>setView('mine')}>我的动物</button>{!user&&<label className="nick">画师昵称（署名用）<input value={nickname} onChange={e=>{setNick(e.target.value);setNickname(e.target.value)}} placeholder="访客"/></label>}</nav>
-        {inventoryOpen&&<div className="popover inventory-popover"><b>食物背包</b>{FOODS.filter(f=>(inventory[f.id]||0)>0).map(f=><span key={f.id}>{f.emoji}{f.label} ×{inventory[f.id]}</span>)}{inventoryTotal===0&&<span>背包是空的</span>}<small>去地图上点采集点拿食物</small></div>}
+        <nav className="page-tabs"><button className={mapVisible?'active':''} onClick={()=>setView('zoo')}>地图</button><button className={view==='graph'?'active':''} onClick={()=>{setGraphFocus(null);setView('graph')}}>图谱</button><button className={view==='mine'?'active':''} onClick={()=>setView('mine')}>我的动物</button>{authStatus==='anonymous'&&<label className="nick">画师昵称（署名用）<input value={nickname} onChange={e=>{setNick(e.target.value);setNickname(e.target.value)}} placeholder="访客"/></label>}</nav>
+        {inventoryOpen&&<div className="popover inventory-popover"><button className="popover-close" aria-label="关闭背包" onClick={()=>setInventoryOpen(false)}>×</button><b>食物背包</b>{FOODS.filter(f=>(inventory[f.id]||0)>0).map(f=><span key={f.id}>{f.emoji}{f.label} ×{inventory[f.id]}</span>)}{inventoryTotal===0&&<span>背包是空的</span>}<small>去地图上点采集点拿食物</small></div>}
       </header>
 
       {showTasks && stateData && (
-        <section className="panel">
-          <h2>今日任务（每天刷新，完成领 +3 食物：苹果、青草、种子各 1）</h2>
+        <section className="panel utility-panel">
+          <button className="popover-close" aria-label="关闭" onClick={()=>setShowTasks(false)}>×</button><h2>今日任务（每天刷新，完成领 +3 食物：苹果、青草、种子各 1）</h2>
           {stateData.tasks.map((t) => (
             <div key={t.id} className="task task-link" onClick={()=>{setShowTasks(false);setView('zoo')}}>
-              <span>{t.label}：{t.progress}/{t.target}</span>
+              <span>{t.label}：{t.progress}/{t.target}<progress aria-label={t.label} value={t.progress} max={t.target}/></span>
               {t.claimed ? <span>已领取</span> : (
                 <button className="btn small" disabled={t.progress < t.target} onClick={(e) => { e.stopPropagation(); claim(t.id) }}>领取 +3 食物</button>
               )}
@@ -657,25 +669,25 @@ export default function App() {
         </section>
       )}
       {showAch && stateData && (
-        <section className="panel">
-          <h2>成就墙（{stateData.achievements.length}/9）</h2>
+        <section className="panel utility-panel">
+          <button className="popover-close" aria-label="关闭" onClick={()=>setShowAch(false)}>×</button><h2>成就墙（{stateData.achievements.length}/9）</h2>
           <div className="ach-grid">
             {ACHIEVEMENTS.map((a) => (
               <div key={a.id} className={stateData.achievements.includes(a.id) ? 'ach on' : 'ach'}>
-                <b>{stateData.achievements.includes(a.id) ? '★ ' : '☆ '}{a.label}</b><span>{a.desc}</span>
+                <b>{stateData.achievements.includes(a.id) ? '★ ' : '☆ '}{a.label}</b><span>{a.desc}</span><small>{stateData.achievementProgress?.[a.id]?.progress ?? (stateData.achievements.includes(a.id)?1:0)}/{stateData.achievementProgress?.[a.id]?.target ?? 1}</small>
               </div>
             ))}
           </div>
         </section>
       )}
       {showBoard && (
-        <section className="panel">
-          <h2>本周饲养员榜（喂对主食+5、辅食+3、安抚+4、打分+3）</h2>
+        <section className="panel utility-panel">
+          <button className="popover-close" aria-label="关闭" onClick={()=>setShowBoard(false)}>×</button><h2>本周饲养员榜（喂对主食+5、辅食+3、安抚+4、打分+3）</h2>
           {keeperBoard.length === 0 ? <p>本周还没有饲养员积分，快来喂动物吧！</p> : keeperBoard.map((k, i) => (
-            <div key={k.nickname} className="task"><span>{i + 1}. {k.nickname}</span><span>{k.points} 分</span></div>
+            <div key={k.nickname} className={`task ${((k as any).isMine||(k as any).isMe)?'current-user':''}`}><span>{i + 1}. {k.nickname}</span><span>{k.points} 分</span></div>
           ))}
-          <h3>最受欢迎（至少 3 人评过）</h3>
-          {popular.length === 0 ? <p>还没有动物攒够 3 个评分。</p> : popular.map((a) => (
+          <h3>最受欢迎（按平均分排序）</h3>
+          {popular.length === 0 ? <p>还没有动物获得评分。</p> : popular.map((a) => (
             <div key={a.id} className="task"><span>{a.name}（{a.speciesLabel}）</span><span>★ {a.ratingAvg}（{a.ratingCount} 人）</span></div>
           ))}
         </section>
@@ -688,7 +700,7 @@ export default function App() {
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
 
-      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:(stateData.animals||[]).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><img src={a.thumbUrl || a.imageUrl} alt={a.name}/><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}{mayRelease(a)&&<ReleaseButton animal={a} onRelease={requestRelease}/>}</div>})}</>}</section>}
+      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2><label><input type="checkbox" checked={hungryFirst} onChange={e=>setHungryFirst(e.target.checked)}/> 最饿优先</label>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:[...(stateData.animals||[])].sort((a,b)=>hungryFirst?a.satiety-b.satiety:0).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><span className="animal-avatar" style={{background:`hsl(${a.id*47%360} 45% 45%)`}}>{a.name.slice(0,1)}{(a.thumbUrl||a.imageUrl)&&<img src={a.thumbUrl || a.imageUrl} alt={a.name} onError={e=>{e.currentTarget.style.display='none'}}/>}</span><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}{!pending&&<span className="mini-stats"><label>饱食 <meter min="0" max="100" low={35} value={a.satiety}/></label><label>心情 <meter min="0" max="100" low={35} value={(a as any).mood ?? a.affection}/></label>{a.satiety<35&&<em>饿了</em>}</span>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}{mayRelease(a)&&<ReleaseButton animal={a} onRelease={requestRelease}/>}</div>})}</>}</section>}
 
       {view === 'graph' && <RelationshipGraph removedIds={farewellIds} focusId={graphFocus} onAnimal={setPanelId}/>}
 
@@ -697,14 +709,14 @@ export default function App() {
           <h2>画一个新朋友</h2>
           <div className="stepper"><span className={drawStep==='draw'?'active':'done'}>① 画画</span><span className={drawStep==='info'?'active':''}>② 起名选种</span><span>③ 入园</span></div>
           <p className="hint">园长会从你的画里认识它的性格。</p>
-          {drawStep === 'draw' && <DrawPad onNotice={showToast} onDone={(d) => { setImageData(d); setDrawStep('info') }} />}
+          <div hidden={drawStep !== 'draw'}><DrawPad key={drawingKey} draft={drawDraft} onDraftChange={setDrawDraft} onNotice={showToast} onDone={(d) => { setImageData(d); setDrawStep('info') }} /></div>
           {drawStep === 'info' && <div className="info-form">
-            <img src={imageData} alt="你的画" className="preview" />
+            <aside className="drawing-preview"><img src={imageData} alt="你的画" className="preview"/><p>地图里约这么大</p><img src={imageData} alt="地图尺寸参照" width="48" height="48"/><p>入园后它会探索、交朋友；你可以随时来照顾它。</p></aside>
             <label>给它起个名字
-              <span className="name-row"><input value={petName} disabled={randomPetName} onChange={(e) => setPetName(e.target.value)} placeholder="例如：唧唧" maxLength={20}/><button className={randomPetName?'btn active':'btn'} onClick={()=>{setRandomPetName(!randomPetName);if(!randomPetName)setPetName('')}}>🎲 随机名字</button></span>
+              <span className="name-row"><input value={petName} onChange={(e) => setPetName(e.target.value)} placeholder="例如：唧唧" maxLength={20}/><button className={randomPetName?'btn active':'btn'} onClick={()=>{const names=['圆圆','小柚','团团','阿栗','绒绒','星星','豆包','小溪'];setPetName(names[Math.floor(Math.random()*names.length)]);setRandomPetName(false)}}>🎲 随机名字</button></span>
             </label>
             <div className="species-picker" role="group" aria-label="选择物种">
-              <h3>按栖息地选种</h3>
+              <h3>按栖息地选种</h3><small>彩色圆点代表物种所属栖息地</small>
               {HABITATS.map(h=><div className="species-group" key={h}><b>{h}</b><div className="species-grid">{speciesCatalog.predefined.filter(s=>s.habitat===h).map(s=><button type="button" key={s.id} className={`species-chip ${speciesMode==='preset'&&speciesKey===s.id?'on':''}`} onClick={()=>{setSpeciesMode('preset');setSpeciesKey(s.id);setCustomSpeciesName('')}}><i style={{background:s.color}}/>{s.label}</button>)}</div></div>)}
               {speciesCatalog.custom.length>0&&<><h3>大家发明的物种</h3><div className="species-grid custom-species-grid">{speciesCatalog.custom.map(s=><button type="button" key={s.id} className={`species-chip ${speciesMode==='custom'&&customSpeciesName===s.label&&speciesKey===s.id?'on':''}`} onClick={()=>{setSpeciesMode('custom');setSpeciesKey(s.id);setCustomSpeciesName(s.label)}}>{s.label}<small>×{s.usageCount}</small></button>)}</div></>}
               <label>自己发明一个<input maxLength={12} value={customSpeciesName} placeholder="最多 12 个字" onChange={e=>{setCustomSpeciesName(e.target.value);setSpeciesMode(e.target.value.trim()?'custom':'');setSpeciesKey('')}}/></label>
@@ -725,19 +737,19 @@ export default function App() {
         <>
           {!stateData&&animals.length===0?<section className="zoo-map-panel map-loading"><div className="loading-skeleton"><span/>正在打开动物园…</div></section>:<section className="zoo-map-panel">
             <div className="map-heading">
-              <div><h2>动物园大地图</h2><p>六个栖息地连成一片，点采集点拿食物，点动物看档案。</p></div>
+              <div><h2>动物园大地图</h2><p>12 个区域 · 6 个栖息地，点采集点拿食物，点动物看档案。</p></div>
               <span className="map-inventory">🎒 背包 {inventoryTotal}</span>
             </div>
             <ZooMap animals={animals} sources={stateData?.sources || {}} mapSources={MAP_SOURCES} sourcePositions={SOURCE_POSITIONS}
-              positions={posRef} phase={phase} time={zooTime.time} flashHabitat={flashHabitat} flash={flash} birthId={birthId}
+              positions={posRef} phase={phase} time={zooTime.time} phaseLabel={zooTime.label} flashHabitat={flashHabitat} flash={flash} birthId={birthId}
               controlled={controlled} speech={speech} intents={intents} frameFor={frameFor} onAnimal={onAnimalClick} onCollect={collect}
               habitatRef={(name,node)=>{habitatRefs.current[name]=node}} feedStation={<aside className="feed-station" aria-label="饲料站">
                 <img src={scene('decor-feed-station.png')} alt=""/><strong>饲料站</strong><div>{FEED_STATION_SOURCES.map(source=>{const stock=stateData?.sources?.[source.id]?.stock??0;return <button key={source.id} className={stock<1?'empty-source':''} onClick={()=>collect(source)}>{source.emoji}<b>×{stock}</b></button>})}</div>
               </aside>}/>
             <p className="hint map-help">点动物看档案；点食物采集点直接放进背包。{controlled ? ' 正在手动控制动物：WASD/方向键移动，空格跳。' : ''}</p>
           </section>}
-          <div className="below-map"><div className="broadcast"><img src="/scenes/keeper-portrait.webp" alt="园长"/><span>{broadcast}</span></div>{recentArtists.length>0&&<div className="artists">最近来过的画师：{recentArtists.join('、')}</div>}</div>
-          {customSpecies.length > 0 && <section className="panel custom-summary"><h2>自创种类（{customSpecies.length}）</h2>{customSpecies.map((c) => <div key={c.id} className="task"><span>✨ {c.label}（{c.kind === 'plant' ? '植物' : '动物'} · 住{c.habitat}）</span><span>{c.description}</span></div>)}</section>}
+          <div className="below-map">{panelId===null&&<div className="broadcast"><img src="/scenes/keeper-portrait.webp" alt="园长"/><span>{broadcast}</span></div>}{recentArtists.length>0&&<div className="artists">最近来过的画师：{recentArtists.join('、')}</div>}</div>
+          {customSpecies.length > 0 && <section className="panel custom-summary"><h2>自创种类（{customSpecies.length}）</h2>{customSpecies.map((c) => <div key={c.id} className="task"><span>✨ {c.label}（{c.kind === 'plant' ? '植物' : '动物'}{c.habitat?` · 住${c.habitat}`:''}）</span><span>{c.description}</span></div>)}</section>}
         </>
       )}
 

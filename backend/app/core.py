@@ -185,6 +185,7 @@ ENVIRONMENT_RULES = {
     "bad_weather": ({"mood": -12, "energy": -8, "vigilance": 15}, {"attrs": {"defense": .1}, "traits": {"boldness": -.1}}),
     "sleep": ({"energy": 25, "vigilance": -15, "satiety": -5}, {}),
     "pet": ({"mood": 8, "vigilance": -8}, {}),
+    "soothe": ({"mood": 8, "vigilance": -16}, {}),
     "call": ({"mood": 3, "vigilance": 3}, {}),
 }
 

@@ -13,7 +13,7 @@ function generatedWorldAssets(): Plugin {
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = (req.url || '').split('?')[0]
-        if (!/^\/(world-v2|atlases-v2)\/[a-zA-Z0-9.-]+$/.test(path)) return next()
+        if (!/^\/(world-v[23]|atlases-v[23])\/[a-zA-Z0-9.-]+$/.test(path)) return next()
         const file = resolve(root, '.' + path)
         if (!existsSync(file) || !statSync(file).isFile()) { res.statusCode = 404; res.end(); return }
         res.setHeader('Content-Type', file.endsWith('.json') ? 'application/json' : file.endsWith('.webp') ? 'image/webp' : 'image/png')
@@ -22,7 +22,7 @@ function generatedWorldAssets(): Plugin {
       })
     },
     closeBundle() {
-      for (const directory of ['world-v2', 'atlases-v2']) {
+      for (const directory of ['world-v2', 'atlases-v2', 'world-v3', 'atlases-v3']) {
         cpSync(resolve(root, directory), resolve(outDir, directory), { recursive: true })
       }
     },

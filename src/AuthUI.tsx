@@ -1,3 +1,5 @@
+import './InteractionFixes.css'
+import './AuthTrust.css'
 import type { Animal } from './data'
 import { ReleaseButton } from './ReleaseAnimal'
 import { useEffect, useState } from 'react'
@@ -6,14 +8,18 @@ import { acceptAuth, adminApi, authApi, clearTokens, type AuthResult, type OAuth
 const errorText = (e: unknown) => e instanceof Error ? e.message : '操作失败，请稍后再试'
 type AuthStatus = 'checking' | 'authenticated' | 'anonymous'
 
+export function HeaderAuthSkeleton() {
+  return <div className="account-menu auth-checking" role="status" aria-label="正在确认登录状态" aria-busy="true"><div className="account-trigger auth-skeleton" aria-hidden="true"><span className="auth-skeleton-avatar"/><b className="auth-skeleton-name"/></div></div>
+}
+
 function LoadingAuth({ label = '正在确认登录状态…' }: { label?: string }) {
   return <section className="panel auth-page auth-loading" role="status"><span className="loading-dot"/><p>{label}</p></section>
 }
 
 function CodeButton({ email, onError }: { email: string; onError: (s: string) => void }) {
-  const [left, setLeft] = useState(0)
+  const [left, setLeft] = useState(0), [sending, setSending] = useState(false)
   useEffect(() => { if (!left) return; const t = setTimeout(() => setLeft(x => x - 1), 1000); return () => clearTimeout(t) }, [left])
-  return <button className="btn" disabled={!email || left > 0} onClick={async () => { try { await authApi.sendCode(email); setLeft(60) } catch (e) { onError(errorText(e)) } }}>{left ? `${left} 秒后重发` : '发送验证码'}</button>
+  return <button className="btn" disabled={!email || left > 0 || sending} onClick={async () => { setSending(true); try { await authApi.sendCode(email); setLeft(60); window.dispatchEvent(new CustomEvent('zoo-toast', { detail: '验证码已发送，请查收邮箱' })) } catch (e) { onError(errorText(e)) } finally { setSending(false) } }}>{sending ? '发送中…' : left ? `${left} 秒后重发` : '发送验证码'}</button>
 }
 
 export function LoginModal({ onClose, onSuccess, message }: { onClose: () => void; onSuccess: (u: User) => void; message?: string }) {
@@ -35,15 +41,38 @@ export function OAuthCallback({ provider, onSuccess }: { provider: string; onSuc
   return <section className="panel auth-page auth-loading" role="status"><span className="loading-dot"/><h2>正在完成 {provider === 'github' ? 'GitHub' : 'Google'} 登录…</h2>{error && <><p className="err">{error}</p><a href="/">返回首页</a></>}</section>
 }
 
+function PasswordField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const [visible, setVisible] = useState(false)
+  return <label>{label}<span className="inline-field"><input aria-label={label} type={visible ? 'text' : 'password'} autoComplete={label === '原密码' ? 'current-password' : 'new-password'} value={value} onChange={e => onChange(e.target.value)}/><button type="button" className="btn small" aria-label={`${visible ? '隐藏' : '显示'}${label}`} aria-pressed={visible} onClick={() => setVisible(!visible)}>{visible ? '隐藏' : '显示'}</button></span></label>
+}
 export function ProfilePage({ user, authStatus, onUser, onAnimal, animals, onRelease, canRelease }: { animals: Animal[]; onRelease: (a: Animal) => void; canRelease: (a: Animal) => boolean; user: User | null; authStatus: AuthStatus; onUser: (u: User) => void; onAnimal: (id: number) => void }) {
-  const [me, setMe] = useState<User | null>(user), [linked, setLinked] = useState<any[]>([]), [nick, setNick] = useState(user?.nickname || ''), [old, setOld] = useState(''), [password, setPassword] = useState(''), [code, setCode] = useState(''), [error, setError] = useState(''), [message, setMessage] = useState(''), [loading, setLoading] = useState(Boolean(user))
-  const load = () => { setLoading(true); return Promise.all([authApi.me(), authApi.linked()]).then(([u, l]) => { setMe(u); setNick(u.nickname); setLinked(l) }).catch(e => setError(errorText(e))).finally(() => setLoading(false)) }
-  useEffect(() => { if (authStatus === 'authenticated') load() }, [authStatus])
+  const [me, setMe] = useState<User | null>(user), [linked, setLinked] = useState<any[]>([]), [nick, setNick] = useState(user?.nickname || ''), [old, setOld] = useState(''), [password, setPassword] = useState(''), [code, setCode] = useState(''), [loading, setLoading] = useState(Boolean(user))
+  const [feedback, setFeedback] = useState<Record<string, { text: string; ok: boolean }>>({}), [busy, setBusy] = useState<Record<string, boolean>>({}), [hungryFirst, setHungryFirst] = useState(false)
+  const report = (key: string, text: string, ok: boolean) => { setFeedback(f => ({ ...f, [key]: { text, ok } })); window.dispatchEvent(new CustomEvent('zoo-toast', { detail: text })) }
+  const run = async (key: string, task: () => Promise<unknown>, message: string) => { setBusy(b => ({ ...b, [key]: true })); setFeedback(f => { const next = { ...f }; delete next[key]; return next }); try { await task(); report(key, message, true) } catch (e) { report(key, errorText(e), false) } finally { setBusy(b => ({ ...b, [key]: false })) } }
+  const status = (key: string) => feedback[key] && <p className={feedback[key].ok ? 'ok' : 'err'} role="status">{feedback[key].text}</p>
+  const load = () => Promise.all([authApi.me(), authApi.linked()]).then(([u, l]) => { setMe(u); setNick(u.nickname); setLinked(l) })
+  useEffect(() => { setMe(user); if (authStatus === 'authenticated') { setLoading(true); load().catch(e => report('load', errorText(e), false)).finally(() => setLoading(false)) } }, [authStatus, user?.id])
   if (authStatus === 'checking' || (authStatus === 'authenticated' && loading && !me)) return <LoadingAuth/>
-  if (!me) return <section className="panel"><h2>个人信息</h2><p>{error || '请先登录。'}</p></section>
-  const providers = ['github', 'google']
-  const link = async (p: string) => { try { const { url } = await authApi.authorize(p, 'link'); location.href = url } catch (e) { setError(errorText(e)) } }
-  return <section className="panel profile-page">{me.must_change_password && <div className="warning-card"><b>请修改初始密码</b><p>为了账号安全，请立即设置新密码。</p></div>}<h2>个人信息</h2><label>昵称<input value={nick} onChange={e => setNick(e.target.value)}/></label><label>邮箱<input value={me.email} readOnly/></label><button className="btn primary" onClick={() => authApi.profile(nick).then(u => { setMe(u); onUser(u); setMessage('昵称已保存') }).catch(e => setError(errorText(e)))}>保存</button><h3>账号绑定</h3>{providers.map(p => { const item = linked.find(x => x.provider === p); return <div className="setting-row" key={p}><span>{p === 'github' ? 'GitHub' : 'Google'} {item?.provider_email && `(${item.provider_email})`}</span>{item ? <button className="btn small" onClick={() => authApi.unlink(p).then(load).catch(e => setError(errorText(e)))}>解绑</button> : <button className="btn small" onClick={() => link(p)}>绑定</button>}</div> })}<h3>{me.has_password ? '修改密码' : '设置密码'}</h3>{me.has_password && <label>原密码<input type="password" value={old} onChange={e => setOld(e.target.value)}/></label>}<label>新密码<input type="password" value={password} onChange={e => setPassword(e.target.value)}/></label><button className="btn" onClick={() => authApi.changePassword(old, password).then(() => setMessage('密码已更新')).catch(e => setError(errorText(e)))}>{me.has_password ? '修改密码' : '设置密码'}</button><h3>验证码重置密码</h3><label>验证码<span className="inline-field"><input name="code" autoComplete="one-time-code" inputMode="numeric" value={code} onChange={e => setCode(e.target.value)} maxLength={6}/><CodeButton email={me.email} onError={setError}/></span></label><button className="btn" onClick={() => authApi.resetPassword(me.email, code, password).then(() => setMessage('密码已重置')).catch(e => setError(errorText(e)))}>重置为上方新密码</button><h3>我的动物</h3>{animals.length ? animals.map(a => <div className={`my-animal ${a.birthStatus !== 'born' ? 'pending-animal' : ''}`} key={a.id} onClick={() => a.birthStatus === 'born' && onAnimal(a.id)}>{a.imageUrl && <img src={a.imageUrl}/>}<span><b>{a.name}</b><small>{a.birthStatus !== 'born' ? `出生中… 分析 ${(a as any).birth?.analysis || 'pending'} · 动作图 ${(a as any).birth?.frames || 'pending'} · 伙伴 ${(a as any).birth?.relationships || 'pending'}` : a.speciesLabel}</small></span><button className="btn small" disabled={a.birthStatus !== 'born'} onClick={e=>{e.stopPropagation();onAnimal(a.id)}}>打开面板</button>{canRelease(a)&&<ReleaseButton animal={a} onRelease={onRelease}/>}</div>) : <p>还没有保存的动物。</p>}{message && <p className="ok">{message}</p>}{error && <p className="err">{error}</p>}</section>
+  if (authStatus !== 'authenticated' || !me) return <section className="panel"><h2>个人信息</h2><p>请先登录。</p></section>
+  const passwordValid = password.length >= 8 && password.length <= 128, nickValid = nick.trim().length > 0 && nick.trim().length <= 80
+  const expire = () => { clearTokens(); window.dispatchEvent(new CustomEvent('zoo-auth-expired', { detail: '密码已更新，请重新登录' })) }
+  const passwordBusy = busy.password || busy.reset
+  const sorted = hungryFirst ? [...animals].sort((a, b) => a.satiety - b.satiety) : animals
+  return <section className="panel profile-page">{me.must_change_password && <div className="warning-card"><b>请修改初始密码</b><p>为了账号安全，请立即设置新密码。</p></div>}<h2>个人信息</h2>{status('load')}
+    <label>昵称<input value={nick} maxLength={80} onChange={e => setNick(e.target.value)}/></label><label>邮箱<input value={me.email} readOnly/></label>
+    <button className="btn primary" disabled={busy.nick || !nickValid} onClick={() => run('nick', async () => { const u = await authApi.profile(nick.trim()); setMe(u); onUser(u) }, '昵称已保存')}>{busy.nick ? '保存中…' : '保存'}</button>{!nickValid && <small className="err">昵称须为 1 到 80 个字符</small>}{status('nick')}
+    <h3>账号绑定</h3>{['github', 'google'].map(p => { const item = linked.find(x => x.provider === p); return <div key={p}><div className="setting-row"><span>{p === 'github' ? 'GitHub' : 'Google'} {item?.provider_email && `(${item.provider_email})`}</span><button className="btn small" disabled={busy[p]} onClick={() => run(p, async () => { if (item) { await authApi.unlink(p); await load() } else { const { url } = await authApi.authorize(p, 'link'); location.href = url } }, item ? '已解绑' : '正在前往授权页面')}>{busy[p] ? '处理中…' : item ? '解绑' : '绑定'}</button></div>{status(p)}</div> })}
+    <h3>{me.has_password ? '修改密码' : '设置密码'}</h3>{me.has_password && <PasswordField label="原密码" value={old} onChange={setOld}/>}<PasswordField label="新密码" value={password} onChange={setPassword}/>
+    {!passwordValid && <small className="err">新密码须为 8 到 128 个字符</small>}{me.has_password && !old && <small className="err">请输入原密码；忘记密码可使用下方验证码重置</small>}
+    <button className="btn" disabled={passwordBusy || !passwordValid || (me.has_password && !old)} onClick={() => run('password', async () => { await authApi.changePassword(old, password); expire() }, '密码已更新，请重新登录')}>{busy.password ? '更新中…' : me.has_password ? '修改密码' : '设置密码'}</button>{status('password')}
+    <h3>验证码重置密码</h3><label>验证码<span className="inline-field"><input name="code" autoComplete="one-time-code" inputMode="numeric" value={code} onChange={e => setCode(e.target.value)} maxLength={6}/><CodeButton email={me.email} onError={text => report('reset', text, false)}/></span></label>
+    {(!/^\d{6}$/.test(code) || !passwordValid) && <small className="err">请输入 6 位验证码，并在上方填写 8–128 位新密码</small>}
+    <button className="btn" disabled={passwordBusy || !/^\d{6}$/.test(code) || !passwordValid} onClick={() => run('reset', async () => { await authApi.resetPassword(me.email, code, password); expire() }, '密码已更新，请重新登录')}>{busy.reset ? '重置中…' : '重置为上方新密码'}</button>{status('reset')}
+    <h3>我的动物</h3><label className="hungry-sort"><input type="checkbox" checked={hungryFirst} onChange={e => setHungryFirst(e.target.checked)}/>最饿优先</label>
+    {sorted.length ? sorted.map(a => { const mood = (a as Animal & { mood?: number }).mood; return <div className={`my-animal ${a.birthStatus !== 'born' ? 'pending-animal' : ''}`} key={a.id}>
+      <button className="my-animal-open" disabled={a.birthStatus !== 'born'} onClick={() => onAnimal(a.id)}>{a.imageUrl ? <img src={a.imageUrl} alt=""/> : <span className="animal-initial" style={{ background: `hsl(${a.id * 67 % 360} 50% 36%)` }}>{a.name.slice(0, 1)}</span>}<span><b>{a.name}</b><small>{a.birthStatus !== 'born' ? '出生中…' : a.speciesLabel}</small><span className="mini-status">饱食 <meter min="0" max="100" low={35} optimum={100} value={a.satiety}/>{a.satiety < 35 && <em>饥饿</em>}</span><span className="mini-status">心情 {mood == null ? <small>暂无状态</small> : <meter min="0" max="100" low={35} optimum={100} value={mood}/>}</span></span><span>打开面板</span></button>{canRelease(a) && <ReleaseButton animal={a} onRelease={onRelease}/>}</div> }) : <p>还没有保存的动物。</p>}
+  </section>
 }
 
 export function AdminLogin({ user, authStatus, onNavigate, onSuccess }: { user: User | null; authStatus: AuthStatus; onNavigate: () => void; onSuccess: (u: User) => void }) {

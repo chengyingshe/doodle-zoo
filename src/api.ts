@@ -88,11 +88,11 @@ export const authApi = {
   adminLogin: (username:string,password:string) => apiFetch<AuthResult>('/api/v1/auth/admin-login',{method:'POST',body:JSON.stringify({username,password})}),
 }
 export function acceptAuth(result:AuthResult){ setTokens(result.access_token,result.refresh_token); return result.user }
-let snapshotPromise:Promise<{animals:Record<string,any>}>|undefined
+let snapshotPromise:Promise<{animals:Record<string,any>;gameTime?:{day:string;hhmm:string;phase:string}}>|undefined
 let snapshotAt=0
 let snapshotPending=false
 function sharedWorldSnapshot(){
-  if(!snapshotPromise||(!snapshotPending&&Date.now()-snapshotAt>1000)){snapshotPending=true;snapshotPromise=loadManifest().then(()=>apiFetch<{animals:Record<string,any>}>('/api/world/snapshot',{signal:AbortSignal.timeout(15000)})).catch(e=>{snapshotPromise=undefined;throw e}).finally(()=>{snapshotPending=false;snapshotAt=Date.now()})}
+  if(!snapshotPromise||(!snapshotPending&&Date.now()-snapshotAt>1000)){snapshotPending=true;snapshotPromise=loadManifest().then(()=>apiFetch<{animals:Record<string,any>;gameTime?:{day:string;hhmm:string;phase:string}}>('/api/world/snapshot',{signal:AbortSignal.timeout(15000)})).catch(e=>{snapshotPromise=undefined;throw e}).finally(()=>{snapshotPending=false;snapshotAt=Date.now()})}
   return snapshotPromise
 }
 export const api = {

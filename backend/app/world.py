@@ -21,6 +21,12 @@ def animal_sector(animal: dict[str, Any] | None) -> str:
     animal = animal or {}
     return HABITAT_SECTOR.get(str(animal.get("habitat", "")), str(animal.get("sector", "")))
 
+def safe_destination(tile: Iterable[float]) -> bool:
+    x, y = tile
+    world = world_map()
+    return 2 <= x < world["width"] - 2 and 2 <= y < world["height"] - 2
+
+
 def is_walkable(x: int, y: int, animal: dict[str, Any] | None = None) -> bool:
     world = world_map()
     if not (0 <= x < world["width"] and 0 <= y < world["height"]): return False
@@ -49,7 +55,7 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
     """Return four-direction A* route excluding start and including reached goal."""
     origin = nearest_walkable(start, animal)
     goals = {tuple(map(int,g)) for g in goal_tiles if len(g) >= 2}
-    goals = {g for g in goals if is_walkable(*g,animal)}
+    goals = {g for g in goals if safe_destination(g) and is_walkable(*g,animal)}
     if origin is None or not goals: return []
     if origin in goals: return []
     def h(p): return min(abs(p[0]-g[0])+abs(p[1]-g[1]) for g in goals)
@@ -70,7 +76,7 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
     result.reverse(); return result
 
 def random_tile_in_arena(sector: str, arena: str, animal: dict[str, Any] | None = None, rng: random.Random | None = None) -> list[int] | None:
-    choices=[t for t in tiles_of_address(f"{sector}:{arena}") if is_walkable(t[0],t[1],animal)]
+    choices=[t for t in tiles_of_address(f"{sector}:{arena}") if safe_destination(t) and is_walkable(t[0],t[1],animal)]
     return list((rng or random).choice(choices)) if choices else None
 
 def movement_position(tile: Iterable[float], path: list[list[int]], started_at_ms: float, speed: float, now_ms: float | None = None) -> tuple[list[float], int]:
@@ -113,7 +119,7 @@ def start_path(state: dict[str, Any], goals: Iterable[Iterable[int]], animal: di
 
 def spawn_state(animal: dict[str, Any], rng: random.Random | None = None) -> dict[str, Any]:
     sector=animal_sector(animal) or "forest"
-    tile=random_tile_in_arena(sector,"rest",animal,rng) or [1,1]
+    tile=random_tile_in_arena(sector,"rest",animal,rng) or list(nearest_walkable([2,2], animal) or [2,2])
     return {"worldVersion": world_map()["version"], "tile":tile,"path":[],"pathStartedAt":int(time.time()*1000),"speed":2.5,"facing":"right","pos":[float(tile[0]),float(tile[1])]}
 
 

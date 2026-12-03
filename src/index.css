@@ -304,5 +304,14 @@ html[data-theme="dark"] .intent-bubble.interaction{background:#42222d;border-col
 .release-dialog button:focus-visible, .release-button:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 .my-animal { flex-wrap: wrap; }
 
+/* v1.10: feedback remains above modal overlays and utilities stay dismissible. */
+.toast{z-index:1000;max-width:calc(100vw - 32px)}
+.utility-panel{position:relative}.popover-close{float:right;border:0;background:transparent;color:inherit;font-size:24px;padding:2px 10px;cursor:pointer}
+.task progress{display:block;width:160px;max-width:100%;height:8px;accent-color:var(--accent)}.current-user{background:var(--accent-bg);border-left:3px solid var(--accent)}
+.animal-avatar{position:relative;display:inline-flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:50%;color:white;font-size:24px;overflow:hidden;flex-shrink:0}.animal-avatar img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.mini-stats{display:flex;gap:8px;flex-wrap:wrap;font-size:11px}.mini-stats label{display:flex;gap:4px;align-items:center}.mini-stats meter{width:65px}.mini-stats em{color:var(--danger)}.my-animal .release-control{margin-left:auto;padding-left:20px}
+.drawing-preview{float:right;width:min(40%,320px);text-align:center;margin:0 0 16px 24px}.drawing-preview .preview{width:100%;height:auto;max-height:320px;object-fit:contain}.birth-flow [hidden]{display:none!important}
+.auth-checking{display:inline-block;min-width:85px;background:var(--accent-bg);border-radius:8px;color:var(--muted)}
+@media(max-width:480px){.drawing-preview{float:none;width:100%;margin:0 0 16px}.drawing-preview .preview{max-height:240px}.utility-nav{display:flex;order:5;width:100%;justify-content:center}.brand-row{flex-wrap:wrap}.my-animal .release-control{padding:12px 0}.mini-stats{max-width:220px}}
 /* Streaming status stays screen-space and never blocks map interaction. */
 .map-stream-progress{position:absolute;z-index:100;left:12px;top:12px;max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:8px 12px;border:1px solid #fff7d688;border-radius:10px;background:#243b2ee8;color:#fff7d6;font-size:12px;pointer-events:none;box-shadow:0 2px 8px #0004}.map-stream-progress progress{width:110px;height:7px;accent-color:#a7d978}.map-stream-progress button{pointer-events:auto;padding:3px 9px;border-radius:6px;border:1px solid #fff7d6;background:#fff7d6;color:#243b2e}

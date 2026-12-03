@@ -32,7 +32,7 @@ def test_water_rules():
 
 def test_expanded_world_routes_and_sources():
     world=world_map()
-    assert (world["width"],world["height"],world["version"]) == (240,160,2)
+    assert (world["width"],world["height"],world["version"]) == (240,160,3)
     sources=[o for o in world["objects"].values() if o.get("sourceId")]
     assert len(sources)==21 and all(o["interactTiles"] for o in sources)
     routes=[("grassland:rest","oasis:drink",{"habitat":"草原"}),
@@ -44,10 +44,12 @@ def test_expanded_world_routes_and_sources():
 
 
 def test_world_version_migration_preserves_needs():
-    state={"worldVersion":1,"tile":[999,999],"path":[[3,3]],"state":{"satiety":12,"energy":44}}
-    assert migrate_snapshot_state(state,{"habitat":"林地"})
-    assert state["worldVersion"]==2 and state["path"]==[] and state["state"]=={"satiety":12,"energy":44}
-    assert state["tile"] in tiles_of_address("forest:rest")
+    for previous_version in (1, 2):
+        state={"worldVersion":previous_version,"tile":[999,999],"path":[[3,3]],"state":{"satiety":12,"energy":44}}
+        assert migrate_snapshot_state(state,{"habitat":"林地"})
+        assert state["worldVersion"]==3 and state["path"]==[] and state["state"]=={"satiety":12,"energy":44}
+        assert state["tile"] in tiles_of_address("forest:rest")
+        assert not migrate_snapshot_state(state,{"habitat":"林地"})
 
 
 def test_fix2_bamboo_placement_and_landmark_labels():

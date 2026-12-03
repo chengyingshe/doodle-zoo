@@ -16,6 +16,7 @@ export function ReleaseButton({ animal, onRelease, disabled = false }: { animal:
 export function ReleaseDialog({ animal, guest, busy, error, onCancel, onConfirm }: { animal: Animal; guest: boolean; busy: boolean; error: string; onCancel: () => void; onConfirm: () => void }) {
   const dialog = useRef<HTMLDivElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
+  useEffect(() => { if (error) window.dispatchEvent(new CustomEvent('zoo-toast', { detail: error })) }, [error])
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null
     cancel.current?.focus()

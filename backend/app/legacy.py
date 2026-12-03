@@ -123,7 +123,7 @@ def _camel_animal(
     )
     result["isMine"] = bool(
         (user_id and data.get("owner_user_id") == user_id)
-        or (unclaimed_device_guest and same_guest_session and not data.get("guest_released"))
+        or (not user_id and unclaimed_device_guest and same_guest_session and not data.get("guest_released"))
     )
     result["claimable"] = bool(not user_id and unclaimed_device_guest and not result["isMine"])
     return result
@@ -178,7 +178,9 @@ async def _user_state(conn: asyncpg.Connection, user_id: int, *, lock: bool = Fa
 
 
 async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=None, guest_session_id: str | None = None, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
-    dev = await _user_state(conn, user["id"]) if user else await _device(conn, device_id or "guest")
+    dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, device_id or "guest", lock=True)
+    new_achievements = await refresh_achievements(conn, dev, user, device_id)
+    task_list = await available_tasks(conn, device_id, user, guest_session_id)
     tasks = dev["tasks"] or {"feed": 0, "rate": 0, "soothe": 0}
     claimed = dev.get("tasks_claimed") or []
     source_rows = await conn.fetch("SELECT id,stock,updated_at FROM sources")
@@ -193,8 +195,9 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
     return {
         "guestCreated": bool(not user and dev.get("guest_created")),
         "apples": (dev["inventory"] or {}).get("apple", 0), "inventory": dev["inventory"] or {},
-        "tasks": [{**task, "progress": tasks.get(task["id"], 0), "claimed": task["id"] in claimed} for task in TASKS],
-        "achievements": dev["achievements"] or [], "newAchievements": [],
+        "tasks": [{**task, "progress": tasks.get(task["id"], 0), "claimed": task["id"] in claimed} for task in task_list],
+        "achievements": dev["achievements"] or [], "newAchievements": new_achievements,
+        "achievementProgress": dev["achievementProgress"],
         "trees": {r["id"]: {"apples": r["apples"]} for r in tree_rows},
         "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in source_rows},
         "foodSources": FOOD_SOURCES, "keeperPoints": dev["keeper_points"],
@@ -213,24 +216,36 @@ async def _state_payload(conn: asyncpg.Connection, device_id: str | None, user=N
 
 
 @router.get("/listAnimals")
-async def list_animals(request: Request, deviceId: str | None = None) -> dict[str, Any]:
+async def list_animals(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)) -> dict[str, Any]:
     await refresh_thumbnails()
     snapshot = await request.app.state.harness.get_snapshot()
     async with request.app.state.pool.acquire() as conn:
-        animals = [_camel_animal(r, deviceId) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY created_at DESC")]
+        animals = [_camel_animal(r, deviceId, user["id"] if user else None) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY created_at DESC")]
         for animal in animals:
             state = snapshot.get(str(animal["id"]), {}).get("state", {})
             for field in ("satiety", "energy", "mood"):
                 if field in state:
                     animal[field] = state[field]
         species_rows = await conn.fetch("SELECT * FROM custom_species WHERE is_disabled=false ORDER BY usage_count DESC,created_at DESC LIMIT 60")
-        board_rows = await conn.fetch("SELECT nickname,points FROM keeper_board WHERE week=$1 ORDER BY points DESC LIMIT 10", _week_key())
+        board_rows = await conn.fetch("""SELECT * FROM (
+            SELECT 'user:' || u.id::text identity,u.nickname,u.keeper_points points,
+                   (u.id=$1) AS "isMe" FROM users u WHERE EXISTS
+                (SELECT 1 FROM animals a WHERE a.owner_user_id=u.id AND a.birth_status='born')
+            UNION ALL
+            SELECT 'device:' || d.device_id identity,
+                COALESCE((SELECT NULLIF(a.artist_name,'') FROM animals a WHERE a.device_id=d.device_id
+                    AND a.owner_user_id IS NULL AND a.birth_status='born' ORDER BY a.created_at DESC LIMIT 1),'一位游客') nickname,
+                d.keeper_points points,($1::bigint IS NULL AND d.device_id=$2) AS "isMe"
+            FROM devices d WHERE EXISTS (SELECT 1 FROM animals a WHERE a.device_id=d.device_id
+                AND a.owner_user_id IS NULL AND a.birth_status='born')
+            ) board ORDER BY points DESC,identity LIMIT 10""", user["id"] if user else None, deviceId)
     custom_species = [{
         "id": r["id"], "label": r["label"], "usageCount": r["usage_count"],
         "createdBy": r["created_by_device"], "createdAt": r["created_at"],
+        "kind": r.get("kind") or "", "habitat": r.get("habitat") or "", "description": r.get("description") or "",
     } for r in species_rows]
     recent = list(dict.fromkeys(a.get("artistName") for a in animals if a.get("artistName")))[:8]
-    popular = sorted((a for a in animals if a["ratingCount"] >= 3 and a["ratingAvg"] is not None), key=lambda a: a["ratingAvg"], reverse=True)[:10]
+    popular = sorted((a for a in animals if a["ratingAvg"] is not None), key=lambda a: a["ratingAvg"], reverse=True)[:10]
     return {"animals": animals, "customSpecies": custom_species, "recentArtists": recent,
             "keeperBoard": [dict(r) for r in board_rows], "popular": popular}
 
@@ -260,11 +275,12 @@ async def legacy_state_post(request: Request, body: dict[str, Any] = Body(...), 
     device_id, claim = body.get("deviceId"), body.get("claimTask")
     if not user and not device_id:
         raise HTTPException(400, "需要 deviceId")
-    task = next((t for t in TASKS if t["id"] == claim), None)
-    if not task:
-        raise HTTPException(400, "未知的任务")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, str(device_id), lock=True)
+        task_list = await available_tasks(conn, device_id, user, body.get("guestSessionId"))
+        # A completed rate task remains claimable after its last eligible animal was rated.
+        task = next((t for t in task_list + TASKS if t["id"] == claim), None)
+        if not task: raise HTTPException(400, "未知的任务")
         progress = (dev["tasks"] or {}).get(task["id"], 0)
         claimed = list(dev["tasks_claimed"] or [])
         if task["id"] in claimed:
@@ -275,6 +291,9 @@ async def legacy_state_post(request: Request, body: dict[str, Any] = Body(...), 
         for food in ("apple", "grass", "seed"):
             inventory[food] = inventory.get(food, 0) + 1
         claimed.append(task["id"])
+        # Rating and its fallback occupy one reward slot, even if availability changes.
+        if task["id"] in {"rate", "pet"}:
+            claimed = sorted(set(claimed) | {"rate", "pet"})
         if user:
             await conn.execute("UPDATE users SET inventory=$2,tasks_claimed=$3,updated_at=now() WHERE id=$1", user["id"], inventory, claimed)
         else:
@@ -288,16 +307,16 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
     if not animal_id or action not in {"feed", "play", "soothe"}:
         raise HTTPException(400, "action 须为 feed / play / soothe")
     device_id = str(body["deviceId"]) if body.get("deviceId") else None
-    nickname = str(body.get("nickname") or "")
     async with request.app.state.pool.acquire() as conn, conn.transaction():
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1 FOR UPDATE", int(animal_id))
         if not animal:
             raise HTTPException(404, "找不到这只动物")
+        nickname = visitor_name(user, dict(animal))
         dev = await _user_state(conn, user["id"], lock=True) if user else (await _device(conn, device_id, lock=True) if device_id else None)
         feed_effect: str | None = None
         feed_food = ""
         points = {"feed": 5, "play": 0, "soothe": 4}[action]
-        event_delta: dict[str, Any] = {"source": "visitor", "deviceId": device_id, "nickname": nickname}
+        event_delta: dict[str, Any] = {"source": "visitor", "deviceId": device_id, "nickname": nickname, "userId": user["id"] if user else None}
         if action == "feed":
             if not dev:
                 raise HTTPException(400, "喂食需要 deviceId")
@@ -307,6 +326,12 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
             inventory = dict(dev["inventory"] or {})
             if inventory.get(feed_food, 0) < 1:
                 raise HTTPException(409, f"{FOOD_LABEL[feed_food]}不够啦，先去采集")
+            before_state = (await request.app.state.harness.get_snapshot()).get(str(animal_id), {}).get("state", {})
+            before_satiety = before_state.get("satiety", animal["satiety"] or 0)
+            if before_satiety >= 100:
+                return {"animal": _camel_animal(animal, device_id, user["id"] if user else None),
+                        "state": before_state, "inventory": inventory, "apples": inventory.get("apple", 0),
+                        "feedEffect": "full", "feedFood": feed_food, "feedMessage": "它已经吃饱啦，晚点再来吧", "satietyGain": 0}
             inventory[feed_food] -= 1
             custom_foods = animal["custom_foods"]
             mains = custom_foods if custom_foods else (DIET_FOODS.get(animal["diet"], []) if animal["species"] == "custom" else DIETS.get(animal["species"], []))
@@ -320,7 +345,7 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
             else:
                 await conn.execute("UPDATE devices SET inventory=$2,feed_count=feed_count+1,tasks=$3,keeper_points=keeper_points+$4 WHERE device_id=$1", device_id, inventory, tasks, points)
             await conn.execute("UPDATE animals SET feed_count=feed_count+1 WHERE id=$1", int(animal_id))
-            event_delta.update({"foodId": feed_food, "feedEffect": feed_effect})
+            event_delta.update({"foodId": feed_food, "foodLabel": FOOD_LABEL[feed_food], "feedEffect": feed_effect})
         elif action == "play":
             if dev:
                 tasks = dict(dev["tasks"] or {}); tasks["play"] = tasks.get("play", 0) + 1
@@ -338,12 +363,15 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
         if dev and points:
             await _add_board(conn, nickname, points)
         event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,$1,$2,$3) RETURNING *", f"visitor_{action}", int(animal_id), event_delta)
+        if dev:
+            updated = await _user_state(conn, user["id"]) if user else await _device(conn, device_id)
+            await refresh_achievements(conn, updated, user, device_id)
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", int(animal_id))
         inventory = (await conn.fetchval("SELECT inventory FROM users WHERE id=$1", user["id"])) if user else ((await conn.fetchval("SELECT inventory FROM devices WHERE device_id=$1", device_id)) if device_id else None)
     payload = dict(event); payload["ts"] = payload["ts"].isoformat()
     await request.app.state.harness.publish(payload)
     from .main import settle_environment
-    settle_kind = f"feed_{feed_effect}" if action == "feed" else ("pet" if action == "soothe" else None)
+    settle_kind = f"feed_{feed_effect}" if action == "feed" else ("soothe" if action == "soothe" else None)
     if settle_kind:
         await settle_environment(int(animal_id), settle_kind, event["id"])
     result_animal = _camel_animal(animal, device_id, user["id"] if user else None)
@@ -351,7 +379,12 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
     for field in ("satiety", "energy", "mood"):
         if field in state:
             result_animal[field] = state[field]
+    gain = min(100-before_satiety, {"main": 30, "supplement": 15, "wrong": 5}[feed_effect]) if action == "feed" else 0
+    message = (f"吃得很香！饱食 +{gain:g}" if feed_effect == "main" else
+               f"尝了点零食，饱食 +{gain:g}" if feed_effect == "supplement" else
+               f"它不爱吃{FOOD_LABEL.get(feed_food, '这种食物')}，主食是{'、'.join(FOOD_LABEL.get(food, '专属食物') for food in mains) or '专属食物'}") if action == "feed" else None
     return {"animal": result_animal, "state": state, "inventory": inventory,
+            "feedMessage": message, "satietyGain": gain,
             "apples": inventory.get("apple", 0) if inventory else None, "leveledUp": False,
             "feedEffect": feed_effect, "feedFood": feed_food}
 
@@ -370,7 +403,7 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
         if not animal:
             raise HTTPException(404, "找不到这只动物")
         guest_session_id = str(body.get("guestSessionId") or "")
-        if (user and animal["owner_user_id"] == user["id"]) or (not user and animal["guest_created"] and not animal["guest_released"] and guest_session_id and animal["guest_session_id"] == guest_session_id):
+        if _camel_animal(animal, device_id, user["id"] if user else None, guest_session_id)["isMine"]:
             raise HTTPException(403, "不能给自己的动物打分")
         rating_key = f"user:{user['id']}" if user else device_id
         ratings = dict(animal["ratings"] or {})
@@ -386,7 +419,9 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
             await conn.execute("UPDATE users SET rate_count=rate_count+1,five_star_count=five_star_count+$2,tasks=$3,keeper_points=keeper_points+3,updated_at=now() WHERE id=$1", user["id"], 1 if stars == 5 else 0, tasks)
         else:
             await conn.execute("UPDATE devices SET rate_count=rate_count+1,five_star_count=five_star_count+$2,tasks=$3,keeper_points=keeper_points+3 WHERE device_id=$1", device_id, 1 if stars == 5 else 0, tasks)
-        await _add_board(conn, str(body.get("nickname") or ""), 3)
+        updated = await _user_state(conn, user["id"]) if user else await _device(conn, device_id)
+        await refresh_achievements(conn, updated, user, device_id)
+        await _add_board(conn, user.get("nickname") if user else None, 3)
         event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,'visitor_rate',$1,$2::jsonb) RETURNING *", animal_id, {"stars": stars, "nickname": str(body.get("nickname") or "游客")})
         animal = await conn.fetchrow("SELECT * FROM animals WHERE id=$1", animal_id)
     payload = dict(event); payload["ts"] = payload["ts"].isoformat(); await request.app.state.harness.publish(payload)
@@ -412,6 +447,8 @@ async def collect_food(request: Request, body: dict[str, Any] = Body(...), user=
             await conn.execute("UPDATE users SET inventory=$2,pick_count=pick_count+1,updated_at=now() WHERE id=$1", user["id"], inventory)
         else:
             await conn.execute("UPDATE devices SET inventory=$2,pick_count=pick_count+1 WHERE device_id=$1", str(device_id), inventory)
+        updated = await _user_state(conn, user["id"]) if user else await _device(conn, str(device_id))
+        await refresh_achievements(conn, updated, user, device_id)
         rows = await conn.fetch("SELECT id,stock,updated_at FROM sources")
     return {"inventory": inventory, "food": source["food"], "foodLabel": FOOD_LABEL[source["food"]],
             "stock": row["stock"] - 1, "sources": {r["id"]: {"stock": r["stock"], "updated_at": r["updated_at"]} for r in rows}}
@@ -469,3 +506,91 @@ async def review_compat(request: Request, body: dict[str, Any] = Body(...)) -> A
     if not handler:
         raise HTTPException(503, "新分析流水线尚未就绪")
     return await handler(body)
+
+
+COUNTERS = ("keeper_points", "feed_count", "rate_count", "five_star_count", "pick_count", "play_count", "soothe_count")
+
+
+def merge_progress(account: dict, device: dict, today: str) -> dict:
+    """Idempotent max merge; expired daily progress must never be resurrected."""
+    result = {key: max(account.get(key, 0), device.get(key, 0)) for key in COUNTERS}
+    result["achievements"] = sorted(set(account.get("achievements") or []) | set(device.get("achievements") or []))
+    current = [row for row in (account, device) if row.get("tasks_date") == today]
+    result["tasks"] = {key: max((row.get("tasks") or {}).get(key, 0) for row in current) for key in set().union(*(set(row.get("tasks") or {}) for row in current)) if key != "petAnimals"}
+    pet_animals = sorted(set().union(*(set((row.get("tasks") or {}).get("petAnimals", [])) for row in current)))
+    if pet_animals:
+        result["tasks"].update(petAnimals=pet_animals, pet=max(result["tasks"].get("pet", 0), len(pet_animals)))
+    result["tasks_claimed"] = sorted(set().union(*(set(row.get("tasks_claimed") or []) for row in current)))
+    result["tasks_date"] = today
+    return result
+
+
+async def merge_device_progress(conn, user_id: int, device_id: str) -> None:
+    # Caller owns the transaction. Do not merge consumable inventory: repeated
+    # login must not restore food already spent on the account.
+    account = await _user_state(conn, user_id, lock=True)
+    device = await _device(conn, device_id, lock=True)
+    merged = merge_progress(account, device, datetime.now(timezone.utc).date().isoformat())
+    keys = list(merged)
+    await conn.execute("UPDATE users SET " + ",".join(f"{key}=${i+2}" for i, key in enumerate(keys)) + ",updated_at=now() WHERE id=$1", user_id, *(merged[key] for key in keys))
+
+
+def visitor_name(user, animal) -> str:
+    return (user.get("nickname") or "园主") if user and animal.get("owner_user_id") == user["id"] else "一位游客"
+
+
+async def refresh_achievements(conn, dev: dict, user=None, device_id=None) -> list[str]:
+    rules = {"first-feed": ("feed_count", 1), "first-rate": ("rate_count", 1),
+             "friend-play": ("play_count", 1), "feed-ten": ("feed_count", 10),
+             "five-star-ten": ("five_star_count", 10), "keeper-hundred": ("keeper_points", 100),
+             "apple-picker": ("pick_count", 10)}
+    unlocked = {key for key, (field, target) in rules.items() if dev.get(field, 0) >= target}
+    # Collection achievements describe the zoo, not arbitrary device ownership.
+    stats = await conn.fetchrow("SELECT count(DISTINCT species) species, COALESCE(max(level),1) level FROM animals WHERE birth_status='born'")
+    if stats and stats["species"] >= 5: unlocked.add("five-species")
+    if stats and stats["level"] >= 2: unlocked.add("level-two")
+    previous = set(dev.get("achievements") or [])
+    progress = {key: {"progress": min(target, dev.get(field, 0)), "target": target}
+                for key, (field, target) in rules.items()}
+    progress["five-species"] = {"progress": min(5, stats["species"] if stats else 0), "target": 5}
+    progress["level-two"] = {"progress": min(2, stats["level"] if stats else 0), "target": 2}
+    for key in previous:
+        if key in progress:
+            progress[key]["progress"] = progress[key]["target"]
+    dev["achievementProgress"] = progress
+    dev["achievements"] = sorted(previous | unlocked)
+    if unlocked - previous:
+        table, key, identity = ("users", "id", user["id"]) if user else ("devices", "device_id", device_id)
+        await conn.execute(f"UPDATE {table} SET achievements=$2 WHERE {key}=$1", identity, dev["achievements"])
+    return sorted(unlocked - previous)
+
+
+async def record_visitor_action(conn, user, device_id, action: str, animal_id: int) -> dict:
+    """Shared world-events accounting. Caller supplies an open transaction."""
+    if action not in {"pet", "soothe", "call"}:
+        raise ValueError("unsupported visitor action")
+    if not user and not device_id:
+        raise HTTPException(400, "游客需要 deviceId")
+    dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, device_id, lock=True)
+    tasks = dict(dev.get("tasks") or {})
+    if action == "pet":
+        # Keep distinct animals for the fallback daily task.
+        seen = set(tasks.get("petAnimals", [])); seen.add(str(animal_id))
+        tasks.update(petAnimals=sorted(seen), pet=len(seen))
+    elif action == "soothe":
+        tasks["soothe"] = tasks.get("soothe", 0) + 1
+    table, key, identity = ("users", "id", user["id"]) if user else ("devices", "device_id", device_id)
+    await conn.execute(f"UPDATE {table} SET tasks=$2,soothe_count=soothe_count+$3,keeper_points=keeper_points+$4 WHERE {key}=$1", identity, tasks, int(action == "soothe"), 4 if action == "soothe" else 0)
+    dev.update(tasks=tasks, soothe_count=dev.get("soothe_count", 0)+int(action == "soothe"), keeper_points=dev.get("keeper_points", 0)+(4 if action == "soothe" else 0))
+    new = await refresh_achievements(conn, dev, user, device_id)
+    return {"tasks": tasks, "achievements": dev["achievements"], "newAchievements": new}
+
+
+async def available_tasks(conn, device_id, user=None, guest_session_id=None) -> list[dict]:
+    rating_key = f"user:{user['id']}" if user else device_id or ""
+    available = await conn.fetchval("""SELECT EXISTS(SELECT 1 FROM animals WHERE birth_status='born'
+        AND NOT (COALESCE(ratings,'{}'::jsonb) ? $1)
+        AND NOT (owner_user_id IS NOT DISTINCT FROM $2::bigint AND $2::bigint IS NOT NULL)
+        AND NOT ($2::bigint IS NULL AND owner_user_id IS NULL AND guest_created AND NOT guest_released
+          AND device_id=$3 AND (guest_session_id IS NULL OR guest_session_id=$4)))""", rating_key, user["id"] if user else None, device_id, guest_session_id)
+    return [({"id": "pet", "label": "抚摸 2 只动物", "target": 2, "route": "map"} if task["id"] == "rate" and not available else task) for task in TASKS]

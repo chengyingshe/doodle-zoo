@@ -1,0 +1,27 @@
+/* Match the checking and authenticated controls exactly, including long nicknames. */
+.site-header .account-menu { flex: 0 0 144px; width: 144px; min-width: 0; }
+.site-header .auth-checking { background: none; border-radius: 999px; }
+.site-header .account-trigger { box-sizing: border-box; width: 100%; height: 38px; }
+.site-header .account-trigger > span,
+.site-header .account-trigger > img { flex: 0 0 28px; }
+.site-header .account-trigger > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.site-header .auth-skeleton { cursor: progress; }
+.site-header .auth-skeleton-avatar,
+.site-header .auth-skeleton-name { background: var(--row-border); animation: auth-placeholder-pulse 1.4s ease-in-out infinite alternate; }
+.site-header .auth-skeleton-name { display: block; width: 72px; height: 12px; border-radius: 6px; }
+@keyframes auth-placeholder-pulse { from { opacity: .45; } to { opacity: 1; } }
+@media (max-width: 480px) {
+  .site-header .account-menu { flex-basis: 50px; width: 50px; }
+  .site-header .auth-skeleton-name { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .site-header .auth-skeleton-avatar, .site-header .auth-skeleton-name { animation: none; }
+}
+.animal-panel .trust-help { position: relative; display: inline-block; width: max-content; max-width: 100%; cursor: help; }
+.animal-panel .trust-help:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.animal-panel .trust-tooltip { position: absolute; z-index: 5; bottom: calc(100% + 7px); right: 0; width: 260px; max-width: calc(100vw - 56px); box-sizing: border-box; padding: 10px 12px; border: 1px solid var(--panel-border); border-radius: 9px; background: var(--panel); color: var(--text); box-shadow: 0 4px 16px var(--shadow); font-size: 13px; line-height: 1.6; font-weight: normal; white-space: normal; visibility: hidden; opacity: 0; pointer-events: none; }
+.animal-panel .trust-help:hover:not(.tooltip-dismissed) .trust-tooltip,
+.animal-panel .trust-help:focus-visible:not(.tooltip-dismissed) .trust-tooltip { visibility: visible; opacity: 1; pointer-events: auto; }
+@media (max-width: 640px) {
+  .animal-panel .trust-tooltip { left: 0; right: auto; }
+}

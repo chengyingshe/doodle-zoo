@@ -14,10 +14,10 @@ export const metrics={loadedIds:[] as string[],visibleIds:[] as string[],ringIds
 declare global { interface Window { __zooStreaming:typeof metrics } }
 window.__zooStreaming=metrics
 export function mark(name:string){if(metrics.marks[name]!==undefined)return;performance.mark(name);metrics.marks[name]=performance.now()}
-const asset=(path:string)=>path.startsWith('/')?path:`/world-v2/${path}`
+const asset=(path:string)=>path.startsWith('/')?path:`/world-v3/${path}`
 async function json<T>(url:string,signal?:AbortSignal):Promise<T>{const r=await fetch(asset(url),{signal:signal??AbortSignal.timeout(15000)});if(!r.ok)throw new Error(`${r.status} ${url}`);return r.json()}
 let manifestPromise:Promise<Manifest>|undefined
-export function loadManifest(){return manifestPromise??=json<Manifest & {terrainPalette:Record<string,string>;terrainTypes:string[];preview:{cellSize:number;terrain:number[][]};atlas:string}>('/world-v2/manifest.json').then(raw=>({...raw,palette:raw.terrainPalette,overview:raw.preview.terrain.map(row=>row.map(i=>raw.terrainTypes[i])),overviewStep:raw.preview.cellSize,atlasIndex:raw.atlas})).catch(e=>{manifestPromise=undefined;throw e})}
+export function loadManifest(){return manifestPromise??=json<Manifest & {terrainPalette:Record<string,string>;terrainTypes:string[];preview:{cellSize:number;terrain:number[][]};atlas:string}>('/world-v3/manifest.json').then(raw=>({...raw,palette:raw.terrainPalette,overview:raw.preview.terrain.map(row=>row.map(i=>raw.terrainTypes[i])),overviewStep:raw.preview.cellSize,atlasIndex:raw.atlas})).catch(e=>{manifestPromise=undefined;throw e})}
 function image(url:string,signal:AbortSignal){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();const clean=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);img.onload=null;img.onerror=null};const abort=()=>{clean();img.src='';reject(new DOMException('Aborted','AbortError'))};const timer=setTimeout(()=>{clean();img.src='';reject(new Error(`图集超时 ${url}`))},15000);signal.addEventListener('abort',abort,{once:true});img.onload=()=>{clean();resolve(img)};img.onerror=()=>{clean();reject(new Error(`图集加载失败 ${url}`))};if(signal.aborted)abort();else img.src=asset(url)})}
 export class WorldStream {
  world:StreamWorld

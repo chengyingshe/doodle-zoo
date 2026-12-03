@@ -1,0 +1,12 @@
+/* The SVG owns its full intrinsic height: never crop the last row in a nested
+   65dvh scrollport. Narrow screens use three columns, not a 650px overflow. */
+.graph-page .graph-scroll {
+  max-height: none;
+  overflow: visible;
+}
+.graph-page .graph-scroll svg {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+}

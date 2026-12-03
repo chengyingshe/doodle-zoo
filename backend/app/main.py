@@ -204,7 +204,7 @@ def public_animal(row, device_id=None, user_id=None):
     out = {mapping.get(k,k):v for k,v in d.items() if k not in {"attrs","traits","diet","image_key","satiety_updated_at"}}
     owner_user_id = d.get("owner_user_id")
     out["myStars"] = ratings.get(f"user:{user_id}", 0) if user_id else (ratings.get(device_id, 0) if device_id else 0)
-    out["isMine"] = bool((user_id and owner_user_id == user_id) or (device_id and owner == device_id and d.get("guest_created") and not d.get("guest_released")))
+    out["isMine"] = bool((user_id and owner_user_id == user_id) or (not user_id and owner_user_id is None and device_id and owner == device_id and d.get("guest_created") and not d.get("guest_released")))
     out["claimable"] = bool(not user_id and device_id and owner == device_id and d.get("guest_created") and d.get("guest_released") and owner_user_id is None)
     out.update(image_fields(d))
     return out
@@ -421,7 +421,8 @@ async def world_snapshot():
     from .world import advance_movement
     for state in snapshot.values():
         advance_movement(state)
-    return {"animals": snapshot, "serverTime": datetime.now(timezone.utc).isoformat()}
+    from .harness import game_time
+    return {"animals": snapshot, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time()}
 
 
 @app.get("/api/world/stream")
@@ -502,8 +503,10 @@ async def mind_data(aid:int):
     rels=await app.state.pool.fetch("""SELECT r.*,a.id other_id,a.name other_name FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.affinity DESC""",aid)
     memories=await app.state.pool.fetch("SELECT id,happened_at AS ts,importance,content,metadata FROM animal_memories WHERE animal_id=$1 ORDER BY happened_at DESC LIMIT 5",aid)
     reflection=await app.state.pool.fetchrow("SELECT thought,target_id,impression,reflection_date FROM animal_reflections WHERE animal_id=$1 ORDER BY reflection_date DESC LIMIT 1",aid)
-    plan=await app.state.pool.fetchrow("SELECT plan,source,plan_date FROM daily_plans WHERE animal_id=$1 AND plan_date=(now() AT TIME ZONE 'Asia/Shanghai')::date",aid)
-    return {"animal":{"id":p["id"],"name":p["name"],"species":p["species"],"speciesLabel":p["species_label"],"habitat":p["habitat"],"imageUrl":p["image_url"]},"traits":p["traits_base"],"attrs":p["attrs_base"],"diet":p["diet"],"backstory":p["backstory"],"voice":p["voice"],"keeperComment":p["keeper_comment"],"relationships":[dict(x) for x in rels],"recentMemories":[dict(x) for x in memories],"reflection":dict(reflection) if reflection else None,"todayPlan":dict(plan) if plan else None}
+    from .harness import game_time, game_date
+    clock = game_time()
+    plan=await app.state.pool.fetchrow("SELECT plan,source,plan_date FROM daily_plans WHERE animal_id=$1 AND plan_date=$2",aid,game_date(clock))
+    return {"animal":{"id":p["id"],"name":p["name"],"species":p["species"],"speciesLabel":p["species_label"],"habitat":p["habitat"],"imageUrl":p["image_url"]},"traits":p["traits_base"],"attrs":p["attrs_base"],"diet":p["diet"],"backstory":p["backstory"],"voice":p["voice"],"keeperComment":p["keeper_comment"],"relationships":[dict(x) for x in rels],"recentMemories":[dict(x) for x in memories],"reflection":dict(reflection) if reflection else None,"todayPlan":dict(plan) if plan else None,"gameTime":clock}
 
 
 @app.get("/api/animals/{aid}/mind")
@@ -528,6 +531,10 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
             )
         )
     ))
+    from .legacy import _camel_animal
+    rating_row = await app.state.pool.fetchrow("SELECT * FROM animals WHERE id=$1", aid)
+    pub["animal"].update(_camel_animal(rating_row, deviceId, user["id"] if user else None, guestSessionId))
+    pub["animal"]["isMine"] = is_owner
     snap=await app.state.harness.get_snapshot()
     current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
     if not is_owner: return {"access":"public",**pub,"currentState":current_state}
@@ -548,22 +555,23 @@ class EventIn(BaseModel):
 
 
 @app.post("/api/world/events")
-async def enqueue(body:EventIn):
-    action={"feed":"feed","pet":"pet","soothe":"pet","call":"call"}.get(body.action)
+async def enqueue(body:EventIn, request:Request, user=Depends(get_current_user_optional)):
+    action={"feed":"feed","pet":"pet","soothe":"soothe","call":"call"}.get(body.action)
     if not action: raise HTTPException(400,"action 须为 feed / pet / soothe / call")
-    animal = await app.state.pool.fetchrow("SELECT species,diet,custom_foods FROM animals WHERE id=$1",body.animalId)
+    animal = await app.state.pool.fetchrow("SELECT species,diet,custom_foods,owner_user_id FROM animals WHERE id=$1",body.animalId)
     if not animal: raise HTTPException(404,"找不到这只动物")
-    feed_effect = None
+    from .legacy import interact_animal, record_visitor_action, visitor_name
     if action == "feed":
-        from .legacy import DIETS, DIET_FOODS, SUPPLEMENTS
-        mains = animal["custom_foods"] or (DIET_FOODS.get(animal["diet"], []) if animal["species"] == "custom" else DIETS.get(animal["species"], []))
-        feed_effect = "main" if body.foodId in mains else ("supplement" if animal["species"] in SUPPLEMENTS.get(body.foodId or "", []) else "wrong")
-    delta={"queued":True,"deviceId":body.deviceId,"foodId":body.foodId,"feedEffect":feed_effect}
-    row=await app.state.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES(NULL,$1,$2,$3,$4::jsonb) RETURNING *","visitor_"+action,body.animalId,body.nickname,delta)
+        return await interact_animal(request, {**body.model_dump(), "action": "feed"}, user)
+    progress = {}
+    async with app.state.pool.acquire() as conn, conn.transaction():
+        progress = await record_visitor_action(conn, user, body.deviceId, action, body.animalId)
+        delta={"queued":True,"deviceId":body.deviceId,"nickname":visitor_name(user,dict(animal))}
+        row=await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES(NULL,$1,$2,$3,$4::jsonb) RETURNING *","visitor_"+action,body.animalId,delta["nickname"],delta)
     event=dict(row); event["ts"]=event["ts"].isoformat(); await app.state.harness.publish(event)
-    settle_kind = f"feed_{feed_effect}" if action == "feed" else ("pet" if action == "pet" else "call")
-    asyncio.create_task(settle_environment(body.animalId, settle_kind, event["id"]))
-    return {"queued":True,"eventId":row["id"],"feedEffect":feed_effect}
+    await settle_environment(body.animalId, "pet" if action == "soothe" else action, event["id"])
+    return {"queued":True,"eventId":row["id"],**progress}
+
 
 
 async def settle_environment(aid:int,kind:str,source_event:int|None=None):

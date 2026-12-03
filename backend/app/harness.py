@@ -4,7 +4,8 @@ import math
 import os
 import random
 import traceback
-from datetime import date, datetime, timezone
+import time
+from datetime import date, datetime, timezone, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -18,11 +19,13 @@ from .core import clamp, llm_json, render_prompt, state_default
 from .legacy import DIETS, DIET_FOODS, FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources
 from .world import (HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
-                    spawn_state, start_path, tiles_of_address, world_map)
+                    spawn_state, start_path, tiles_of_address, world_map, safe_destination, is_walkable)
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
 INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
+ACTIVITY_LABELS.update({"scenic": "游览景点", "visit": "串门", "friend": "找朋友玩", "play": "玩耍", "sunbathe": "晒太阳", "groom": "梳理毛发"})
+INTENT_ICONS.update({key: "🐾" for key in ACTIVITY_LABELS if key not in INTENT_ICONS})
 SCENIC_VISIT_ARENAS = [
     key for key in world_map()["addressTiles"]
     if key.rsplit(":", 1)[-1] in {"social", "activity"}
@@ -34,22 +37,58 @@ def local_now() -> datetime:
     return datetime.now(SHANGHAI)
 
 
-def fallback_plan(traits: dict[str, Any] | None = None) -> list[dict[str, Any]]:
-    traits = traits or {}
-    social = float(traits.get("sociability", 5) or 5)
-    playful = float(traits.get("playfulness", 5) or 5)
-    afternoon = "social" if social >= 5 else ("walk" if playful >= 4 else "rest")
-    return [
-        {"start": "00:00", "end": "05:59", "activity": "sleep", "label": "睡觉"},
-        {"start": "06:00", "end": "07:29", "activity": "drink", "label": "晨起饮水"},
-        {"start": "07:30", "end": "10:29", "activity": "forage", "label": "觅食"},
-        {"start": "10:30", "end": "12:29", "activity": "walk", "label": "散步"},
-        {"start": "12:30", "end": "14:29", "activity": "rest", "label": "午休"},
-        {"start": "14:30", "end": "17:29", "activity": afternoon, "label": ACTIVITY_LABELS[afternoon]},
-        {"start": "17:30", "end": "19:29", "activity": "forage", "label": "傍晚觅食"},
-        {"start": "19:30", "end": "21:29", "activity": "social", "label": "晚间社交"},
-        {"start": "21:30", "end": "23:59", "activity": "sleep", "label": "睡觉"},
-    ]
+# Stable UTC anchor: 2026-01-01 00:00 UTC is game day 2026-01-01 00:00.
+# Epoch-derived (12x), never advanced by ticks, restarts or browser clocks.
+GAME_EPOCH = 1767225600
+GAME_DAY_ZERO = date(2026, 1, 1)
+
+
+def game_time(epoch: float | None = None) -> dict[str, str]:
+    minutes = int(((time.time() if epoch is None else epoch) - GAME_EPOCH) * 12 // 60)
+    days, minute = divmod(minutes, 1440)
+    hour = minute // 60
+    phase = ("夜晚" if hour < 6 or hour >= 22 else "清晨" if hour < 9 else
+             "上午" if hour < 12 else "中午" if hour < 14 else "下午" if hour < 18 else "傍晚")
+    return {"day": (GAME_DAY_ZERO + timedelta(days=days)).isoformat(),
+            "hhmm": f"{hour:02d}:{minute % 60:02d}", "phase": phase}
+
+
+def game_date(clock: dict[str, str] | None = None) -> date:
+    return date.fromisoformat((clock or game_time())["day"])
+
+
+def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None = None,
+                  friends: list[dict] | None = None, day: str | None = None, aid: int = 0) -> list[dict[str, Any]]:
+    traits, animal, friends = traits or {}, animal or {}, friends or []
+    rng = random.Random(f"{day or game_time()['day']}:{aid}")
+    def trait(name):
+        value = traits.get(name, 5)
+        return float(value.get("value", 5) if isinstance(value, dict) else value)
+    sector = animal_sector(animal) or "forest"
+    names = {r["id"]: r["name"] for r in world_map()["regions"]}
+    scenic = rng.choice(SCENIC_VISIT_ARENAS)
+    visit = rng.choice([s for s in HABITAT_SECTOR.values() if s != sector]) + ":activity"
+    food = "寻找青草和果实" if animal.get("diet") == "食草" else "寻找喜欢的食物"
+    leisure = rng.choices(["walk", "sunbathe", "groom", "play"],
+                          [trait("curiosity") + (3 if animal.get("diet") == "食草" else 1),
+                           7 if sector in {"grassland", "snow"} else 2,
+                           6 if sector in {"forest", "rainforest"} else 3, trait("playfulness") + 1])[0]
+    friend = friends[rng.randrange(min(2, len(friends)))] if friends else None
+    slots = [
+        ("00:00", "sleep", "睡觉", {}), ("06:00", "drink", "晨起饮水", {}),
+        ("07:00", "forage", food, {}), ("08:30", leisure, ACTIVITY_LABELS[leisure], {}),
+        ("10:00", "scenic", f"去{names[scenic.split(':')[0]]}玩", {"address": scenic}),
+        ("12:00", "rest", "午睡", {}), ("13:00", "groom", "梳理毛发", {}),
+        ("14:00", "visit", f"去{names[visit.split(':')[0]]}串门", {"address": visit}),
+        ("16:00", "friend" if friend else "play", f"找{friend['name']}玩" if friend else "寻找新玩伴", {"friendId": friend["id"]} if friend else {}),
+        ("18:00", "forage", "傍晚觅食", {}),
+        ("19:00", "social" if trait("sociability") >= 4 else "walk", "晚间社交" if trait("sociability") >= 4 else "晚间散步", {}),
+        ("22:00", "sleep", "睡觉", {})]
+    plan = []
+    for i, (start, activity, label, extra) in enumerate(slots):
+        end = (int(slots[i+1][0][:2])*60 + int(slots[i+1][0][3:]) - 1) if i+1 < len(slots) else 1439
+        plan.append({"start": start, "end": f"{end//60:02d}:{end%60:02d}", "activity": activity, "label": label, **extra})
+    return plan
 
 
 class AnimalHarness:
@@ -99,6 +138,13 @@ class AnimalHarness:
         try: return json.loads(raw)
         except (ValueError, TypeError): return {}
 
+    async def snapshot_payload(self) -> dict[str, Any]:
+        """HTTP adapter: metadata stays outside the animal-ID keyed Redis map."""
+        animals = await self.get_snapshot()
+        for own in animals.values():
+            advance_movement(own)
+        return {"animals": animals, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time()}
+
     async def save_snapshot(self, snapshot: dict[str, Any]):
         # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
         # a deleted animal by saving an older copy of the snapshot.
@@ -137,10 +183,19 @@ class AnimalHarness:
         if not participants: return
         names = {r["id"]: r["name"] for r in await self.pool.fetch("SELECT id,name FROM animals WHERE id=ANY($1::bigint[])", participants)}
         delta = event.get("delta") or {}
-        visitor = str(delta.get("nickname") or "游客")
-        food = str(delta.get("foodLabel") or delta.get("foodId") or "食物")
+        visitor = str(delta.get("nickname") or "一位游客")
+        food = FOOD_LABEL.get(str(delta.get("foodId") or delta.get("food") or ""), str(delta.get("foodLabel") or "食物"))
+        if action.startswith("encounter_") and float(delta.get("distance", float("inf"))) > 3: return
+        if action == "play":
+            snap = await self.get_snapshot()
+            pair = [snap.get(str(aid)) for aid in (actor, target)]
+            if not all(pair): return
+            for own in pair: advance_movement(own)
+            if math.dist(*(own.get("pos", own.get("tile", [0, 0])) for own in pair)) > 3: return
         if action in {"visitor_feed", "feed"}: text, importance = f"被{visitor}喂了{food}", 7
-        elif action in {"visitor_pet", "pet", "visitor_soothe"}: text, importance = f"被{visitor}温柔地抚摸了", 6
+        elif action in {"visitor_soothe", "soothe"}: text, importance = f"被{visitor}轻声安抚了", 6
+        elif action in {"visitor_call", "call"}: text, importance = f"听见{visitor}呼唤我的名字", 6
+        elif action in {"visitor_pet", "pet"}: text, importance = f"被{visitor}温柔地抚摸了", 6
         elif action.startswith("rating") or action == "visitor_rate": text, importance = "收到了游客的新评分", 6
         elif action in {"play", "encounter_play"}: text, importance = "和伙伴玩了一会儿", 8
         elif action in {"encounter_yield", "encounter_confront"}: text, importance = f"与另一只动物相遇并{('退让' if 'yield' in action else '短暂对峙')}", 8
@@ -167,26 +222,22 @@ class AnimalHarness:
                       OR thought='今天很平静，想按自己的节奏探索园子。')""",
                   aid, local_now().date(), f"最近{personal}，心里还留着一点感觉。")
 
-    async def generate_plan(self, aid: int, force: bool = False) -> dict[str, Any]:
-        today = local_now().date()
+    async def generate_plan(self, aid: int, force: bool = False, clock: dict | None = None) -> dict[str, Any]:
+        today = game_date(clock)
         if not force:
             existing = await self.pool.fetchrow("SELECT plan,source FROM daily_plans WHERE animal_id=$1 AND plan_date=$2", aid, today)
-            if existing: return {"plan": existing["plan"], "source": existing["source"]}
-        row = await self.pool.fetchrow("""SELECT a.name,a.species_label,a.habitat,p.traits_now,p.attrs_now,p.backstory,
-          COALESCE((SELECT jsonb_agg(x) FROM (SELECT content,importance,happened_at FROM animal_memories WHERE animal_id=a.id ORDER BY happened_at DESC LIMIT 6) x),'[]') memories
-          FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1""", aid)
+            if existing and existing["source"] == "rules" and len(existing["plan"]) >= 10:
+                return {"plan": existing["plan"], "source": "rules"}
+        row = await self.pool.fetchrow("SELECT a.*,p.traits_now FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1", aid)
         if not row: return {"plan": [], "source": "rules"}
-        plan, source, usage = fallback_plan(dict(row["traits_now"])), "rules", {}
-        prompt = "为动物生成今天作息。结合性格、属性、栖息地和最近记忆。覆盖00:00-23:59，只用forage/drink/walk/social/rest/sleep。严格返回JSON：{plan:[{start:'HH:MM',end:'HH:MM',activity:'...',label:'简短中文'}]}，6到10段。"
-        try:
-            result, usage = await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps(dict(row),ensure_ascii=False,default=str)}], model_env="LLM_CHAT_MODEL")
-            candidate = result.get("plan")
-            if isinstance(candidate, list) and 6 <= len(candidate) <= 10 and all(x.get("activity") in ACTIVITY_LABELS for x in candidate):
-                plan, source = candidate, "llm"
-        except Exception: pass
-        await self.pool.execute("""INSERT INTO daily_plans(animal_id,plan_date,plan,source,usage) VALUES($1,$2,$3::jsonb,$4,$5::jsonb)
-          ON CONFLICT(animal_id,plan_date) DO UPDATE SET plan=EXCLUDED.plan,source=EXCLUDED.source,usage=EXCLUDED.usage,updated_at=now()""", aid, today, plan, source, usage)
-        return {"plan": plan, "source": source}
+        friends = await self.pool.fetch("""SELECT a.id,a.name FROM relationships r JOIN animals a
+          ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END
+          WHERE (r.a_id=$1 OR r.b_id=$1) AND a.birth_status='born' AND r.affinity>0
+          ORDER BY r.affinity DESC,a.id LIMIT 2""", aid)
+        plan = fallback_plan(dict(row["traits_now"]), animal=dict(row), friends=[dict(f) for f in friends], day=today.isoformat(), aid=aid)
+        await self.pool.execute("""INSERT INTO daily_plans(animal_id,plan_date,plan,source,usage) VALUES($1,$2,$3::jsonb,'rules','{}'::jsonb)
+          ON CONFLICT(animal_id,plan_date) DO UPDATE SET plan=EXCLUDED.plan,source='rules',usage='{}'::jsonb,updated_at=now()""", aid, today, plan)
+        return {"plan": plan, "source": "rules"}
 
     async def ensure_daily_plans(self):
         ids = await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born' ORDER BY id")
@@ -200,21 +251,40 @@ class AnimalHarness:
             await self.reflect(row["id"])
 
     async def reflect(self, aid: int, force: bool = False) -> dict[str, Any]:
-        today = local_now().date()
-        if not force:
-            old = await self.pool.fetchrow("SELECT * FROM animal_reflections WHERE animal_id=$1 AND reflection_date=$2", aid, today)
-            if old:
-                fallback = "没有留下可供反思的新记忆" in old["thought"] or old["thought"] == "今天很平静，想按自己的节奏探索园子。"
-                if fallback:
-                    memory = await self.pool.fetchrow("SELECT content FROM animal_memories WHERE animal_id=$1 AND importance>=5 ORDER BY happened_at DESC LIMIT 1", aid)
-                    if memory:
-                        thought = f"最近{memory['content']}，心里还留着一点感觉。"
-                        await self.pool.execute("UPDATE animal_reflections SET thought=$3 WHERE animal_id=$1 AND reflection_date=$2", aid, today, thought)
-                        return {**dict(old), "thought": thought}
-                return dict(old)
-        animal = await self.pool.fetchrow("SELECT a.name,p.traits_now,p.backstory FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1", aid)
-        memories = await self.pool.fetch("SELECT content,importance,metadata,happened_at FROM animal_memories WHERE animal_id=$1 AND happened_at>=now()-interval '24 hours' ORDER BY happened_at DESC LIMIT 20", aid)
-        rels = await self.pool.fetch("""SELECT r.*,a.name other_name,a.id other_id FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.last_interaction_at DESC NULLS LAST LIMIT 6""", aid)
+        # A real-day budget, including concurrent scheduler/startup/manual calls.
+        # Hold the per-animal advisory lock on the same connection as all SQL;
+        # waiting calls must not exhaust the pool while the winner needs it.
+        async with self.pool.acquire() as conn, conn.transaction():
+            await conn.execute("SELECT pg_advisory_xact_lock(hashtext('animal-reflection'), $1::int)", aid)
+            result = await self._reflect_once(aid, conn, local_now().date())
+        # Commit the daily budget before the best-effort Redis mood update.
+        # A cache outage must not roll back the record and spend another LLM call.
+        mood_delta = result.pop("_apply_mood_delta", None)
+        if mood_delta is not None:
+            try:
+                snapshot = await self.get_snapshot()
+                if str(aid) in snapshot:
+                    state = snapshot[str(aid)].setdefault("state", {})
+                    state["mood"] = clamp(float(state.get("mood", 70)) + mood_delta, 0, 100)
+                    await self.save_snapshot(snapshot)
+            except Exception as exc:
+                print("reflection mood cache update failed:", type(exc).__name__, flush=True)
+        return result
+
+    async def _reflect_once(self, aid: int, conn, today: date) -> dict[str, Any]:
+        old = await conn.fetchrow("SELECT * FROM animal_reflections WHERE animal_id=$1 AND reflection_date=$2", aid, today)
+        if old:
+            fallback = "没有留下可供反思的新记忆" in old["thought"] or old["thought"] == "今天很平静，想按自己的节奏探索园子。"
+            if fallback:
+                memory = await conn.fetchrow("SELECT content FROM animal_memories WHERE animal_id=$1 AND importance>=5 ORDER BY happened_at DESC LIMIT 1", aid)
+                if memory:
+                    thought = f"最近{memory['content']}，心里还留着一点感觉。"
+                    await conn.execute("UPDATE animal_reflections SET thought=$3 WHERE animal_id=$1 AND reflection_date=$2", aid, today, thought)
+                    return {**dict(old), "thought": thought}
+            return dict(old)
+        animal = await conn.fetchrow("SELECT a.name,p.traits_now,p.backstory FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1", aid)
+        memories = await conn.fetch("SELECT content,importance,metadata,happened_at FROM animal_memories WHERE animal_id=$1 AND happened_at>=now()-interval '24 hours' ORDER BY happened_at DESC LIMIT 20", aid)
+        rels = await conn.fetch("""SELECT r.*,a.name other_name,a.id other_id FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.last_interaction_at DESC NULLS LAST LIMIT 6""", aid)
         thought, target_id, impression, affinity_delta, mood_delta, source, usage = "今天很平静，想按自己的节奏探索园子。", None, "", 0.0, 0.0, "rules", {}
         if memories:
             thought = f"最近{memories[0]['content']}，心里还留着一点感觉。"
@@ -230,19 +300,15 @@ class AnimalHarness:
             mood_delta = clamp(float(result.get("mood_delta", 0)), -2, 2)
             source = "llm"
         except Exception: pass
-        await self.pool.execute("""INSERT INTO animal_reflections(animal_id,reflection_date,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
+        await conn.execute("""INSERT INTO animal_reflections(animal_id,reflection_date,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT(animal_id,reflection_date) DO NOTHING""", aid,today,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
-        snapshot = await self.get_snapshot()
-        if str(aid) in snapshot:
-            state = snapshot[str(aid)].setdefault("state", {}); state["mood"] = clamp(float(state.get("mood",70))+mood_delta,0,100)
-            await self.save_snapshot(snapshot)
         if target_id:
             a,b=sorted((aid,target_id))
-            await self.pool.execute("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),summary=CASE WHEN $4='' THEN summary ELSE $4 END WHERE a_id=$1 AND b_id=$2",a,b,affinity_delta,impression)
-        return {"thought":thought,"source":source}
+            await conn.execute("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),summary=CASE WHEN $4='' THEN summary ELSE $4 END WHERE a_id=$1 AND b_id=$2",a,b,affinity_delta,impression)
+        return {"thought":thought,"source":source,"_apply_mood_delta":mood_delta}
 
     def current_activity(self, plan: list[dict[str, Any]]) -> str:
-        hm = local_now().strftime("%H:%M")
+        hm = game_time()["hhmm"]
         for item in plan:
             if str(item.get("start","00:00")) <= hm <= str(item.get("end","23:59")):
                 return str(item.get("activity","walk"))
@@ -250,8 +316,6 @@ class AnimalHarness:
 
     @staticmethod
     def choose_activity(planned: str, state: dict[str, Any]) -> str:
-        if planned == "sleep" and float(state["satiety"]) >= 15:
-            return "sleep"
         if float(state["satiety"]) < 35:
             return "forage"
         if float(state["energy"]) < 25:
@@ -263,7 +327,15 @@ class AnimalHarness:
     def destination_tiles(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int, animal: dict[str, Any]) -> tuple[list[list[int]], int|None]:
         sector = animal_sector({**animal, "habitat": own.get("habitat", "林地")}) or "forest"
         target_id = None
-        if activity == "drink":
+        item = own.get("scheduleItem") or {}
+        if activity in {"scenic", "visit"} and item.get("address"):
+            goals = tiles_of_address(item["address"])
+        elif activity == "friend" and str(item.get("friendId")) in snapshot:
+            target_id = int(item["friendId"])
+            target = snapshot[str(target_id)]
+            x, y = target.get("pos", target.get("tile", [0, 0]))
+            goals = [[round(x)+dx, round(y)+dy] for dx in range(-2,3) for dy in range(-2,3) if dx*dx+dy*dy <= 4]
+        elif activity == "drink":
             goals = tiles_of_address(f"{sector}:drink")
             if not goals:
                 drinks = [tiles for key, tiles in world_map()["addressTiles"].items() if key.endswith(":drink") and tiles]
@@ -287,6 +359,9 @@ class AnimalHarness:
             else:
                 address = random.choice(SCENIC_VISIT_ARENAS) if SCENIC_VISIT_ARENAS else f"{sector}:activity"
             goals = tiles_of_address(address)
+        goals = [t for t in goals if safe_destination(t) and is_walkable(*t, animal)]
+        # Pick an actual arena point instead of stopping at its closest boundary.
+        if goals and activity not in {"drink", "friend", "social"}: goals = [random.choice(goals)]
         return goals, target_id
 
     async def forage_destination(self, own: dict[str, Any], animal: dict[str, Any]) -> tuple[list[list[int]], str]:
@@ -368,7 +443,7 @@ class AnimalHarness:
             for bid in ids[i+1:]:
                 wa,wb=snapshot[str(aid)],snapshot[str(bid)]
                 pa, pb = wa.get("pos", wa.get("tile", [0,0])), wb.get("pos", wb.get("tile", [0,0]))
-                if math.dist(pa, pb) > 2.5: continue
+                if math.dist(pa, pb) > 3: continue
                 a,b=sorted((aid,bid)); rel=await self.pool.fetchrow("SELECT * FROM relationships WHERE a_id=$1 AND b_id=$2 AND (last_interaction_at IS NULL OR last_interaction_at<now()-interval '10 minutes')",a,b)
                 if not rel: continue
                 kind=str(rel["kind"]); affinity=float(rel["affinity"]); trust=float(rel["trust"])
@@ -381,7 +456,7 @@ class AnimalHarness:
                     # Movement remains path-authoritative; the next decision chooses a safe tile.
                     wa["intent"] = "walk"; wa["path"] = []
                 updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
-                await self.write_event(aid,interaction,bid,delta={"relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
+                await self.write_event(aid,interaction,bid,delta={"distance": math.dist(pa, pb), "relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
 
     async def tick(self):
         lock = self.redis.lock("lock:world:snapshot", timeout=max(20, self.interval * 2), blocking_timeout=20)
@@ -392,8 +467,8 @@ class AnimalHarness:
         missing = await self.pool.fetch("""SELECT a.id,a.name,p.rendered_prompt,p.traits_base,p.attrs_base,p.backstory,p.voice
           FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.birth_status='born' AND NOT (a.id=ANY($1::bigint[]))""", list(self.agents) or [0])
         for row in missing: await self.add_agent(dict(row))
-        snapshot=await self.get_snapshot(); today=local_now().date()
-        plans={r["animal_id"]:r["plan"] for r in await self.pool.fetch("SELECT animal_id,plan FROM daily_plans WHERE plan_date=$1",today)}
+        snapshot=await self.get_snapshot(); clock=game_time()
+        plans={aid: (await self.generate_plan(aid, clock=clock))["plan"] for aid in self.agents}
         animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,species,diet,custom_foods,habitat FROM animals WHERE birth_status='born'")}
         born_ids = set(animals)
         for key in list(snapshot):
@@ -411,21 +486,20 @@ class AnimalHarness:
                 state["energy"]=clamp(float(state.get("energy",80))-(1.2 if previous_action=="move" else .8),0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
                 mood=float(state.get("mood",70)); state["mood"]=clamp(mood+(.5 if mood<60 else -.5 if mood>60 else 0),0,100)
                 if own.get("interaction") and float(own["interaction"].get("until",0)) < datetime.now(timezone.utc).timestamp(): own.pop("interaction",None)
-                planned=self.current_activity(plans.get(aid) or fallback_plan())
-                if planned=="sleep" and state["satiety"]>=15: activity="sleep"
-                elif state["satiety"]<35: activity="forage"
-                elif state["energy"]<25: activity="rest"
-                elif state["mood"]<35: activity="drink"
-                else: activity=planned
+                item = next((p for p in plans.get(aid, []) if p["start"] <= clock["hhmm"] <= p["end"]), {"activity": "walk", "label": "散步"})
+                changed_slot = own.get("scheduleKey") != f"{clock['day']}:{item.get('start')}"
+                own["scheduleItem"] = item
+                own["scheduleKey"] = f"{clock['day']}:{item.get('start')}"
+                activity = self.choose_activity(item["activity"], state)
                 if "tile" not in own: own.update(spawn_state(animal))
                 else: migrate_snapshot_state(own, animal)
                 arrived = advance_movement(own)
-                needs_route = own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
+                needs_route = changed_slot or activity == "friend" or own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
                 if needs_route:
                     if activity == "forage": goals,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
                     else: goals,target=self.destination_tiles(activity,own,snapshot,aid,animal); own["forageTarget"]=None
                     route=start_path(own,goals,animal)
-                    own.update({"intent":activity,"intentLabel":ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"targetId":target,"phase":"moving" if route else "acting"})
+                    own.update({"intent":activity,"intentLabel":item["label"] if activity == item["activity"] else ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"targetId":target,"phase":"moving" if route else "acting"})
                     arrived = not route
                 if not arrived:
                     own["action"]="move"; own["phase"]="moving"
