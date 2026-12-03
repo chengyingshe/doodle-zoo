@@ -38,6 +38,10 @@ export class WorldStream {
  private idleHandle=0
  private error=''
  private viewKey=''
+ private season=''
+ private weather=''
+ setClimate(season:string,weather:string){if(season!==this.season||weather!==this.weather){this.season=season;this.weather=weather;this.clearCache()}}
+ private tint(ctx:CanvasRenderingContext2D,w:number,h:number){ctx.fillStyle=this.weather==='snow'?'#ffffff30':this.weather==='rain'?'#12203628':this.season==='autumn'?'#ee8c2524':this.season==='winter'?'#9ac8ff28':this.season==='summer'?'#ffc65b0d':'#78d66b0d';ctx.fillRect(0,0,w,h)}
  constructor(public manifest:Manifest,private notify:(p:StreamProgress)=>void){
   const grid=<T,>(value:T)=>Array.from({length:manifest.height},()=>Array<T>(manifest.width).fill(value))
   this.world={...manifest,layers:{terrain:grid(''),collision:grid(0),sector:grid(''),arena:grid(''),object:grid('')},objects:{}}
@@ -76,11 +80,11 @@ export class WorldStream {
  drawSprite(c:CanvasRenderingContext2D,kind:'ground'|'objects',name:string,x:number,y:number,w:number,h:number){const sheet=this.sheets[kind],rect=this.atlas?.[kind].tiles[name];if(!sheet||!rect)return false;c.drawImage(sheet,rect.x,rect.y,rect.w,rect.h,x,y,w,h);return true}
  drawGround(c:CanvasRenderingContext2D,sx:number,sy:number,scale:number){
   const px=scale<1.7?8:scale<3.5?16:24
-  for(const index of this.visible){const chunk=this.chunks.get(index.id),key=`${px}:${!!this.sheets.ground}:${!!chunk}`,old=this.cache.get(index.id);let off=old?.key===key?old.canvas:undefined
+  for(const index of this.visible){const chunk=this.chunks.get(index.id),key=`${this.season}:${this.weather}:${px}:${!!this.sheets.ground}:${!!chunk}`,old=this.cache.get(index.id);let off=old?.key===key?old.canvas:undefined
    // At overview zoom more than twelve chunks can be visible. Draw overflow
    // directly rather than thrashing every cached canvas on every animation frame.
    if(this.visible.indexOf(index)>=12){for(let y=0;y<index.height;y++)for(let x=0;x<index.width;x++){const dx=(index.x+x)*sx,dy=(index.y+y)*sy;c.fillStyle=this.color(index.x+x,index.y+y);c.fillRect(dx,dy,sx+.1,sy+.1);if(chunk)this.drawSprite(c,'ground',chunk.layers.terrain[y][x],dx,dy,sx,sy)}continue}
-   if(!off){if(old){old.canvas.width=0;this.cache.delete(index.id)}off=document.createElement('canvas');off.width=index.width*px;off.height=index.height*px;const ctx=off.getContext('2d')!;ctx.imageSmoothingEnabled=false;for(let y=0;y<index.height;y++)for(let x=0;x<index.width;x++){ctx.fillStyle=this.color(index.x+x,index.y+y);ctx.fillRect(x*px,y*px,px,px);if(chunk)this.drawSprite(ctx,'ground',chunk.layers.terrain[y][x],x*px,y*px,px,px)}metrics.cacheBuilds++;this.cache.set(index.id,{canvas:off,key})}else{this.cache.delete(index.id);this.cache.set(index.id,old!)}
+   if(!off){if(old){old.canvas.width=0;this.cache.delete(index.id)}off=document.createElement('canvas');off.width=index.width*px;off.height=index.height*px;const ctx=off.getContext('2d')!;ctx.imageSmoothingEnabled=false;for(let y=0;y<index.height;y++)for(let x=0;x<index.width;x++){ctx.fillStyle=this.color(index.x+x,index.y+y);ctx.fillRect(x*px,y*px,px,px);if(chunk)this.drawSprite(ctx,'ground',chunk.layers.terrain[y][x],x*px,y*px,px,px)}this.tint(ctx,off.width,off.height);metrics.cacheBuilds++;this.cache.set(index.id,{canvas:off,key})}else{this.cache.delete(index.id);this.cache.set(index.id,old!)}
    c.drawImage(off,index.x*sx,index.y*sy,index.width*sx,index.height*sy)
    while(this.cache.size>12){const id=this.cache.keys().next().value!;this.cache.get(id)!.canvas.width=0;this.cache.delete(id)}
   }

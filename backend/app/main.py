@@ -417,12 +417,7 @@ async def get_world_map():
 
 @app.get("/api/world/snapshot")
 async def world_snapshot():
-    snapshot = await app.state.harness.get_snapshot()
-    from .world import advance_movement
-    for state in snapshot.values():
-        advance_movement(state)
-    from .harness import game_time
-    return {"animals": snapshot, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time()}
+    return await app.state.harness.snapshot_payload()
 
 
 @app.get("/api/world/stream")
@@ -535,6 +530,8 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
     rating_row = await app.state.pool.fetchrow("SELECT * FROM animals WHERE id=$1", aid)
     pub["animal"].update(_camel_animal(rating_row, deviceId, user["id"] if user else None, guestSessionId))
     pub["animal"]["isMine"] = is_owner
+    pub["nocturnal"] = pub["animal"]["nocturnal"] = rating_row["nocturnal"]
+    pub["signatureAction"] = pub["animal"]["signatureAction"] = rating_row["signature_action"]
     snap=await app.state.harness.get_snapshot()
     current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
     if not is_owner: return {"access":"public",**pub,"currentState":current_state}

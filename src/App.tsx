@@ -309,9 +309,11 @@ export default function App() {
   const syncWorld = useCallback(async () => {
     try {
       const data = await api.worldSnapshot()
+      window.dispatchEvent(new CustomEvent('zoo-world',{detail:{world:data.world,animals:data.animals}}))
       if (data.gameTime) { const g=data.gameTime; const hour=Number(g.hhmm.split(':')[0]); setZooTime({time:g.hhmm,label:g.phase,phase:hour<6||hour>=22?'night':hour<8?'dawn':hour>=18?'dusk':'day'}) }
       const next: Record<number, { icon: string; label: string; interaction?: string }> = {}
       for (const [rawId, world] of Object.entries(data.animals || {})) {
+        if (!/^\d+$/.test(rawId)) continue
         if (removedIds.current.has(Number(rawId))) continue
         const id = Number(rawId), tilePos = world.pos || world.tile
         if (tilePos) {
@@ -321,7 +323,7 @@ export default function App() {
           tileMovementRef.current[id]={tile:(world.tile||tilePos).map(Number),path:(world.path||[]).map((t:any)=>t.map(Number)),startedAt:Number(world.pathStartedAt||Date.now()),speed:Number(world.speed||2.5)}
         }
         actionRef.current[id] = String(world.action || 'rest')
-        next[id] = { icon: String(world.intentIcon || '🐾'), label: String(world.phaseLabel || world.intentLabel || world.intent || '散步'), interaction: world.interaction?.icon }
+        next[id] = { icon: String(world.intentIcon || '🐾'), label: String(world.eventBubble || world.phaseLabel || world.intentLabel || world.intent || '散步'), interaction: world.interaction?.icon }
       }
       setIntents(next); setTick(t => t + 1)
     } catch { /* keep last world snapshot */ }
@@ -343,6 +345,8 @@ export default function App() {
     es.onmessage = (message) => {
       try {
         const event = JSON.parse(message.data)
+        if(event.type==='world_event'){window.dispatchEvent(new CustomEvent('zoo-world-event',{detail:event}));void syncWorld();return}
+        if(event.type==='weather_changed'){void syncWorld();return}
         const id = Number(event.actor_id || event.target_id)
         if (removedIds.current.has(id)) return
         if (id) {
@@ -352,7 +356,8 @@ export default function App() {
           if (position && posRef.current[id]) { posRef.current[id].x = Number(position.x); posRef.current[id].y = Number(position.y) }
           if (event.action === 'feed' || event.action === 'visitor_feed' || event.action === 'settle_feed_main') eatingUntilRef.current[id] = Date.now() + 6000
         }
-        if (event.speech) setBroadcast(`园区现场：${event.speech}`)
+        if(event.type==='parrot_echo'&&event.bubbles?.[1])window.setTimeout(()=>{setSpeech(old=>({...old,[id]:event.bubbles[1]}))},3000)
+        if (event.speech&&event.type!=='parrot_echo') setBroadcast(`园区现场：${event.speech}`)
         if (event.type === 'animal_removed' || event.type === 'animal_farewell') { removeAnimal(Number(event.animalId)); refresh(); syncWorld(); return }
         if (event.action === 'animal_born') {
           const bornId=Number(event.actor_id); const mine=stateData?.animals?.find(a=>a.id===bornId)

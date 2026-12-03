@@ -14,6 +14,7 @@ from .core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
                    render_prompt, state_default)
 from .harness import AnimalHarness
 from .world import spawn_state
+from .species_behavior import behavior_fields
 from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe
 
@@ -111,10 +112,11 @@ async def analysis_step(pool, harness: AnimalHarness, aid: int):
         locked = await conn.fetchrow("SELECT analysis_status FROM birth_jobs WHERE animal_id=$1 FOR UPDATE", aid)
         if not locked or locked["analysis_status"] == "complete":
             return True
+        nocturnal, signature_action = behavior_fields(result)
         await conn.execute("""UPDATE animals SET species=$2,species_label=$3,habitat=$4,verdict='已入园',comment=$5,
-          diet=$6,attrs=$7::jsonb,traits=$8::jsonb,birth_status='born' WHERE id=$1""",
+          diet=$6,attrs=$7::jsonb,traits=$8::jsonb,birth_status='born',nocturnal=$9,signature_action=$10 WHERE id=$1""",
           aid, result["species"], result["species_label"], result["habitat"], result["keeper_comment"],
-          result["diet"], result["attrs"], result["traits"])
+          result["diet"], result["attrs"], result["traits"], nocturnal, signature_action)
         await conn.execute("""INSERT INTO personas(animal_id,diet,traits_base,traits_now,attrs_base,attrs_now,backstory,voice,keeper_comment,source_image_key,prompt_version,rendered_prompt)
           SELECT $1,$2,$3::jsonb,$4::jsonb,$5::jsonb,$6::jsonb,$7,$8,$9,a.image_key,'v2.2',$10 FROM animals a WHERE a.id=$1
           ON CONFLICT(animal_id) DO NOTHING""", aid, result["diet"], result["traits"], now_values(result["traits"]),

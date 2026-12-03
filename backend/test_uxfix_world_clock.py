@@ -12,6 +12,9 @@ from datetime import date, datetime, timezone, timedelta
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
+from app.behavior_overlay import overlay_plan, shelter_tiles
+from app.weather import weather_for_date, season_for_date
+from app.world_runtime import read_world
 from app.world import (world_map, animal_sector, HABITAT_SECTOR, safe_destination,
                        is_walkable, tiles_of_address, find_path, spawn_state, advance_movement)
 
@@ -20,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 source = ast.parse((ROOT / 'backend/app/harness.py').read_text())
 names = {'GAME_EPOCH', 'GAME_DAY_ZERO', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}
 functions = {'game_time', 'game_date', 'fallback_plan'}
-methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event'}
+methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event', 'process_encounters'}
 nodes = []
 for node in source.body:
     if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
@@ -105,11 +108,26 @@ def test_manifest_hashes_and_atlas_v3():
 
 def test_snapshot_adapter_does_not_pollute_animals():
     harness = HarnessRules()
+    expected_world = {'gameDate':'2037-01-21', 'weather':'sunny',
+                      'weatherSeed':1110, 'season':'winter', 'activeEvent':None}
+    class Pool:
+        async def fetchrow(self, sql):
+            assert sql == 'SELECT * FROM world_state WHERE id=1'
+            return {'game_date':date(2037,1,21), 'weather':'sunny',
+                    'weather_seed':1110, 'season':'winter'}
+    class Redis:
+        def __init__(self): self.values = {}
+        async def get(self, key): return self.values.get(key)
+        async def set(self, key, value): self.values[key] = value
+    harness.pool, harness.redis = Pool(), Redis()
     async def get_snapshot(): return {'1': {'tile':[3,3], 'path':[]}}
     harness.get_snapshot = get_snapshot
     result = asyncio.run(harness.snapshot_payload())
-    assert set(result) == {'animals','serverTime','gameTime'}
+    assert set(result) == {'animals','serverTime','gameTime','world'}
     assert set(result['animals']) == {'1'}
+    assert result['world'] == expected_world
+    assert json.loads(harness.redis.values['world:state']) == expected_world
+    assert asyncio.run(harness.snapshot_payload())['world'] == expected_world
 
 
 def test_plan_generation_no_llm_and_game_date():
@@ -153,3 +171,45 @@ def test_encounter_memories_require_nearby_evidence():
         assert expected in harness.pool.inserts[-1][4]
         assert '一位游客' in harness.pool.inserts[-1][4]
         assert 'meat' not in harness.pool.inserts[-1][4]
+
+
+def test_sleeping_animals_never_enter_encounters():
+    class Pool:
+        async def fetchrow(self, *args):
+            raise AssertionError('sleeping pair must not query relationships')
+    harness = HarnessRules()
+    harness.pool = Pool()
+    for field in ('action', 'intent'):
+        for sleeper in ('1', '2'):
+            snapshot = {'1': {'tile':[3,3]}, '2': {'tile':[3,3]}}
+            snapshot[sleeper][field] = 'sleep'
+            asyncio.run(harness.process_encounters(snapshot))
+            assert all('interaction' not in animal for animal in snapshot.values())
+
+
+def test_old_rule_plans_regenerate_but_current_version_is_reused():
+    class Pool:
+        def __init__(self, version):
+            self.version = version
+            self.saved = None
+        async def fetchrow(self, sql, *args):
+            if 'daily_plans' in sql:
+                return {'source':'rules', 'plan':[{'old':True}]*12,
+                        'usage':{'rulesVersion':self.version}}
+            return {'habitat':'草原', 'traits_now':{}, 'diet':'食草'}
+        async def fetch(self, *args): return []
+        async def execute(self, sql, *args):
+            assert '"rulesVersion":"1.11.0"' in sql
+            assert 'usage=EXCLUDED.usage' in sql
+            self.saved = args
+    for version in (None, '1.10.0', '1.11.0'):
+        harness = HarnessRules()
+        harness.pool = Pool(version)
+        result = asyncio.run(harness.generate_plan(1, clock={'day':'2026-02-01'}))
+        assert len(result['plan']) == 12
+        if version == '1.11.0':
+            assert harness.pool.saved is None
+            assert result['plan'][0] == {'old':True}
+        else:
+            assert harness.pool.saved is not None
+            assert all('activity' in item for item in result['plan'])
