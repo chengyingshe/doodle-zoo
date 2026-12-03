@@ -56,6 +56,21 @@ docker compose config -q
 log "building and starting stack (layer cache on)..."
 docker compose up -d --build
 
+# Ensure every service actually started; compose can return with dependents
+# stuck in Created when backend health is slow.
+for i in $(seq 1 30); do
+  created=$(docker compose ps -a --format '{{.Service}} {{.State}}' | awk '$2=="created"{print $1}')
+  if [ -n "$created" ]; then
+    echo "services still Created: $created — starting them"
+    docker compose up -d $created
+  fi
+  running=$(docker compose ps --format '{{.Service}}' | wc -l)
+  total=$(docker compose ps -a --format '{{.Service}}' | wc -l)
+  if [ "$running" -eq "$total" ]; then break; fi
+  sleep 10
+done
+docker compose ps
+
 # --- health checks ---
 log "waiting for backend health..."
 ok=0
