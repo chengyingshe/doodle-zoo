@@ -81,6 +81,8 @@ app = FastAPI(title="Doodle Zoo API", version="2.0.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=512, compresslevel=6)
 app.add_exception_handler(AuthError, auth_error_handler)
 app.include_router(auth_router)
+from .garden_routes import router as garden_router
+app.include_router(garden_router)
 app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
 
@@ -417,7 +419,12 @@ async def get_world_map():
 
 @app.get("/api/world/snapshot")
 async def world_snapshot():
-    return await app.state.harness.snapshot_payload()
+    payload = await app.state.harness.snapshot_payload()
+    from .growth import growth_fields
+    for row in await app.state.pool.fetch("SELECT id,exp FROM animals WHERE birth_status='born'"):
+        if str(row['id']) in payload['animals']:
+            payload['animals'][str(row['id'])].update(growth_fields(row['exp']))
+    return payload
 
 
 @app.get("/api/world/stream")
@@ -480,6 +487,8 @@ async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
                   rate_count=d.rate_count,five_star_count=d.five_star_count,pick_count=d.pick_count,play_count=d.play_count,
                   soothe_count=d.soothe_count,achievements=d.achievements,tasks_date=d.tasks_date,tasks=d.tasks,updated_at=now()
                   FROM devices d WHERE u.id=$1 AND d.device_id=$2""", user["id"], body.deviceId)
+            from .legacy import merge_device_progress
+            await merge_device_progress(conn, user['id'], body.deviceId)
     return {"adoptedAnimalId": animal["id"] if animal else None}
 
 
@@ -534,6 +543,18 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
     pub["signatureAction"] = pub["animal"]["signatureAction"] = rating_row["signature_action"]
     snap=await app.state.harness.get_snapshot()
     current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
+    from .growth import growth_fields, growth_history
+    from .affinity import visitor_key, read_affinity, affinity_fields
+    from .harness import game_date
+    pub['growth'] = growth_fields(rating_row['exp'])
+    async with app.state.pool.acquire() as conn:
+        pub['growth']['history'] = await growth_history(conn, aid, game_date())
+        pub['affinity'] = await read_affinity(conn, visitor_key(user, deviceId), aid, game_date()) if user or deviceId else affinity_fields()
+    pub['greeting'] = None
+    if pub['affinity']['points'] >= 30:
+        nickname = (user.get('nickname') or '朋友') if user else '朋友'
+        sound = {'cat': '喵', 'dog': '汪', 'bird': '啾', 'duck': '嘎'}.get(pub['animal'].get('species'), '嘿')
+        pub['greeting'] = f"{sound}，{nickname}，你来啦！" if pub['affinity']['points'] < 70 else f"{nickname}，好想和你待在一起！" if pub['affinity']['points'] < 150 else f"{nickname}，有你在就是最开心的一天！"
     if not is_owner: return {"access":"public",**pub,"currentState":current_state}
     p=await app.state.pool.fetchrow("SELECT traits_base,traits_now,attrs_base,attrs_now FROM personas WHERE animal_id=$1",aid)
     yesterday=await app.state.pool.fetchrow("SELECT state FROM attr_snapshots WHERE animal_id=$1 AND snapshot_date<current_date ORDER BY snapshot_date DESC LIMIT 1",aid)
@@ -562,10 +583,20 @@ async def enqueue(body:EventIn, request:Request, user=Depends(get_current_user_o
         return await interact_animal(request, {**body.model_dump(), "action": "feed"}, user)
     progress = {}
     async with app.state.pool.acquire() as conn, conn.transaction():
+        # Match feed/rating lock order: animal -> visitor -> affinity.
+        if not await conn.fetchval('SELECT id FROM animals WHERE id=$1 FOR UPDATE', body.animalId):
+            raise HTTPException(404, '找不到这只动物')
         progress = await record_visitor_action(conn, user, body.deviceId, action, body.animalId)
+        if action in {'pet', 'soothe'}:
+            from .progression import interaction
+            from .harness import game_date
+            progress.update(await interaction(conn, user, body.deviceId, body.animalId, action, game_date()))
         delta={"queued":True,"deviceId":body.deviceId,"nickname":visitor_name(user,dict(animal))}
         row=await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES(NULL,$1,$2,$3,$4::jsonb) RETURNING *","visitor_"+action,body.animalId,delta["nickname"],delta)
     event=dict(row); event["ts"]=event["ts"].isoformat(); await app.state.harness.publish(event)
+    from .progression import announce, note_visitor
+    await announce(app.state.harness, body.animalId, progress.get('growth'))
+    await note_visitor(app.state.harness, user, body.deviceId, body.animalId, delta['nickname'])
     await settle_environment(body.animalId, "pet" if action == "soothe" else action, event["id"])
     return {"queued":True,"eventId":row["id"],**progress}
 

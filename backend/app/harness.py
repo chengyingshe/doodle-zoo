@@ -179,8 +179,9 @@ class AnimalHarness:
     async def get_snapshot(self) -> dict[str, Any]:
         raw = await self.redis.get("world:snapshot")
         if not raw: return {}
-        try: return json.loads(raw)
+        try: snapshot = json.loads(raw)
         except (ValueError, TypeError): return {}
+        return snapshot
 
     async def snapshot_payload(self) -> dict[str, Any]:
         """HTTP adapter: metadata stays outside the animal-ID keyed Redis map."""
@@ -195,6 +196,10 @@ class AnimalHarness:
                 "world": await read_world(self.pool, self.redis)}
 
     async def save_snapshot(self, snapshot: dict[str, Any]):
+        from .growth import growth_fields
+        for row in await self.pool.fetch("SELECT id,exp FROM animals WHERE birth_status='born'"):
+            if str(row['id']) in snapshot:
+                snapshot[str(row['id'])].update(growth_fields(row['exp']))
         # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
         # a deleted animal by saving an older copy of the snapshot.
         await self.redis.eval("""
@@ -224,6 +229,12 @@ class AnimalHarness:
         row = await self.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING *", actor_id, action, target_id, speech, delta or {})
         event = dict(row); event["ts"] = event["ts"].isoformat()
         await self.publish(event)
+        from .progression import award
+        if action == 'self_forage' and (delta or {}).get('found'):
+            await award(self, actor_id, 'forage', game_date())
+        elif action == 'encounter_play':
+            for aid in {actor_id, target_id} - {None}:
+                await award(self, aid, 'social', game_date())
         return event
 
     async def parrot_echo(self, aid, source_event):
@@ -242,6 +253,8 @@ class AnimalHarness:
             if not inserted: return
             from .event_runtime import event_memory
             await event_memory(conn,aid,inserted,'学着伙伴说了两句俏皮话')
+        from .progression import award
+        await award(self, aid, 'event', day)
         await self.publish({'type':'parrot_echo','actor_id':aid,'speech':'你好呀！你好呀！','bubbles':['你好呀！你好呀！','今天也要开心哦！']})
 
     async def remember_event(self, event: dict[str, Any]):
@@ -447,14 +460,35 @@ class AnimalHarness:
         mains = list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"), []) if animal.get("species") == "custom" else DIETS.get(animal.get("species"), []))
         preferred = [item for item in candidates if stocks.get(item[0],0) >= 1 and SOURCE_MAP.get(item[0],{}).get("food") in mains]
         available = [item for item in candidates if stocks.get(item[0],0) >= 1]
-        source_id, _obj = random.choice(preferred or available or candidates)
+        # The old source choice is untouched when no reachable mature crop exists.
+        from .planting import forage_sources
+        async with self.pool.acquire() as conn:
+            gardens = await forage_sources(conn, animal)
+        gardens = [g for g in gardens if g['food'] in mains and g['interactTiles']
+                   and find_path(own.get('tile', [0, 0]), g['interactTiles'], animal)]
+        ordinary = preferred or available or candidates
+        if gardens:
+            choices = [(sid, interact_tiles(sid)) for sid, _ in ordinary]
+            choices += [(g['id'], g['interactTiles']) for g in gardens]
+            source_id, goals = random.choices(choices, weights=[1.0]*len(ordinary)+[.3]*len(gardens))[0]
+            return goals, source_id
+        source_id, _obj = random.choice(ordinary)
         return interact_tiles(source_id), source_id
 
     async def complete_activity(self, aid: int, own: dict[str, Any], activity: str, animal: dict[str, Any]):
         state=own.setdefault("state",{}); event_action=activity; delta: dict[str, Any] = {"source":"autonomous"}
         if activity=="forage":
             source_id = own.get("forageTarget"); source = SOURCE_MAP.get(source_id or ""); ate = False
-            if source:
+            if source_id and source_id.startswith('garden:'):
+                from .planting import animal_eat, CROPS
+                async with self.pool.acquire() as conn, conn.transaction():
+                    eaten = await animal_eat(conn, int(source_id.split(':')[1]), aid)
+                    if eaten:
+                        ate = True
+                        source = {'food': eaten['food'], 'label': CROPS[eaten['food']]['label']}
+                        await conn.execute('INSERT INTO animal_memories(animal_id,importance,content,metadata) VALUES($1,3,$2,$3::jsonb)',
+                                           aid, eaten['memory']['text'], {'gardenPlot': int(source_id.split(':')[1])})
+            elif source:
                 async with self.pool.acquire() as conn, conn.transaction():
                     await _ensure_and_refresh_sources(conn)
                     row = await conn.fetchrow("SELECT stock FROM sources WHERE id=$1 FOR UPDATE", source_id)
@@ -543,6 +577,13 @@ class AnimalHarness:
         for row in missing: await self.add_agent(dict(row))
         snapshot=await self.get_snapshot(); clock=game_time()
         world = await sync_weather(self.pool, self.redis, game_date(clock), self.publish)
+        from .planting import advance_growth
+        async with self.pool.acquire() as conn:
+            await advance_growth(conn, game_date(clock))
+            if await self.redis.get('growth:pruned-day') != clock['day']:
+                from .growth import prune_exp_events
+                await prune_exp_events(conn)
+                await self.redis.set('growth:pruned-day', clock['day'])
         plans={aid: (await self.generate_plan(aid, clock=clock))["plan"] for aid in self.agents}
         animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE birth_status='born'")}
         friend_edges = await self.pool.fetch("SELECT a_id,b_id FROM relationships WHERE affinity>0")
@@ -615,6 +656,11 @@ class AnimalHarness:
                         goals, target = event['goals'], None
                         own['forageTarget'] = None
                     else: goals,target=self.destination_tiles(activity,own,snapshot,aid,animal); own["forageTarget"]=None
+                    if not attending and activity in {'walk', 'rest', 'social', 'play', 'sunbathe', 'groom'}:
+                        from .visitor_presence import approach_goal
+                        nearby = await approach_goal(self.pool, self.redis, aid, animal, own, random)
+                        if nearby:
+                            goals = nearby
                     route=start_path(own,goals,animal)
                     own.update({"intent":activity,"intentLabel":item["label"] if activity == item["activity"] else ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"targetId":target,"phase":"moving" if route else "acting"})
                     arrived = not route
@@ -648,6 +694,15 @@ class AnimalHarness:
                             own.update(signatureAction=song.id, phaseLabel=song.label, actionAnim='note')
                 else:
                     await signature_tick(self.pool, aid, animal, own, contexts, clock['day'])
+                from .progression import award
+                from .schedule_progress import mark_completed
+                if own.get('signatureAction'):
+                    await award(self, aid, 'signature', game_date(clock), own)
+                if attending and own.get('phase') == 'acting' and own.get('growthEvent') != event['id']:
+                    await award(self, aid, 'event', game_date(clock), own)
+                    own['growthEvent'] = event['id']
+                if mark_completed(own, clock, plans.get(aid, [])):
+                    await award(self, aid, 'schedule', game_date(clock), own)
                 own.setdefault("forageTarget",None); own["updated_at"]=datetime.now(timezone.utc).isoformat()
             except Exception:
                 print(f"world tick animal {aid} failed:", flush=True)

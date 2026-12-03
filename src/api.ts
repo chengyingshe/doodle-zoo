@@ -95,7 +95,36 @@ function sharedWorldSnapshot(){
   if(!snapshotPromise||(!snapshotPending&&Date.now()-snapshotAt>1000)){snapshotPending=true;snapshotPromise=loadManifest().then(()=>apiFetch<{animals:Record<string,any>;world?:{weather:string;season:string;gameDate:string;activeEvent:any};gameTime?:{day:string;hhmm:string;phase:string}}>('/api/world/snapshot',{signal:AbortSignal.timeout(15000)})).catch(e=>{snapshotPromise=undefined;throw e}).finally(()=>{snapshotPending=false;snapshotAt=Date.now()})}
   return snapshotPromise
 }
+// Native EventSource cannot attach bearer headers. Keep private notifications on a
+// separate fetch stream, restarting and aborting immediately on identity changes.
+export function subscribeVisitorEvents(deviceId:string,onEvent:(event:any)=>void):()=>void {
+  let stopped=false,generation=0,controller:AbortController|undefined,timer:ReturnType<typeof setTimeout>|undefined
+  const connect=async(version:number)=>{
+    controller=new AbortController()
+    try {
+      const token=getAccessToken(),headers=new Headers({Accept:'text/event-stream'})
+      if(token)headers.set('Authorization',`Bearer ${token}`)
+      const response=await fetch(`/api/visitor/stream?deviceId=${encodeURIComponent(deviceId)}`,{headers,signal:controller.signal,cache:'no-store'})
+      if(response.status===401){await refreshAccess();throw new Error('Visitor stream authentication expired')}
+      if(!response.ok||!response.body)throw new Error('Visitor stream unavailable')
+      const reader=response.body.getReader(),decoder=new TextDecoder();let buffer=''
+      try {while(!stopped&&version===generation){const {done,value}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true}).replace(/\r/g,'');let boundary:number;while((boundary=buffer.indexOf('\n\n'))>=0){const block=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);const lines=block.split('\n'),data=lines.filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n'),type=lines.find(line=>line.startsWith('event:'))?.slice(6).trim();if(data&&version===generation&&!stopped){try{const event=JSON.parse(data);onEvent(type&&!event.type?{...event,type}:event)}catch{ /* Ignore malformed frames and heartbeat comments. */ }}}if(buffer.length>262144)throw new Error('Visitor event frame too large')}}finally{await reader.cancel().catch(()=>{});reader.releaseLock()}
+    }catch{ /* Offline/reconnecting: never expose visitor identity or tokens. */ }
+    finally{if(!stopped&&version===generation)timer=setTimeout(()=>void connect(version),5000)}
+  }
+  const restart=()=>{generation++;controller?.abort();if(timer)clearTimeout(timer);void connect(generation)}
+  window.addEventListener('zoo-auth-change',restart);restart()
+  return()=>{stopped=true;generation++;controller?.abort();if(timer)clearTimeout(timer);window.removeEventListener('zoo-auth-change',restart)}
+}
+export interface VisitorAffinity { animalId?: number; points:number; streakDays?:number; streak?:number; label?:string; lastInteractGameDate:string|null; tier?:string; greeting?:string }
+export type Crop = 'apple'|'carrot'|'seed'|'berry'|'grass'
+export interface GardenPlot { id:number; region:string; plotIndex:number; x:number; y:number; crop:Crop|null; state:'empty'|'growing'|'ready'; progress:number; readyGameDate:string|null; remainingYield?:number }
+export interface GardenState { plots:GardenPlot[]; plantingRemaining:number }
 export const api = {
+  affinity:async(deviceId:string)=>{const d=await apiFetch<{affinities?:VisitorAffinity[];animals?:Record<string,VisitorAffinity>}>(`/api/affinity?deviceId=${encodeURIComponent(deviceId)}`);return {affinities:d.affinities||Object.entries(d.animals||{}).map(([id,a])=>({...a,animalId:Number(id)}))}},
+  garden:async(deviceId:string):Promise<GardenState>=>{const d=await apiFetch<any>(`/api/garden?deviceId=${encodeURIComponent(deviceId)}`);return {...d,plantingRemaining:d.plantingRemaining??Math.max(0,(d.dailyLimit??3)-(d.plantedToday??0)),plots:(d.plots||[]).map((p:any)=>({...p,progress:p.growthDays?Math.min(1,(p.progress||0)/p.growthDays):(p.progress||0),x:p.x??p.tile?.[0],y:p.y??p.tile?.[1],plotIndex:p.plotIndex??p.plot_index,readyGameDate:p.readyGameDate??p.ready_game_date,remainingYield:p.remainingYield??p.remaining}))}},
+  plant:(id:number,crop:Crop,deviceId:string)=>apiFetch(`/api/garden/${id}/plant`,{method:'POST',body:JSON.stringify({crop,deviceId})}),
+  harvest:async(id:number,deviceId:string)=>{const d=await apiFetch<any>(`/api/garden/${id}/harvest`,{method:'POST',body:JSON.stringify({deviceId})});return {...d,foodId:d.foodId??d.food,quantity:d.quantity??d.amount} as {foodId?:string;quantity?:number;message?:string}},
   list:(deviceId:string)=>apiFetch(`/api/listAnimals?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   state:(deviceId:string)=>apiFetch(`/api/state?deviceId=${encodeURIComponent(deviceId)}&guestSessionId=${encodeURIComponent(guest())}`),
   species:()=>apiFetch<SpeciesCatalog>('/api/species'),

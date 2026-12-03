@@ -2,9 +2,10 @@ import { useEffect, useRef, useState, useCallback } from 'react'
 import { canReleaseAnimal, ReleaseButton, ReleaseDialog } from './ReleaseAnimal'
 import DrawPad, { type DrawDraft } from './DrawPad'
 import AnimalPanel from './AnimalPanel'
+import { affinityLabel } from './Growth'
 import RelationshipGraph from './RelationshipGraph'
 import ZooMap, { type DayPhase } from './ZooMap'
-import { api, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus, type SpeciesCatalog, type SpeciesMode } from './api'
+import { api, subscribeVisitorEvents, authApi, getAccessToken, getDeviceId, getGuestSessionId, getNickname, setNickname, getThemePref, setThemePref, isDarkTheme, trackVisit, ApiError, type User, type VisitStats, type ThemePref, type BirthStatus, type SpeciesCatalog, type SpeciesMode } from './api'
 import { HeaderAuthSkeleton, AdminLogin, AdminPage, LoginModal, OAuthCallback, PrivacyPage, ProfilePage, logout } from './AuthUI'
 import {
   SPECIES, HABITATS, HABITAT_GROUND, PREDATORS, areFriends, isPreyOf,
@@ -153,6 +154,7 @@ export default function App() {
   }, [view])
   const [panelId, setPanelId] = useState<number | null>(null)
   const [graphFocus, setGraphFocus] = useState<number | null>(null)
+  useEffect(()=>subscribeVisitorEvents(deviceId,event=>{if(event.type!=='crop_harvested')return;const d=event.payload||event;const crop=FOOD_MAP[d.crop||d.food]?.label||'作物';showToast(d.message||`你种的${crop}被${d.nickname||d.harvesterNickname||'访客'}收获啦`);window.dispatchEvent(new Event('zoo-garden-refresh'))}),[deviceId])
   const [sseStatus, setSseStatus] = useState<'connecting' | 'live' | 'retrying'>('connecting')
   const [flash, setFlash] = useState(0)
   const [controlled, setControlled] = useState<number | null>(null)
@@ -180,6 +182,8 @@ export default function App() {
   const dark = isDarkTheme(themePref)
   const [zooTime, setZooTime] = useState<{phase:DayPhase;time:string;label:string}>({phase:'day',time:'--:--',label:'游戏时间'})
   const [hungryFirst, setHungryFirst] = useState(false)
+  const [affinityFirst,setAffinityFirst]=useState(false),[affinities,setAffinities]=useState<Record<number,number>>({}),[affinityError,setAffinityError]=useState('')
+  useEffect(()=>{let live=true,version=0;const load=async()=>{const request=version;try{const d=await api.affinity(deviceId);if(live&&request===version){const points=Object.fromEntries(d.affinities.map(a=>[a.animalId,a.points]));setAffinities(points);setAffinityError('');window.dispatchEvent(new CustomEvent('zoo-affinities',{detail:points}))}}catch{if(live&&request===version)setAffinityError('亲密度暂未载入')}};const auth=()=>{version++;setAffinities({});window.dispatchEvent(new CustomEvent('zoo-affinities',{detail:{}}));void load()};void load();const timer=setInterval(load,15000);window.addEventListener('zoo-auth-change',auth);window.addEventListener('zoo-affinity-refresh',load);return()=>{live=false;clearInterval(timer);window.removeEventListener('zoo-auth-change',auth);window.removeEventListener('zoo-affinity-refresh',load)}},[deviceId])
   const phase: DayPhase = zooTime.phase
 
   // draw flow
@@ -302,6 +306,8 @@ export default function App() {
     const t = window.setInterval(() => void refresh(), 5000)
     return () => window.clearInterval(t)
   }, [pendingBirthKey, refresh])
+  useEffect(()=>{const updated=()=>{void refresh()};window.addEventListener('zoo-inventory-refresh',updated);return()=>window.removeEventListener('zoo-inventory-refresh',updated)},[refresh])
+  useEffect(()=>{const timers=new Set<ReturnType<typeof setTimeout>>();const greet=(e:Event)=>{const d=(e as CustomEvent).detail;setSpeech(old=>({...old,[d.animalId]:d.text}));const timer=setTimeout(()=>{setSpeech(old=>{if(old[d.animalId]!==d.text)return old;const next={...old};delete next[d.animalId];return next});timers.delete(timer)},8000);timers.add(timer)};const clear=()=>setSpeech({});window.addEventListener('zoo-greeting',greet);window.addEventListener('zoo-auth-change',clear);return()=>{timers.forEach(clearTimeout);window.removeEventListener('zoo-greeting',greet);window.removeEventListener('zoo-auth-change',clear)}},[])
   const refreshSpecies = useCallback(async () => {
     try { setSpeciesCatalog(await api.species()) } catch { setSpeciesCatalog(old => old.predefined.length ? old : { predefined: SPECIES, custom: [] }) }
   }, [])
@@ -347,6 +353,7 @@ export default function App() {
         const event = JSON.parse(message.data)
         if(event.type==='world_event'){window.dispatchEvent(new CustomEvent('zoo-world-event',{detail:event}));void syncWorld();return}
         if(event.type==='weather_changed'){void syncWorld();return}
+        if(event.type==='animal_levelup'){const d=event.payload||event;const animalId=Number(d.animalId||event.actor_id);window.dispatchEvent(new CustomEvent('zoo-levelup',{detail:{animalId,level:d.level}}));void syncWorld();void refresh();return}
         const id = Number(event.actor_id || event.target_id)
         if (removedIds.current.has(id)) return
         if (id) {
@@ -705,7 +712,7 @@ export default function App() {
       {view === 'oauth-github' && <OAuthCallback provider="github" onSuccess={loggedIn}/>}
       {view === 'oauth-google' && <OAuthCallback provider="google" onSuccess={loggedIn}/>}
 
-      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2><label><input type="checkbox" checked={hungryFirst} onChange={e=>setHungryFirst(e.target.checked)}/> 最饿优先</label>{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:[...(stateData.animals||[])].sort((a,b)=>hungryFirst?a.satiety-b.satiety:0).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><span className="animal-avatar" style={{background:`hsl(${a.id*47%360} 45% 45%)`}}>{a.name.slice(0,1)}{(a.thumbUrl||a.imageUrl)&&<img src={a.thumbUrl || a.imageUrl} alt={a.name} onError={e=>{e.currentTarget.style.display='none'}}/>}</span><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level}</small>}{!pending&&<span className="mini-stats"><label>饱食 <meter min="0" max="100" low={35} value={a.satiety}/></label><label>心情 <meter min="0" max="100" low={35} value={(a as any).mood ?? a.affection}/></label>{a.satiety<35&&<em>饿了</em>}</span>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}{mayRelease(a)&&<ReleaseButton animal={a} onRelease={requestRelease}/>}</div>})}</>}</section>}
+      {view === 'mine' && <section className="panel mine-page"><h2>我的动物</h2><label><input type="checkbox" checked={hungryFirst} onChange={e=>{setHungryFirst(e.target.checked);setAffinityFirst(false)}}/> 最饿优先</label><label><input type="checkbox" checked={affinityFirst} onChange={e=>{setAffinityFirst(e.target.checked);setHungryFirst(false)}}/> 亲密度优先</label>{affinityError&&<small role="status">{affinityError}</small>}{!stateData?<div className="loading-skeleton"><span/>正在找到你的动物…</div>:<>{!user&&(stateData.animals||[]).some(a=>a.guestCreated)&&<div className="guest-banner">登录后可永久保存并管理它；离开后动物仍会留在园中。 <button onClick={()=>setShowLogin(true)}>登录并认领</button></div>}{(stateData.animals||[]).length===0?<div className="empty-state"><h3>这里还没有你的动物</h3><p>{user?'画一只新朋友，它会一直保存在账号里。':'游客每台设备可画 1 只；离开后动物留在园中，登录后可以认领。'}</p><button className="btn primary" onClick={()=>setView('draw')}>去画一只</button></div>:[...(stateData.animals||[])].sort((a,b)=>affinityFirst?(affinities[b.id]||0)-(affinities[a.id]||0):hungryFirst?a.satiety-b.satiety:0).map(a=>{const b=a.birth||{};const pipelineDone=b.analysis==='complete'&&['complete','partial'].includes(b.frames||'')&&['complete','partial'].includes(b.relationships||'');const pending=a.birthStatus!=='born'||!pipelineDone;const failed=a.birthStatus==='failed'||b.analysis==='failed';return <div className={`my-animal ${pending?'pending-animal':''} ${birthId===a.id?'new-birth-card':''}`} key={a.id} onClick={()=>!pending&&setPanelId(a.id)}><span className="animal-avatar" style={{background:`hsl(${a.id*47%360} 45% 45%)`}}>{a.name.slice(0,1)}{(a.thumbUrl||a.imageUrl)&&<img src={a.thumbUrl || a.imageUrl} alt={a.name} onError={e=>{e.currentTarget.style.display='none'}}/>}</span><span><b>{a.name} {a.guestCreated&&!a.ownerUserId&&<em className="guest-tag">游客</em>}</b>{pending?<><small>{failed?'出生遇到问题':'正在出生，约 1–3 分钟后入园'}</small><span className="mini-progress"><i className={b.analysis==='complete'?'done':''}>① 认识外形</i><i className={['complete','partial'].includes(b.frames)?'done':''}>② 准备动作</i><i className={['complete','partial'].includes(b.relationships)?'done':''}>③ 认识伙伴</i></span></>:<small>{a.speciesLabel}{a.isCustom&&<em className="custom-species-tag">自创物种</em>} · {a.habitat} · Lv.{a.level} · {affinityLabel(affinities[a.id]||0)} {affinities[a.id]||0} 点</small>}{!pending&&<span className="mini-stats"><label>饱食 <meter min="0" max="100" low={35} value={a.satiety}/></label><label>心情 <meter min="0" max="100" low={35} value={(a as any).mood ?? a.affection}/></label>{a.satiety<35&&<em>饿了</em>}</span>}</span>{failed&&<button className="btn small" onClick={e=>{e.stopPropagation();api.retryBirth(a.id,deviceId).then(()=>{showToast('已重新排队');refresh()}).catch(e=>showToast(e.message))}}>重试</button>}{!pending&&<i>打开面板 →</i>}{mayRelease(a)&&<ReleaseButton animal={a} onRelease={requestRelease}/>}</div>})}</>}</section>}
 
       {view === 'graph' && <RelationshipGraph removedIds={farewellIds} focusId={graphFocus} onAnimal={setPanelId}/>}
 
@@ -745,7 +752,7 @@ export default function App() {
               <div><h2>动物园大地图</h2><p>12 个区域 · 6 个栖息地，点采集点拿食物，点动物看档案。</p></div>
               <span className="map-inventory">🎒 背包 {inventoryTotal}</span>
             </div>
-            <ZooMap animals={animals} sources={stateData?.sources || {}} mapSources={MAP_SOURCES} sourcePositions={SOURCE_POSITIONS}
+            <ZooMap affinities={affinities} animals={animals} sources={stateData?.sources || {}} mapSources={MAP_SOURCES} sourcePositions={SOURCE_POSITIONS}
               positions={posRef} phase={phase} time={zooTime.time} phaseLabel={zooTime.label} flashHabitat={flashHabitat} flash={flash} birthId={birthId}
               controlled={controlled} speech={speech} intents={intents} frameFor={frameFor} onAnimal={onAnimalClick} onCollect={collect}
               habitatRef={(name,node)=>{habitatRefs.current[name]=node}} feedStation={<aside className="feed-station" aria-label="饲料站">

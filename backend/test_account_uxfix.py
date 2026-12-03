@@ -77,7 +77,7 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn('soothe', legacy.merge_progress(account, device, 'today')['tasks'])
 
     async def test_account_soothe_and_distinct_pet_task(self):
-        row = dict(tasks_date=datetime.now(timezone.utc).date().isoformat(), tasks={}, soothe_count=0, keeper_points=0, achievements=[])
+        row = dict(tasks_date=legacy.task_day(), tasks={}, soothe_count=0, keeper_points=0, achievements=[])
         conn = SimpleNamespace(fetchrow=AsyncMock(return_value=row), execute=AsyncMock())
         with patch.object(legacy, 'refresh_achievements', AsyncMock(return_value=[])):
             result = await legacy.record_visitor_action(conn, {'id': 42}, 'device', 'soothe', 7)

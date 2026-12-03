@@ -76,7 +76,20 @@ TASKS = [
     {"id": "feed", "label": "喂对 3 次主食", "target": 3, "route": "map"},
     {"id": "rate", "label": "给 2 只动物打分", "target": 2, "route": "map"},
     {"id": "soothe", "label": "安抚 1 只动物", "target": 1, "route": "map"},
+    {"id": "plant", "label": "种一块地", "target": 1, "route": "map"},
+    {"id": "harvest", "label": "收获一次", "target": 1, "route": "map"},
 ]
+
+
+def task_day() -> str:
+    from .harness import game_date
+    return game_date().isoformat()
+
+
+def daily_tasks(day: str) -> list[dict]:
+    import hashlib
+    # Stable across workers/restarts, rotating the same three slots for everyone.
+    return sorted(TASKS, key=lambda task: hashlib.sha256(f"{day}:{task['id']}".encode()).digest())[:3]
 TREE_IDS = ("forest", "grassland", "rainforest")
 
 
@@ -135,7 +148,7 @@ async def _device(conn: asyncpg.Connection, device_id: str, *, lock: bool = Fals
     row = await conn.fetchrow("SELECT * FROM devices WHERE device_id=$1" + suffix, device_id)
     assert row
     data = dict(row)
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = task_day()
     if data["tasks_date"] != today:
         data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "soothe": 0}, []
         await conn.execute("UPDATE devices SET tasks_date=$2,tasks=$3,tasks_claimed=$4 WHERE device_id=$1", device_id, today, data["tasks"], data["tasks_claimed"])
@@ -170,7 +183,7 @@ async def _user_state(conn: asyncpg.Connection, user_id: int, *, lock: bool = Fa
     if not row:
         raise HTTPException(401, "用户不存在")
     data = dict(row)
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = task_day()
     if data["tasks_date"] != today:
         data["tasks_date"], data["tasks"], data["tasks_claimed"] = today, {"feed": 0, "rate": 0, "soothe": 0}, []
         await conn.execute("UPDATE users SET tasks_date=$2,tasks=$3,tasks_claimed=$4,updated_at=now() WHERE id=$1", user_id, today, data["tasks"], data["tasks_claimed"])
@@ -279,7 +292,7 @@ async def legacy_state_post(request: Request, body: dict[str, Any] = Body(...), 
         dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, str(device_id), lock=True)
         task_list = await available_tasks(conn, device_id, user, body.get("guestSessionId"))
         # A completed rate task remains claimable after its last eligible animal was rated.
-        task = next((t for t in task_list + TASKS if t["id"] == claim), None)
+        task = next((t for t in task_list + daily_tasks(task_day()) if t["id"] == claim), None)
         if not task: raise HTTPException(400, "未知的任务")
         progress = (dev["tasks"] or {}).get(task["id"], 0)
         claimed = list(dev["tasks_claimed"] or [])
@@ -360,6 +373,11 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
                 await conn.execute("UPDATE users SET soothe_count=soothe_count+1,tasks=$2,keeper_points=keeper_points+$3,updated_at=now() WHERE id=$1", user["id"], tasks, points)
             else:
                 await conn.execute("UPDATE devices SET soothe_count=soothe_count+1,tasks=$2,keeper_points=keeper_points+$3 WHERE device_id=$1", device_id, tasks, points)
+        progression = None
+        affinity_action = ('feed_' + feed_effect) if action == 'feed' and feed_effect in {'main', 'supplement'} else 'soothe' if action == 'soothe' else None
+        if dev and affinity_action:
+            from .progression import interaction
+            progression = await interaction(conn, user, device_id, int(animal_id), affinity_action, task_day())
         if dev and points:
             await _add_board(conn, nickname, points)
         event = await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,delta) VALUES(NULL,$1,$2,$3) RETURNING *", f"visitor_{action}", int(animal_id), event_delta)
@@ -370,6 +388,10 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
         inventory = (await conn.fetchval("SELECT inventory FROM users WHERE id=$1", user["id"])) if user else ((await conn.fetchval("SELECT inventory FROM devices WHERE device_id=$1", device_id)) if device_id else None)
     payload = dict(event); payload["ts"] = payload["ts"].isoformat()
     await request.app.state.harness.publish(payload)
+    from .progression import announce, note_visitor
+    if progression:
+        await announce(request.app.state.harness, int(animal_id), progression['growth'])
+    await note_visitor(request.app.state.harness, user, device_id, int(animal_id), nickname)
     from .main import settle_environment
     settle_kind = f"feed_{feed_effect}" if action == "feed" else ("soothe" if action == "soothe" else None)
     if settle_kind:
@@ -383,7 +405,13 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
     message = (f"吃得很香！饱食 +{gain:g}" if feed_effect == "main" else
                f"尝了点零食，饱食 +{gain:g}" if feed_effect == "supplement" else
                f"它不爱吃{FOOD_LABEL.get(feed_food, '这种食物')}，主食是{'、'.join(FOOD_LABEL.get(food, '专属食物') for food in mains) or '专属食物'}") if action == "feed" else None
+    if message and progression and feed_effect in {'main', 'supplement'}:
+        points = progression['affinity']['points']
+        reaction = ('吃得很香', '开心地看了看你', '亲昵地摇了摇身子', '蹭了蹭你的手', '依偎着你，舍不得离开')
+        tier = sum(points >= cutoff for cutoff in (10, 30, 70, 150))
+        message = f'{reaction[tier]}！饱食 +{gain:g}'
     return {"animal": result_animal, "state": state, "inventory": inventory,
+            "affinity": progression['affinity'] if progression else None,
             "feedMessage": message, "satietyGain": gain,
             "apples": inventory.get("apple", 0) if inventory else None, "leveledUp": False,
             "feedEffect": feed_effect, "feedFood": feed_food}
@@ -414,6 +442,8 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
         avg = round(sum(values) / len(values), 1)
         await conn.execute("UPDATE animals SET ratings=$2,rating_count=$3,rating_avg=$4 WHERE id=$1", animal_id, ratings, len(values), avg)
         dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, device_id, lock=True)
+        from .progression import interaction
+        progression = await interaction(conn, user, device_id, animal_id, 'rate', task_day())
         tasks = dict(dev["tasks"] or {}); tasks["rate"] = tasks.get("rate", 0) + 1
         if user:
             await conn.execute("UPDATE users SET rate_count=rate_count+1,five_star_count=five_star_count+$2,tasks=$3,keeper_points=keeper_points+3,updated_at=now() WHERE id=$1", user["id"], 1 if stars == 5 else 0, tasks)
@@ -530,7 +560,9 @@ async def merge_device_progress(conn, user_id: int, device_id: str) -> None:
     # login must not restore food already spent on the account.
     account = await _user_state(conn, user_id, lock=True)
     device = await _device(conn, device_id, lock=True)
-    merged = merge_progress(account, device, datetime.now(timezone.utc).date().isoformat())
+    from .affinity import merge_device_affinity
+    await merge_device_affinity(conn, user_id, device_id)
+    merged = merge_progress(account, device, task_day())
     keys = list(merged)
     await conn.execute("UPDATE users SET " + ",".join(f"{key}=${i+2}" for i, key in enumerate(keys)) + ",updated_at=now() WHERE id=$1", user_id, *(merged[key] for key in keys))
 
@@ -593,4 +625,4 @@ async def available_tasks(conn, device_id, user=None, guest_session_id=None) -> 
         AND NOT (owner_user_id IS NOT DISTINCT FROM $2::bigint AND $2::bigint IS NOT NULL)
         AND NOT ($2::bigint IS NULL AND owner_user_id IS NULL AND guest_created AND NOT guest_released
           AND device_id=$3 AND (guest_session_id IS NULL OR guest_session_id=$4)))""", rating_key, user["id"] if user else None, device_id, guest_session_id)
-    return [({"id": "pet", "label": "抚摸 2 只动物", "target": 2, "route": "map"} if task["id"] == "rate" and not available else task) for task in TASKS]
+    return [({"id": "pet", "label": "抚摸 2 只动物", "target": 2, "route": "map"} if task["id"] == "rate" and not available else task) for task in daily_tasks(task_day())]
