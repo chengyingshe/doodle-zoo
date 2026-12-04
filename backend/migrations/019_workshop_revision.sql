@@ -32,4 +32,12 @@ CREATE TABLE IF NOT EXISTS gather_stats_daily (
  PRIMARY KEY(game_date,animal_id,item_key)
 );
 ALTER TABLE garden_plots ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
+-- Keep the recent-feeding context query off unrelated autonomous events.
+DO $$ BEGIN
+ IF to_regclass('world_events') IS NOT NULL THEN
+ CREATE INDEX IF NOT EXISTS world_events_recent_feed_idx
+ ON world_events(ts) INCLUDE (target_id, actor_id)
+ WHERE action IN ('visitor_feed','feed');
+ END IF;
+END $$;
 COMMIT;
