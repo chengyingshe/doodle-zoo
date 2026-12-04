@@ -113,31 +113,34 @@ def _stable_shard(animal_id, size):
     return int.from_bytes(digest[:8], 'big') % size
 
 
-def _minimum_deficit(candidates, animal_id):
+def _minimum_deficit(candidates, animal_id, near_tie=False):
     if not candidates:
         return None
     candidates.sort(key=lambda candidate: (candidate[0], candidate[1]))
     minimum = candidates[0][0]
-    tied = [key for deficit, key in candidates if deficit == minimum]
+    limit = minimum + 1 if near_tie else minimum
+    tied = [key for deficit, key in candidates if deficit <= limit]
     return tied[_stable_shard(animal_id, len(tied))] if len(tied) > 1 else tied[0]
 
 
 def target_recipe(bag, animal_id=0):
-    # Eligibility uses total expanded quantity (<=6), while target gap counts
-    # distinct missing primary inputs. Empty bags therefore tie all four t3
-    # recipes, as intended by the stable per-animal partition ruling.
+    # Eligibility remains the expanded primary-item quantity (<=6). Within
+    # that set, the R1 near-tie band is one item above the minimum; this keeps
+    # quantity-first selection while avoiding a structural single-target bias.
     eligible = []
     for key, spec in RECIPES.items():
         if spec['tier'] != 3:
             continue
         deficit = primary_deficit(bag, key)
         if sum(deficit.values()) <= 6:
-            eligible.append((len(deficit), key))
+            eligible.append((sum(deficit.values()), key))
     if eligible:
-        return _minimum_deficit(eligible, animal_id)
+        return _minimum_deficit(eligible, animal_id, near_tie=True)
+    # Secondary fallback remains a true equal-deficit tie, not a near-tie.
     candidates = [(sum(primary_deficit(bag, k).values()), k) for k, r in RECIPES.items()
                   if r['tier'] == 2 and bag.get(k, 0) < 3]
     return _minimum_deficit(candidates, animal_id)
+
 
 
 def next_recipe(bag, target):

@@ -283,17 +283,30 @@ def test_deterministic_recipe_and_expanded_deficits(monkeypatch):
     assert w.target_recipe({key:3 for key,spec in recipes.items() if spec['tier']==2}, 1) is None
 
 
-def test_stable_animal_sharding_only_applies_to_minimum_gap_ties():
+def test_stable_animal_sharding_uses_t3_near_tie_band():
     empty_targets = [w.target_recipe({}, aid) for aid in range(1, 41)]
     counts = {target: empty_targets.count(target) for target in set(empty_targets)}
     assert set(counts) == {'star_candy', 'rainbow_bouquet', 'moonstone', 'star_puppet'}
     assert max(counts.values()) <= 20
     assert empty_targets == [w.target_recipe({}, aid) for aid in range(1, 41)]
 
-    # A completed pair makes star_candy uniquely minimum-gap; sharding cannot
-    # override that smaller deficit.
-    bag = {'jam': 1, 'honey_jar': 1}
-    assert {w.target_recipe(bag, aid) for aid in range(1, 41)} == {'star_candy'}
+    # A gap of exactly one is sharded; a gap of at least two converges.
+    one_apart = {'honey_jar': 1}
+    assert len({w.target_recipe(one_apart, aid) for aid in range(1, 41)}) > 1
+    two_apart = {'jam': 1, 'honey_jar': 1}
+    assert {w.target_recipe(two_apart, aid) for aid in range(1, 41)} == {'star_candy'}
+
+
+def test_secondary_fallback_shards_only_true_ties(monkeypatch):
+    recipes = copy.deepcopy(w.RECIPES)
+    for spec in recipes.values():
+        if spec['tier'] == 3:
+            spec['inputs'] = {'berry': 7}
+    monkeypatch.setattr(w, 'RECIPES', recipes)
+    tied = {w.target_recipe({}, aid) for aid in range(1, 41)}
+    assert len(tied) > 1
+    assert {w.target_recipe({'nut': 1}, aid) for aid in range(1, 41)} == {'dried_fruit'}
+
 
 
 def test_distance_weight_available_stock_and_ties(monkeypatch):
