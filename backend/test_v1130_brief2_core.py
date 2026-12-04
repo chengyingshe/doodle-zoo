@@ -328,6 +328,17 @@ def test_persistent_target_reselects_only_on_completion_or_invalidity(monkeypatc
     assert w.persistent_target(own_state, {'jam': 3}, 1) != 'jam'
 
 
+def test_completed_tier3_clears_chain_before_next_selection():
+    async def run():
+        h, o = harness(), own({'wood_toy': 1, 'garland': 1}, targetRecipe='star_candy')
+        o['crafting'] = job(recipe='star_candy')
+        assert await w.tick(h, 1, o, {}, 'craft', DAY, [], now=5000)
+        assert o['inventory']['collection']['star_candy'] == 1
+        assert o['targetRecipe'] is None
+        assert w.persistent_target(o, w.inventory(o), 1) == 'star_puppet'
+    asyncio.run(run())
+
+
 def test_distance_weight_available_stock_and_ties(monkeypatch):
     arrived(monkeypatch)
     monkeypatch.setattr(w, 'find_path', lambda *args: [[1,1]])
