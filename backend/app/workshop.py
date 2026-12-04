@@ -225,11 +225,14 @@ async def mirror(conn, aid, own):
       crafting=EXCLUDED.crafting,pity=EXCLUDED.pity,mood_day=EXCLUDED.mood_day RETURNING version''',
       aid, own['inventory']['version']+1, json.dumps(own.get('crafting')), own.get('craftPity', 0), own.get('workshopMoodDay'))
     await conn.execute('DELETE FROM animal_inventory WHERE animal_id=$1', aid)
-    for location in ('bag', 'collection'):
-        for key, qty in own['inventory'][location].items():
-            if qty > 0:
-                await conn.execute('''INSERT INTO animal_inventory(animal_id,item_key,qty,location,version)
-                  VALUES($1,$2,$3,$4,$5)''', aid, key, qty, location, version)
+    rows = [(key, qty, location) for location in ('bag', 'collection')
+            for key, qty in own['inventory'][location].items() if qty > 0]
+    if rows:
+        keys, quantities, locations = zip(*rows)
+        await conn.execute('''INSERT INTO animal_inventory(animal_id,item_key,qty,location,version)
+          SELECT $1, item_key, qty, location, $5
+          FROM unnest($2::text[], $3::integer[], $4::text[]) WITH ORDINALITY AS items(item_key,qty,location,ord)
+          ORDER BY ord''', aid, keys, quantities, locations, version)
     own['inventory']['version'] = version
 
 
