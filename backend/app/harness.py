@@ -106,18 +106,17 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
         plan.append({"start": start, "end": f"{end//60:02d}:{end%60:02d}", "activity": activity, "label": label, **extra})
     plan_day = date.fromisoformat(day or game_time()['day'])
     plan = overlay_plan(plan, animal, weather_for_date(plan_day), season_for_date(plan_day))
-    # Production gets several deterministic daytime windows without changing any
-    # of the twelve boundaries or the survival/nocturnal overrides.  A craft
-    # window also gathers a missing input, so alternating windows keep a target
-    # moving instead of abandoning it after one distant resource trip.
-    # Keep one concrete scenic visit and friend visit for the established plan
-    # contract; leisure/grooming/social slots carry production instead.
+    # Preserve all twelve boundaries and the concrete scenic/visit/friend slots.
+    # R2 maps diligence to deterministic production capacity: diligent animals
+    # receive an earlier fifth window, while every animal keeps two gather windows.
     eligible = [p for p in plan if p['activity'] in {
         'groom', 'play', 'walk', 'social', 'sunbathe'
     }]
-    window_count = min(len(eligible), 5)
+    diligence = (trait('conscientiousness') + trait('curiosity')) / 2
+    window_count = min(len(eligible), 4 if diligence >= 6 else 3)
+    pattern = ('gather', 'craft', 'gather', 'craft', 'craft')
     for index, item in enumerate(eligible[:window_count]):
-        activity = 'gather' if index == 0 else 'craft'
+        activity = pattern[index]
         item.update(activity=activity, label='采集资源' if activity == 'gather' else '工坊加工')
     return plan
 

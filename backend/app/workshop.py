@@ -142,6 +142,17 @@ def target_recipe(bag, animal_id=0):
     return _minimum_deficit(candidates, animal_id)
 
 
+def persistent_target(own, bag, animal_id):
+    """Keep a target through intermediate inventory changes (R3)."""
+    current = own.get('targetRecipe')
+    if current in RECIPES:
+        spec = RECIPES[current]
+        if spec['tier'] == 3 and sum(primary_deficit(bag, current).values()) <= 6:
+            return current
+        if spec['tier'] == 2 and bag.get(current, 0) < 3:
+            return current
+    return target_recipe(bag, animal_id)
+
 
 def next_recipe(bag, target):
     if not target:
@@ -191,7 +202,7 @@ def release_reservation(own, aid, resources):
 
 def gather_destination(own, animal, resources, animal_id=0):
     bag = inventory(own)
-    target = target_recipe(bag, animal_id)
+    target = persistent_target(own, bag, animal_id)
     own['targetRecipe'] = target
     missing = primary_deficit(bag, target) if target else {}
     origin = own.get('pos') or own['tile']
@@ -366,6 +377,8 @@ async def _complete(harness, aid, own, clock, now):
             await conn.execute('UPDATE craft_log SET byproduct=$2 WHERE craft_id=$1', job['craft_id'], hit)
             changed['crafting'] = None
             changed.pop('workshopArrival', None)
+            if spec['tier'] == 3 or (changed.get('targetRecipe') == recipe and inventory(changed).get(recipe, 0) >= 3):
+                changed['targetRecipe'] = None
             changed.setdefault('completedIntentAt', {})['craft'] = now/1000
             message = f"做出{ITEMS[recipe]['label']}啦！"
             changed.update(craftDoneBubble=message, craftDoneAt=int(now))
@@ -438,7 +451,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
             own.pop('workshopArrival', None)
         return False
     bag = inventory(own)
-    target = target_recipe(bag, aid)
+    target = persistent_target(own, bag, aid)
     own['targetRecipe'] = target
     _diagnose(harness, aid, activity + '_intent', target=target, bag=dict(bag))
     recipe = job['recipe'] if job else next_recipe(bag, target)

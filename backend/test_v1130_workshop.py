@@ -66,8 +66,21 @@ def test_schedule_twelve_and_nocturnal():
                                      'nocturnal':nocturnal}, day='2040-01-02')
         assert len(plan) == 12
         assert {'gather','craft'} <= {p['activity'] for p in plan}
+        assert sum(p['activity'] == 'gather' for p in plan) >= 2
         if nocturnal:
             assert all(not ('06:00' <= p['start'] < '18:00') for p in plan if p['activity'] in {'gather','craft'})
+
+
+def test_diligence_deterministically_changes_production_windows():
+    kwargs = dict(animal={'habitat':'林地', 'species':'rabbit'}, day='2040-01-02', aid=7)
+    low = fallback_plan({'conscientiousness': 2, 'curiosity': 2}, **kwargs)
+    high = fallback_plan({'conscientiousness': 9, 'curiosity': 9}, **kwargs)
+    low_windows = [(p['start'], p['activity']) for p in low if p['activity'] in {'gather','craft'}]
+    high_windows = [(p['start'], p['activity']) for p in high if p['activity'] in {'gather','craft'}]
+    assert len(low_windows) == 3
+    assert len(high_windows) == 4
+    assert low_windows == [(p['start'], p['activity']) for p in fallback_plan(
+        {'conscientiousness': 2, 'curiosity': 2}, **kwargs) if p['activity'] in {'gather','craft'}]
 
 
 def test_actual_craft_completion_and_pause(monkeypatch):

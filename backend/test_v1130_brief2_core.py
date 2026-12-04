@@ -308,6 +308,25 @@ def test_secondary_fallback_shards_only_true_ties(monkeypatch):
     assert {w.target_recipe({'nut': 1}, aid) for aid in range(1, 41)} == {'dried_fruit'}
 
 
+def test_persistent_target_reselects_only_on_completion_or_invalidity(monkeypatch):
+    own_state = own()
+    own_state['targetRecipe'] = 'star_candy'
+    # A micro-change that makes another target attractive does not redirect.
+    bag = {'wood_toy': 1, 'garland': 1}
+    assert w.persistent_target(own_state, bag, 1) == 'star_candy'
+    # Completion clears the target; the next selection follows R1.
+    own_state['targetRecipe'] = None
+    assert w.persistent_target(own_state, bag, 1) == w.target_recipe(bag, 1)
+
+    recipes = copy.deepcopy(w.RECIPES)
+    recipes['star_candy']['inputs'] = {'berry': 7}
+    monkeypatch.setattr(w, 'RECIPES', recipes)
+    own_state['targetRecipe'] = 'star_candy'
+    assert w.persistent_target(own_state, {}, 1) != 'star_candy'
+    own_state['targetRecipe'] = 'jam'
+    assert w.persistent_target(own_state, {'jam': 2}, 1) == 'jam'
+    assert w.persistent_target(own_state, {'jam': 3}, 1) != 'jam'
+
 
 def test_distance_weight_available_stock_and_ties(monkeypatch):
     arrived(monkeypatch)
