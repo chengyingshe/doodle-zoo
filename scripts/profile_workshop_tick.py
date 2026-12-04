@@ -9,6 +9,7 @@ import cProfile
 from collections import defaultdict
 from contextlib import contextmanager
 from functools import wraps
+import copy
 import importlib
 import json
 import os
@@ -22,6 +23,8 @@ def probe(harness, hm, workshop, conn, redis):
     originals = []
     spans = defaultdict(lambda: [0, 0])
     active = False
+    repeat = {}
+    seen = set()
 
     def wrap(obj, name, group, *, asynchronous=False):
         original = getattr(obj, name)
@@ -59,6 +62,7 @@ def probe(harness, hm, workshop, conn, redis):
         for name in ('execute', 'executemany', 'fetch', 'fetchrow', 'fetchval'):
             wrap(type(conn), name, f'SQL.{name}', asynchronous=True)
         wrap(type(redis), 'execute_command', 'Redis.execute_command', asynchronous=True)
+        wrap(copy, 'deepcopy', 'copy.deepcopy')
         wrap(harness, 'get_snapshot', 'snapshot.read+decode', asynchronous=True)
         wrap(harness, 'save_snapshot', 'snapshot.write+encode', asynchronous=True)
         wrap(harness, 'choose_activity', 'diagnostic.choose_activity+production', asynchronous=False)
@@ -69,13 +73,30 @@ def probe(harness, hm, workshop, conn, redis):
                 wrap(workshop, name, 'workshop.' + name, asynchronous=True)
             for name in ('station_assignment', 'persistent_target', 'target_recipe', 'primary_deficit'):
                 wrap(workshop, name, 'workshop.' + name)
-        for module in (importlib.import_module('app.world'), hm, workshop):
-            if module:
+        world = importlib.import_module('app.world')
+        original = world.find_path
+
+        def path(start, goal_tiles, animal=None):
+            if not active:
+                return original(start, goal_tiles, animal)
+            start = tuple(start)
+            goals = tuple(tuple(g) for g in goal_tiles)
+            key = (tuple(round(float(v)) for v in start), frozenset(goals), world.animal_sector(animal) == 'pond')
+            repeat['sameTick'] += key in repeat['keys']
+            repeat['priorTick'] += key in seen
+            repeat['keys'].add(key)
+            return original(start, goals, animal)
+
+        for module in (world, hm, workshop):
+            if module and getattr(module, 'find_path', None) is original:
+                originals.append((module, 'find_path', original))
+                setattr(module, 'find_path', path)
                 wrap(module, 'find_path', f'{module.__name__}.find_path')
 
         async def tick(path, index):
             nonlocal active
             spans.clear()
+            repeat.update(sameTick=0, priorTick=0, keys=set())
             profile = cProfile.Profile()
             started = time.perf_counter_ns()
             active = True
@@ -86,11 +107,12 @@ def probe(harness, hm, workshop, conn, redis):
                 profile.disable()
                 active = False
             wall = time.perf_counter_ns() - started
+            seen.update(repeat.pop('keys'))
             # pstats: primitive calls, total calls, self seconds, cumulative
             # seconds. Keep all functions, not only top functions per tick.
             stats = pstats.Stats(profile).stats
             with path.open('a') as output:
-                output.write(json.dumps({'tick': index, 'wallNs': wall, 'spans': spans,
+                output.write(json.dumps({'tick': index, 'wallNs': wall, 'spans': spans, 'repeat': repeat,
                     'functions': [[*key, *value[:4]] for key, value in stats.items()]}) + '\n')
             return wall / 1e9
         yield tick
@@ -104,7 +126,7 @@ def main():
     source = source_file.read_text()
     changes = {
         "require(args.mode != 'perf' or ticks-args.warmup >= 1000, 'Need 1000 measured ticks')":
-            "require(args.mode == 'perf' and ticks == 205 and args.warmup == 5, 'Profile exactly 205 ticks')",
+            "require(args.mode == 'perf' and ticks in (205, 1005) and args.warmup == 5, 'Profile 205 or 1005 ticks')",
         '            result.update(tickSeconds=timings,':
             "            profile_path = Path(args.output).with_suffix('.profile.jsonl')\n"
             "            profile_path.write_text('')\n"
