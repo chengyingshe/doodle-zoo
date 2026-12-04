@@ -128,7 +128,7 @@ def test_snapshot_adapter_does_not_pollute_animals():
     assert set(result['animals']) == {'1'}
     assert {k: result['world'][k] for k in expected_world} == expected_world
     assert result['world']['resources'] and result['world']['workshop']
-    assert result['animals']['1']['inventory'] == {}
+    assert result['animals']['1']['inventory'] == {'bag': {}, 'collection': {}, 'version': 0}
     assert result['animals']['1']['crafting'] is None
     assert json.loads(harness.redis.values['world:state']) == expected_world
     assert {k: asyncio.run(harness.snapshot_payload())['world'][k] for k in expected_world} == expected_world

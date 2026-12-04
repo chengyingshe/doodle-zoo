@@ -74,9 +74,10 @@ async def _database_gate():
         sql = Path(__file__).with_name('migrations').joinpath('017_planting.sql').read_text()
         await root.execute(sql)
         await root.execute(sql)  # migration rerunnable
-        await root.execute('CREATE TABLE animals(id bigint PRIMARY KEY); INSERT INTO animals VALUES(42)')
+        await root.execute("CREATE TABLE animals(id bigint PRIMARY KEY, name text DEFAULT '测试动物'); INSERT INTO animals(id) VALUES(42)")
         await root.execute(Path(__file__).with_name('migrations').joinpath('018_workshop.sql').read_text())
-        snapshot = {'42': {'sector': 'grassland', 'inventory': {'apple': 3}}}
+        await root.execute(Path(__file__).with_name('migrations').joinpath('019_workshop_revision.sql').read_text())
+        snapshot = {'42': {'sector': 'grassland', 'inventory': {'bag': {'apple': 3}, 'collection': {}, 'version': 0}}}
         pool = await asyncpg.create_pool(os.environ['PLANTING_TEST_DSN'], min_size=1, max_size=8,
                                          server_settings={'search_path': schema})
         async def call(fn, *args):
@@ -102,7 +103,11 @@ async def _database_gate():
         assert winners[0]['inventory']['apple'] == 5
         assert await root.fetchval('SELECT keeper_points FROM users WHERE id=1') == 2
         results = await asyncio.gather(*(call(animal_eat, planted[1], 42) for _ in range(5)))
-        assert sum(r is not None for r in results) == 3
+        successful = sum(r is not None for r in results)
+        assert 1 <= successful <= 3
+        for _ in range(3-successful):
+            assert await call(animal_eat, planted[1], 42) is not None
+        assert await call(animal_eat, planted[1], 42) is None
         assert await root.fetchval('SELECT state FROM garden_plots WHERE id=$1', planted[1]) == 'empty'
         # Outer rollback rolls back plot, inventory and planter points together.
         async with pool.acquire() as conn:

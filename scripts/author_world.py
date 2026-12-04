@@ -6,6 +6,7 @@ from collections import deque
 from pathlib import Path
 
 W,H,TILE=240,160,32
+WORKSHOP_TILE=[88,76]
 ROOT=Path(__file__).resolve().parents[1]; REGION_DIR=Path(__file__).with_name("world")/"regions"; TILE_DIR=ROOT/"public"/"tiles"
 HABITATS={"grassland","bamboo","pond","snow","forest","rainforest"}
 def matrix(v): return [[v for _ in range(W)] for _ in range(H)]
@@ -157,13 +158,15 @@ def reachable(world,start,aquatic=False):
  return seen
 
 def validate(world,verbose=True):
+ wx,wy=WORKSHOP_TILE
+ if world['layers']['collision'][wy][wx] or world['layers']['terrain'][wy][wx]=='water': raise AssertionError('workshop tile is not walkable')
  addresses=world["addressTiles"]; objects=world["objects"]; target_arenas=[(k,v) for k,v in addresses.items() if k.rsplit(":",1)[-1] in {"activity","social"}]; source_targets=[(f"food {oid}",o["interactTiles"]) for oid,o in objects.items() if o.get("sourceId")]
  for label,t in source_targets:
   if not t: raise AssertionError(f"{label}: empty interactTiles")
  for sid in HABITATS:
   starts=addresses.get(f"{sid}:rest",[])
   if not starts: raise AssertionError(f"{sid}: no rest")
-  seen=reachable(world,tuple(starts[0]),sid=="pond"); targets=target_arenas+source_targets+[(f"gate {g}",[g]) for gs in world["gates"].values() for g in gs]; failed=[label for label,t in targets if not any(tuple(x) in seen for x in t)]
+  seen=reachable(world,tuple(starts[0]),sid=="pond"); targets=[("workshop",[WORKSHOP_TILE])]+target_arenas+source_targets+[(f"gate {g}",[g]) for gs in world["gates"].values() for g in gs]; failed=[label for label,t in targets if not any(tuple(x) in seen for x in t)]
   if failed: raise AssertionError(f"{sid} cannot reach {failed[:5]}")
   if verbose: print(f"CONNECTIVITY {sid}: {len(target_arenas)} activity/social + {len(source_targets)} food + {sum(map(len,world['gates'].values()))} gates")
  pond=reachable(world,tuple(addresses["pond:rest"][0]),True); water=[(x,y) for y,row in enumerate(world["layers"]["terrain"]) for x,v in enumerate(row) if v=="water" and not world["layers"]["collision"][y][x]]
@@ -203,13 +206,22 @@ def export_chunks(world,output):
  print(f"CHUNKS: {len(chunks)}, manifest {len(json_bytes(manifest))} bytes")
 
 def main():
- ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world_map.json"); ap.add_argument("--validate-only",action="store_true"); args=ap.parse_args(); world=build_world(); validate(world)
+ ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world_map.json"); ap.add_argument("--validate-only",action="store_true"); ap.add_argument("--skip-workshop-config",action="store_true",help="Do not rewrite workshop configuration during concurrent recipe editing"); args=ap.parse_args(); world=build_world(); validate(world)
  if not args.validate_only:
   # Bundle region-authored resources with backend assets (Docker copies app/).
   # Updating a region JSON and running this generator needs no rule-code change.
   workshop_path=ROOT/'backend/app/workshop_config.json'
-  if workshop_path.exists():
+  if workshop_path.exists() and not args.skip_workshop_config:
    workshop=json.loads(workshop_path.read_text()); workshop['resources']=[point for pack in load_regions() for point in pack.get('resourcePoints',[])]
+   workshop.setdefault('workshop',{})['tile']=WORKSHOP_TILE
+   # Read the existing planting catalogue without importing backend dependencies.
+   import ast
+   tree=ast.parse((ROOT/'backend/app/planting.py').read_text())
+   crops=next(ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='CROPS' for t in node.targets))
+   workshop['crops']=crops
+   for crop,spec in crops.items():
+    key=spec['item_key']; existing=workshop['items'].get(key,{})
+    workshop['items'][key]={**existing,'label':existing.get('label',spec['label']),'tier':1,'edible':True,'satiety':spec['satiety']}
    workshop_path.write_text(json.dumps(workshop,ensure_ascii=False,indent=2)+'\n')
   export_chunks(world,ROOT/'frontend/public/world-v3')
   out=ROOT/args.output; out.write_text(json.dumps(world,ensure_ascii=False,separators=(",",":"))); print(f"WROTE {out}: {W}x{H}, version 3, {len(world['regions'])} regions, {sum(bool(o.get('sourceId')) for o in world['objects'].values())} food sources")

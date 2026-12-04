@@ -1,106 +1,169 @@
-"""Zero-model resource rules. Snapshot is authoritative; DB inventory is an audit mirror.
+"""Deterministic production. Call mutators under lock:world:snapshot.
 
-All runtime mutators are called under lock:world:snapshot. Times are Unix ms;
-game minutes are converted using the existing 12x world clock.
+mirror participates in the caller's transaction; publish snapshots only after
+commit. Runtime writes use copies so failed transactions never leak inventory.
+Time arguments retain the old API: resource seconds, tick milliseconds (12x).
 """
+import copy
 import json
+import logging
 import math
+import os
+from pathlib import Path
 import random
 import time
-from pathlib import Path
+import uuid
 from .world import animal_sector, find_path, nearest_walkable, start_path, advance_movement
 
 CONFIG = json.loads(Path(__file__).with_name('workshop_config.json').read_text())
-# Region packs override bundled defaults. Adding a point requires JSON only.
-import os
 REGION_DIR = Path(os.getenv('WORLD_REGION_DIR', str(Path(__file__).resolve().parents[2] / 'scripts/world/regions')))
 if REGION_DIR.is_dir():
-    CONFIG['resources'] = [point for path in sorted(REGION_DIR.glob('*.json'))
-                           for point in json.loads(path.read_text()).get('resourcePoints', [])]
-CAPACITY = 20
+    points = [p for path in sorted(REGION_DIR.glob('*.json'))
+              for p in json.loads(path.read_text()).get('resourcePoints', [])]
+    if points:
+        CONFIG['resources'] = points
+CAPACITY = 30
+ITEM_CAPACITY = 12
 ITEMS = CONFIG['items']
 RECIPES = CONFIG['recipes']
+logger = logging.getLogger(__name__)
 
 
 def inventory(own):
+    raw = own.get('inventory', {})
+    if 'bag' not in raw:
+        collection = {k: v for k, v in raw.items() if k in ITEMS and ITEMS[k]['tier'] >= 3}
+        raw = {'bag': {k: v for k, v in raw.items() if k not in collection},
+               'collection': collection, 'version': 0}
+        own['inventory'] = raw
+    raw.setdefault('collection', {})
+    raw.setdefault('version', 0)
     own.setdefault('crafting', None)
-    return own.setdefault('inventory', {})
+    return raw['bag']
 
 
 def used_slots(bag):
-    return sum(q > 0 for q in bag.values())
+    return sum(max(0, q) for q in bag.values())
 
 
-def can_add(bag, item):
-    return bag.get(item, 0) > 0 or used_slots(bag) < CAPACITY
+def can_add(bag, item, qty=1):
+    return qty >= 0 and used_slots(bag)+qty <= CAPACITY and bag.get(item, 0)+qty <= ITEM_CAPACITY
 
 
 def add_item(bag, item, qty=1):
-    if qty <= 0 or not can_add(bag, item):
-        return False
-    bag[item] = bag.get(item, 0) + qty
-    return True
+    amount = max(0, min(int(qty), CAPACITY-used_slots(bag), ITEM_CAPACITY-bag.get(item, 0)))
+    if amount:
+        bag[item] = bag.get(item, 0)+amount
+    return amount
 
 
 def efficiency(state, level=1):
     cfg = CONFIG['efficiency']
-    normalized = sum(max(0, min(100, float(state.get(k, 75)))) / 100 * w
-                     for k, w in cfg['weights'].items())
-    status = cfg['minimum'] + (1-cfg['minimum']) * normalized
-    return status * min(cfg['levelCap'], 1+cfg['levelStep']*max(0, int(level)-1))
+    weighted = sum(float(state.get(k, 75))/100*w for k, w in cfg['weights'].items())
+    return max(cfg['minimum'], min(cfg['maximum'], weighted)) * min(cfg['levelCap'], 1+cfg['levelStep']*max(0, int(level)-1))
+
+
+def _take(bag, inputs):
+    for key, qty in inputs.items():
+        bag[key] -= qty
+        if not bag[key]:
+            del bag[key]
 
 
 def craft_result(bag, recipe, byproduct=False):
-    """Atomic exact-input transform; failure never consumes anything."""
+    """Compatibility pure transform; tier-three output belongs in collection."""
     spec = RECIPES[recipe]
     if any(bag.get(k, 0) < q for k, q in spec['inputs'].items()):
         return None
     result = dict(bag)
-    for k, q in spec['inputs'].items():
-        result[k] -= q
-        if not result[k]:
-            del result[k]
-    if not add_item(result, recipe):
-        return None
-    if byproduct and not add_item(result, 'golden_acorn'):
+    _take(result, spec['inputs'])
+    if spec['tier'] == 2 and not add_item(result, recipe):
         return None
     return result
 
 
 def available_recipes(bag):
-    # Reserve a slot for every possible byproduct before starting; never lose it.
-    return [k for k, r in RECIPES.items()
-            if craft_result(bag, k, r['tier'] == 3) is not None]
+    return sorted(k for k in RECIPES if craft_result(bag, k) is not None)
+
+
+def primary_deficit(bag, recipe):
+    """Expand missing secondary inputs, sharing available primary stock."""
+    needed = {}
+    for key, qty in RECIPES[recipe]['inputs'].items():
+        missing = max(0, qty-bag.get(key, 0)) if key in RECIPES else qty
+        if key in RECIPES:
+            for raw, count in RECIPES[key]['inputs'].items():
+                needed[raw] = needed.get(raw, 0)+missing*count
+        else:
+            needed[key] = needed.get(key, 0)+missing
+    return {k: q-bag.get(k, 0) for k, q in needed.items() if q > bag.get(k, 0)}
+
+
+def target_recipe(bag):
+    candidates = [(sum(primary_deficit(bag, k).values()), k) for k, r in RECIPES.items() if r['tier'] == 3]
+    eligible = [c for c in candidates if c[0] <= 6]
+    if eligible:
+        return min(eligible)[1]
+    candidates = [(sum(primary_deficit(bag, k).values()), k) for k, r in RECIPES.items()
+                  if r['tier'] == 2 and bag.get(k, 0) < 3]
+    return min(candidates)[1] if candidates else None
+
+
+def next_recipe(bag, target):
+    if not target:
+        return None
+    available = available_recipes(bag)
+    if target in available:
+        return target
+    return next((k for k in sorted(RECIPES[target]['inputs'])
+                 if k in available and bag.get(k, 0) < RECIPES[target]['inputs'][k]), None)
 
 
 def roll_byproduct(rng=random):
     return rng.random() < CONFIG['byproductChance']
 
 
+def pity_roll(misses, rng=random):
+    hit = roll_byproduct(rng)  # Always draw, including guaranteed outcomes.
+    hit = hit or misses >= 15
+    return hit, 0 if hit else misses+1
+
+
 def resource_state(previous=None, now=None):
     now = time.time() if now is None else now
-    old = {p['id']: p for p in previous or []}
+    previous = list(previous.values()) if isinstance(previous, dict) else previous or []
+    old = {p['id']: p for p in previous}
     result = []
     for spec in CONFIG['resources']:
         p = {**spec, **old.get(spec['id'], {})}
         p.setdefault('stock', 5)
         p.setdefault('refilledAt', now)
-        steps = max(0, int((now-p['refilledAt'])//60))
+        steps = max(0, int((now-p['refilledAt'])//180))  # 36 game minutes at 12x
         if steps:
             p['stock'] = min(5, p['stock']+steps)
-            p['refilledAt'] += steps*60
-        p['maxStock'] = 5
+            p['refilledAt'] += steps*180
+        p.setdefault('reservations', [])
+        p.update(maxStock=5, reserved=len(p['reservations']), habitat=p.get('sector'))
         result.append(p)
     return result
 
 
+def release_reservation(own, aid, resources):
+    for p in resources:
+        p['reservations'] = [x for x in p.get('reservations', []) if str(x) != str(aid)]
+        p['reserved'] = len(p['reservations'])
+    own.pop('resourceTarget', None)
+
+
 def gather_destination(own, animal, resources):
     bag = inventory(own)
-    if used_slots(bag) >= CAPACITY:
-        return None
-    origin = own.get('pos', own['tile'])
-    candidates = sorted((p for p in resources if p['stock'] > 0 and can_add(bag, p['item'])),
-                        key=lambda p: (p['sector'] != animal_sector(animal), math.dist(origin, p['tile'])))
+    target = target_recipe(bag)
+    own['targetRecipe'] = target
+    missing = primary_deficit(bag, target) if target else {}
+    origin = own.get('pos') or own['tile']
+    candidates = sorted((p for p in resources if p['item'] in missing and
+                         p['stock']-len(p.get('reservations', [])) > 0 and can_add(bag, p['item'])),
+                        key=lambda p: (math.dist(origin, p['tile'])*(1 if p['sector'] == animal_sector(animal) else 2), p['id']))
     for p in candidates:
         tile = nearest_walkable(p['tile'], animal)
         if tile and (math.dist(origin, tile) < 1 or find_path(origin, [tile], animal)):
@@ -108,107 +171,316 @@ def gather_destination(own, animal, resources):
     return None
 
 
-async def mirror(conn, aid, bag):
+async def mirror(conn, aid, own):
+    """Full-own API. Caller owns world lock and transaction, including publication."""
+    inventory(own)
+    version = await conn.fetchval('''INSERT INTO animal_inventory_version(animal_id,version,crafting,pity,mood_day)
+      VALUES($1,$2,$3::jsonb,$4,$5) ON CONFLICT(animal_id) DO UPDATE SET
+      version=GREATEST(animal_inventory_version.version,$2-1)+1,
+      crafting=EXCLUDED.crafting,pity=EXCLUDED.pity,mood_day=EXCLUDED.mood_day RETURNING version''',
+      aid, own['inventory']['version']+1, json.dumps(own.get('crafting')), own.get('craftPity', 0), own.get('workshopMoodDay'))
     await conn.execute('DELETE FROM animal_inventory WHERE animal_id=$1', aid)
-    for key, qty in bag.items():
-        if qty > 0:
-            await conn.execute('INSERT INTO animal_inventory(animal_id,item_key,qty) VALUES($1,$2,$3)', aid, key, qty)
+    for location in ('bag', 'collection'):
+        for key, qty in own['inventory'][location].items():
+            if qty > 0:
+                await conn.execute('''INSERT INTO animal_inventory(animal_id,item_key,qty,location,version)
+                  VALUES($1,$2,$3,$4,$5)''', aid, key, qty, location, version)
+    own['inventory']['version'] = version
 
 
-async def settle(harness, aid, own, clock, activity, recipe=None, amount=0):
-    from .growth import award_exp
-    bag = inventory(own)
-    message = (f"在{own.get('habitat', '园中')}采集了{ITEMS[own['gatherItem']]['label']}"
-               if activity == 'gather' else f"做出{ITEMS[recipe]['label']}啦！")
+def _animals(snapshot):
+    return snapshot.get('animals', snapshot)
+
+
+async def reconcile(conn, snapshot):
+    """Run under world lock and caller transaction; return repaired snapshot."""
+    animals = _animals(snapshot)
+    rows = await conn.fetch('SELECT * FROM animal_inventory_version')
+    stored = {}
+    for item in await conn.fetch('SELECT animal_id,item_key,qty,location FROM animal_inventory'):
+        stored.setdefault(item['animal_id'], []).append(item)
+    for row in rows:
+        aid = str(row['animal_id'])
+        own = animals.get(aid, animals.get(row['animal_id']))
+        if own is None:
+            continue
+        inventory(own)
+        db = {'bag': {}, 'collection': {}, 'version': row['version']}
+        for item in stored.get(row['animal_id'], []):
+            db[item['location']][item['item_key']] = item['qty']
+        if row['version'] >= own['inventory']['version']:
+            if row['version'] == own['inventory']['version'] and db != own['inventory']:
+                logger.warning('Inventory content mismatch at equal version animal=%s; DB wins', aid)
+            own['inventory'] = db
+            job = row['crafting']
+            own['crafting'] = json.loads(job) if isinstance(job, str) else job
+            own['craftPity'] = row['pity']
+            own['workshopMoodDay'] = row['mood_day']
+            if own['crafting']:
+                own['crafting']['recovering'] = True
+        else:
+            await mirror(conn, row['animal_id'], own)
+    known = {str(r['animal_id']) for r in rows}
+    for aid, own in animals.items():
+        if str(aid).isdigit() and str(aid) not in known:
+            await mirror(conn, int(aid), own)
+    return snapshot
+
+
+async def _save(harness, aid, own, changed):
     async with harness.pool.acquire() as conn, conn.transaction():
-        await mirror(conn, aid, bag)
-        await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, message)
-        result = await award_exp(conn, aid, 'gather' if activity == 'gather' else ('craft3' if RECIPES[recipe]['tier'] == 3 else 'craft2'), clock['day'])
-        if recipe:
-            await conn.execute('INSERT INTO craft_log(animal_id,recipe_key,byproduct) VALUES($1,$2,$3)', aid, recipe, bool(amount))
-    own.update({k: result[k] for k in ('exp', 'level', 'expToNext', 'growthTitle')})
-    if result.get('levelup'):
-        harness._workshop_events.append(result['levelup'])
-    if recipe:
-        own['craftDoneBubble'] = message
-        own['craftDoneAt'] = int(time.time()*1000)
-        harness._workshop_events.append({'type': 'craft_done', 'animalId': aid, 'recipe': recipe,
-            'item': recipe, 'amount': 1, 'byproduct': bool(amount), 'inventory': dict(bag), 'message': message})
+        await mirror(conn, aid, changed)
+    own.clear()
+    own.update(changed)
+
+
+async def consume(harness, aid, own, tier):
+    """tier=2 for pre-forage food, tier=1 for failed-forage fallback only."""
+    bag = inventory(own)
+    keys = sorted(k for k, q in bag.items() if q > 0 and ITEMS.get(k, {}).get('tier') == tier
+                  and ITEMS[k].get('edible'))
+    if not keys:
+        return False
+    changed = copy.deepcopy(own)
+    key = keys[0]
+    _take(inventory(changed), {key: 1})
+    changed['state']['satiety'] = min(100, changed['state']['satiety']+ITEMS[key]['satiety'])
+    async with harness.pool.acquire() as conn, conn.transaction():
+        await mirror(conn, aid, changed)
+        await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid,
+                           f"吃了背包里的{ITEMS[key]['label']}")
+    own.clear()
+    own.update(changed)
+    return True
+
+
+def admitted(state, recipe):
+    hunger, energy = (45, 35) if RECIPES[recipe]['tier'] == 3 else (40, 30)
+    return state['satiety'] >= hunger and state['energy'] >= energy
+
+
+def station_assignment(snapshot):
+    """Stable admission for all already-arrived contenders, independent of dict order."""
+    animals = _animals(snapshot)
+    occupied = {o['crafting']['station']: str(a) for a, o in animals.items()
+                if isinstance(o, dict) and o.get('crafting') and o['crafting'].get('state') == 'crafting'
+                and o['crafting'].get('station') is not None}
+    waiting = sorted((o['workshopArrival'], int(a)) for a, o in animals.items()
+                     if isinstance(o, dict) and o.get('workshopArrival') is not None
+                     and str(a) not in occupied.values())
+    assignments = {a: s for s, a in occupied.items()}
+    free = [s for s in range(3) if s not in occupied]
+    for (_, aid), station in zip(waiting, free):
+        assignments[str(aid)] = station
+    queue = [str(a) for _, a in waiting[len(free):len(free)+2]]
+    return assignments, queue
+
+
+async def cancel(conn, aid, own):
+    """Release-only hook. Reserved inputs intentionally are not returned."""
+    job = own.get('crafting')
+    if job:
+        await conn.execute('''INSERT INTO craft_log(craft_id,animal_id,recipe_key,started_at,status)
+          VALUES($1,$2,$3,to_timestamp($4::double precision/1000),'cancelled') ON CONFLICT(craft_id) DO NOTHING''',
+                           job['craft_id'], aid, job['recipe'], job['startedAt'])
+        own['crafting'] = None
+        own.pop('workshopArrival', None)
+        await mirror(conn, aid, own)
+
+
+async def _reward(conn, aid, changed, clock, source, item, quantity=1):
+    from .growth import award_exp, as_day
+    result = await award_exp(conn, aid, source, clock['day'])
+    changed.update({k: result[k] for k in ('exp', 'level', 'expToNext', 'growthTitle')})
+    await conn.execute('''INSERT INTO gather_stats_daily(game_date,animal_id,item_key,gathered,crafted_t2,crafted_t3)
+      VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(game_date,animal_id,item_key) DO UPDATE SET
+      gathered=gather_stats_daily.gathered+EXCLUDED.gathered,
+      crafted_t2=gather_stats_daily.crafted_t2+EXCLUDED.crafted_t2,
+      crafted_t3=gather_stats_daily.crafted_t3+EXCLUDED.crafted_t3''',
+      as_day(clock['day']), aid, item, quantity if source == 'gather' else 0,
+      int(source == 'craft2'), int(source == 'craft3'))
+    return result.get('levelup')
+
+
+async def _complete(harness, aid, own, clock, now):
+    changed = copy.deepcopy(own)
+    job = changed['crafting']
+    recipe = job['recipe']
+    spec = RECIPES[recipe]
+    if spec['tier'] == 2 and not can_add(inventory(changed), recipe):
+        return False  # Keep reserved inputs/progress until output fits.
+    event = None
+    async with harness.pool.acquire() as conn, conn.transaction():
+        inserted = await conn.fetchval('''INSERT INTO craft_log(craft_id,animal_id,recipe_key,started_at,status,byproduct)
+          VALUES($1,$2,$3,to_timestamp($4::double precision/1000),'done',false)
+          ON CONFLICT(craft_id) DO NOTHING RETURNING craft_id''', job['craft_id'], aid, recipe, job['startedAt'])
+        if not inserted:
+            await reconcile(conn, {str(aid): changed})
+        else:
+            hit = False
+            if spec['tier'] == 3:
+                wall = changed['inventory']['collection']
+                wall[recipe] = wall.get(recipe, 0)+1
+                hit, changed['craftPity'] = pity_roll(changed.get('craftPity', 0))
+                if hit:
+                    wall['golden_acorn'] = wall.get('golden_acorn', 0)+1
+                changed['state']['mood'] = min(100, changed['state']['mood']+5)
+            else:
+                add_item(inventory(changed), recipe)
+            for key, cost in spec['cost'].items():
+                changed['state'][key] = max(0, changed['state'][key]-cost)
+            await conn.execute('UPDATE craft_log SET byproduct=$2 WHERE craft_id=$1', job['craft_id'], hit)
+            changed['crafting'] = None
+            changed.pop('workshopArrival', None)
+            changed.setdefault('completedIntentAt', {})['craft'] = now/1000
+            message = f"做出{ITEMS[recipe]['label']}啦！"
+            changed.update(craftDoneBubble=message, craftDoneAt=int(now))
+            await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, message)
+            levelup = await _reward(conn, aid, changed, clock, 'craft3' if spec['tier'] == 3 else 'craft2', recipe)
+            await mirror(conn, aid, changed)
+            event = {'type': 'craft_done', 'animalId': aid, 'recipe': recipe, 'item': recipe,
+                     'amount': 1, 'byproduct': hit, 'inventory': changed['inventory'], 'message': message}
+    own.clear()
+    own.update(changed)
+    if event:
+        harness._workshop_events.append(event)
+        if levelup:
+            harness._workshop_events.append(levelup)
+    return True
+
+
+async def recover(harness, snapshot, clock, now=None):
+    """Complete committed in-flight jobs once during locked startup recovery."""
+    now = time.time()*1000 if now is None else now
+    for aid, own in _animals(snapshot).items():
+        job = own.get('crafting')
+        if job and (job.get('progress', 0) >= 1 or job.get('endsAt', float('inf')) <= now):
+            await _complete(harness, int(aid), own, clock, now)
 
 
 async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
-    """Return True when the resource activity owns this tick (after survival choice)."""
     now = time.time()*1000 if now is None else now
-    bag = inventory(own)
-    job = own.get('crafting')
-    if activity not in {'gather', 'craft'}:
-        # Inputs aren't removed until completion. Interrupted work resumes later;
-        # pause elapsed work so hunger/rest can never finish work remotely.
-        if job:
-            job['endsAt'] += max(0, now-job.get('checkedAt', now))
-            job['checkedAt'] = now
-        return False
+    inventory(own)
     state = own['state']
-    if state['satiety'] < 35 or state['energy'] < 25:
+    # Daily decoration bonus is persisted with inventory, preventing restart replay.
+    if own.get('workshopMoodDay') != clock['day']:
+        changed = copy.deepcopy(own)
+        bonus = min(6, sum(ITEMS.get(k, {}).get('mood', 0) for k, q in inventory(changed).items() if q > 0))
+        changed['state']['mood'] = min(100, changed['state']['mood']+bonus)
+        changed['workshopMoodDay'] = clock['day']
+        await _save(harness, aid, own, changed)
+        state = own['state']
+    job = own.get('crafting')
+    if job and job.get('state') == 'paused':
+        own['phaseLabel'] = '暂停加工 · 去吃饭休息啦'
+    if job and (job.get('progress', 0) >= 1 or
+                (job.get('recovering') and job.get('endsAt', float('inf')) <= now)):
+        return await _complete(harness, aid, own, clock, now)
+    if job and (state['satiety'] < 30 or state['energy'] < 20):
+        changed = copy.deepcopy(own)
+        changed['crafting'].update(state='paused', station=None, checkedAt=now)
+        changed.pop('workshopArrival', None)
+        await _save(harness, aid, own, changed)
+        job = own['crafting']
+    if job and activity not in {'forage', 'rest', 'sleep', 'drink'} and state['satiety'] >= 35 and state['energy'] >= 25:
+        # A schedule boundary cannot cancel in-flight work; paused jobs requeue
+        # only after admission recovers. Survival still overrides below.
+        activity = 'craft'
+    if activity not in {'gather', 'craft'} or state['satiety'] < 35 or state['energy'] < 25:
+        release_reservation(own, aid, resources)
+        if job:
+            changed = copy.deepcopy(own)
+            changed['crafting'].update(checkedAt=now, station=None, state='paused')
+            changed.pop('workshopArrival', None)
+            await _save(harness, aid, own, changed)
+        else:
+            own.pop('workshopArrival', None)
         return False
-    if job:
+    bag = inventory(own)
+    target = target_recipe(bag)
+    own['targetRecipe'] = target
+    recipe = job['recipe'] if job else next_recipe(bag, target)
+    if recipe and (admitted(state, recipe) or (job and job['state'] == 'crafting')):
         activity = 'craft'
-    elif activity == 'gather' and available_recipes(bag):
-        activity = 'craft'
+    elif job:
+        return False
+    else:
+        activity = 'gather'
     if activity == 'gather':
-        if state['satiety'] < 50 or state['energy'] < 40 or used_slots(bag) >= CAPACITY:
+        if state['satiety'] < 50 or state['energy'] < 40:
+            release_reservation(own, aid, resources)
             return False
-        target = next((p for p in resources if p['id'] == own.get('resourceTarget') and p['stock'] > 0), None)
-        if own.get('intent') != 'gather' or target is None:
+        p = next((p for p in resources if p['id'] == own.get('resourceTarget')
+                  and str(aid) in p.get('reservations', [])), None)
+        missing = primary_deficit(bag, target) if target else {}
+        if p and (p['item'] not in missing or not can_add(bag, p['item'])):
+            release_reservation(own, aid, resources)
+            p = None
+        if p is None:
             chosen = gather_destination(own, animal, resources)
             if not chosen:
+                release_reservation(own, aid, resources)
                 return False
-            target, tile = chosen
-            own['resourceTarget'] = target['id']
+            p, tile = chosen
+            release_reservation(own, aid, resources)
+            p.setdefault('reservations', []).append(str(aid))
+            p['reserved'] = len(p['reservations'])
+            own['resourceTarget'] = p['id']
             start_path(own, [tile], animal)
         own.update(intent='gather', intentLabel='采集', intentIcon='🌿')
         arrived = advance_movement(own)
         own.update(action='rest' if arrived else 'move', phase='acting' if arrived else 'moving', phaseLabel='采集中' if arrived else '去采集')
         if arrived:
-            amount = min(target['stock'], random.randint(1, 2))
-            if add_item(bag, target['item'], amount):
-                target['stock'] -= amount
-                own['gatherItem'] = target['item']
-                own.setdefault('completedIntentAt', {})['gather'] = now/1000
-                await settle(harness, aid, own, clock, 'gather')
-            own.pop('resourceTarget', None)
+            changed = copy.deepcopy(own)
+            amount = add_item(inventory(changed), p['item'], min(random.randint(1, 2), p['stock']-p['reserved']+1))
+            if amount:
+                changed.setdefault('completedIntentAt', {})['gather'] = now/1000
+                async with harness.pool.acquire() as conn, conn.transaction():
+                    await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, f"采集了{ITEMS[p['item']]['label']}×{amount}")
+                    event = await _reward(conn, aid, changed, clock, 'gather', p['item'], amount)
+                    await mirror(conn, aid, changed)
+                own.clear()
+                own.update(changed)
+                p['stock'] -= amount
+                if event:
+                    harness._workshop_events.append(event)
+            release_reservation(own, aid, resources)
         return True
-    if not job:
-        choices = available_recipes(bag)
-        if not choices:
-            return await tick(harness, aid, own, animal, 'gather', clock, resources, now)
-        recipe = max(choices, key=lambda k: RECIPES[k]['tier'])
-    else:
-        recipe = job['recipe']
+    release_reservation(own, aid, resources)
     tile = nearest_walkable(CONFIG['workshop']['tile'], animal)
+    if not tile:
+        return False
     if own.get('intent') != 'craft':
         start_path(own, [tile], animal)
     own.update(intent='craft', intentLabel='加工', intentIcon='🔨')
-    arrived = advance_movement(own) and math.dist(own.get('pos', own['tile']), tile) < 1
+    arrived = advance_movement(own) and math.dist(own.get('pos') or own['tile'], tile) < 1
     own.update(action='rest' if arrived else 'move', phase='acting' if arrived else 'moving', phaseLabel='加工中' if arrived else '去工坊')
     if not arrived:
-        if job:
-            job['endsAt'] += max(0, now-job.get('checkedAt', now))
-            job['checkedAt'] = now
         return True
+    own.setdefault('workshopArrival', now)
+    snapshot = getattr(harness, '_workshop_snapshot', None) or {str(aid): own}
+    assignments, queue = station_assignment(snapshot)
+    station = assignments.get(str(aid))
+    if station is None:
+        own['phaseLabel'] = '等待工位'
+        if str(aid) not in queue:
+            own.pop('workshopArrival', None)
+            return False
+        return True
+    changed = copy.deepcopy(own)
+    job = changed.get('crafting')
     if not job:
-        duration = RECIPES[recipe]['minutes'] * 5000 / efficiency(state, own.get('level', 1))
-        own['crafting'] = job = {'recipe': recipe, 'startedAt': now, 'endsAt': now+duration, 'checkedAt': now}
-    job['checkedAt'] = now
-    own['actionAnim'] = 'sparkle'
-    if now >= job['endsAt']:
-        byproduct = RECIPES[recipe]['tier'] == 3 and roll_byproduct()
-        result = craft_result(bag, recipe, byproduct)
-        if result is not None:
-            own['inventory'] = result
-            for key, cost in RECIPES[recipe]['cost'].items():
-                state[key] = max(0, state[key]-cost)
-            own.setdefault('completedIntentAt', {})['craft'] = now/1000
-            await settle(harness, aid, own, clock, 'craft', recipe, int(byproduct))
-        own['crafting'] = None
+        if recipe not in available_recipes(inventory(changed)):
+            return False
+        _take(inventory(changed), RECIPES[recipe]['inputs'])
+        changed['crafting'] = job = {'craft_id': str(uuid.uuid4()), 'recipe': recipe,
+            'reserved': dict(RECIPES[recipe]['inputs']), 'progress': 0, 'state': 'crafting',
+            'station': station, 'startedAt': now, 'checkedAt': now}
+    elapsed = max(0, now-job.get('checkedAt', now))/5000 if job['state'] == 'crafting' else 0
+    job.update(state='crafting', station=station, checkedAt=now, recovering=False)
+    job['progress'] += elapsed*efficiency(state, own.get('level', 1))/RECIPES[recipe]['minutes']
+    changed['actionAnim'] = 'sparkle'
+    await _save(harness, aid, own, changed)
+    if job['progress'] >= 1:
+        await _complete(harness, aid, own, clock, now)
     return True

@@ -149,6 +149,12 @@ class AnimalHarness:
             else:
                 migrate_snapshot_state(own, animal)
             advance_movement(own)
+        from . import workshop
+        self._workshop_events = []
+        self._workshop_snapshot = snapshot
+        async with self.pool.acquire() as conn, conn.transaction():
+            await workshop.reconcile(conn, snapshot)
+        await workshop.recover(self, snapshot, game_time())
         await self.save_snapshot(snapshot)
 
     async def reconcile_habitat(self, aid: int, own: dict, animal: dict):
@@ -210,7 +216,7 @@ class AnimalHarness:
             inventory(own)
         world = await read_world(self.pool, self.redis)
         raw = await self.redis.get('world:resources')
-        world.update(resources=resource_state(json.loads(raw) if raw else []), workshop=CONFIG['workshop'])
+        world.update(resources={p['id']: p for p in resource_state(json.loads(raw) if raw else [])}, workshop=CONFIG['workshop'])
         return {"animals": animals, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time(),
                 "world": world}
 
@@ -513,6 +519,11 @@ class AnimalHarness:
                     row = await conn.fetchrow("SELECT stock FROM sources WHERE id=$1 FOR UPDATE", source_id)
                     if row and row["stock"] >= 1:
                         await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, int(datetime.now(timezone.utc).timestamp()*1000)); ate=True
+            if not ate:
+                from . import workshop
+                if await workshop.consume(self, aid, own, 1):
+                    own['phaseLabel'] = '😋 吃了背包里的食物'
+                    return
             before=float(state.get("satiety",75)); food = source["food"] if source else ""
             custom_foods=animal.get("custom_foods") or []; mains=list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"),[]) if animal.get("species")=="custom" else DIETS.get(animal.get("species"),[]))
             gain=20 if ate and food in mains else 12 if ate else 5; state["satiety"]=clamp(before+gain,0,100); event_action="self_forage"
@@ -533,6 +544,9 @@ class AnimalHarness:
         lock = self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20)
         async with lock:
             snapshot = await self.get_snapshot()
+            from . import workshop
+            async with self.pool.acquire() as conn, conn.transaction():
+                await workshop.reconcile(conn, snapshot)
             moving_ids = [int(key) for key, own in snapshot.items()
                           if str(key).isdigit() and own.get("path")]
             if not moving_ids:
@@ -599,6 +613,10 @@ class AnimalHarness:
         raw_resources = await self.redis.get('world:resources')
         resources = workshop.resource_state(json.loads(raw_resources) if raw_resources else [])
         self._workshop_events = []
+        self._workshop_snapshot = snapshot
+        # Also repair a committed DB write after a failed snapshot publication.
+        async with self.pool.acquire() as conn, conn.transaction():
+            await workshop.reconcile(conn, snapshot)
         world = await sync_weather(self.pool, self.redis, game_date(clock), self.publish)
         from .planting import advance_growth
         async with self.pool.acquire() as conn:
@@ -671,6 +689,16 @@ class AnimalHarness:
                     activity = 'shelter'
                 if "tile" not in own: own.update(spawn_state(animal))
                 else: migrate_snapshot_state(own, animal)
+                if activity == 'forage' and state['satiety'] < 35:
+                    if await workshop.consume(self, aid, own, 2):
+                        own.update(intent='forage', action='eat', phase='acting', phaseLabel='😋 吃了背包里的食品')
+                        workshop.release_reservation(own, aid, resources)
+                        if own.get('crafting'):
+                            await workshop.tick(self, aid, own, animal, 'forage', clock, resources)
+                        own['forageTarget'] = None
+                        own['path'] = []
+                        own.setdefault('completedIntentAt', {})['forage'] = time.time()
+                        continue
                 if await workshop.tick(self, aid, own, animal, activity, clock, resources):
                     own['updated_at'] = datetime.now(timezone.utc).isoformat()
                     from .schedule_progress import mark_completed
@@ -678,8 +706,9 @@ class AnimalHarness:
                         from .progression import award
                         await award(self, aid, 'schedule', game_date(clock), own)
                     continue
+                state = own['state']  # Production commits replace the copied own/state.
                 if activity in {'gather', 'craft'}:
-                    activity = 'rest'
+                    activity = 'social'
                 arrived = advance_movement(own)
                 needs_route = changed_slot or activity == "friend" or own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
                 if needs_route:

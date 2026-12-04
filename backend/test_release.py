@@ -46,9 +46,14 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
         conn = Mock()
         conn.execute = AsyncMock()
         conn.fetchrow = AsyncMock(return_value=row)
+        conn.fetch = AsyncMock(return_value=[])
+        conn.fetchval = AsyncMock(return_value=1)
         conn.transaction = lambda: context()
         pool = Mock(acquire=lambda: context(conn))
-        app = types.SimpleNamespace(state=types.SimpleNamespace(pool=pool))
+        app = types.SimpleNamespace(state=types.SimpleNamespace(
+            pool=pool, redis=Mock(lock=lambda *a, **kw: context()),
+            harness=types.SimpleNamespace(get_snapshot=AsyncMock(return_value={}))
+        ))
         return app, conn
 
     async def test_owner_policy(self):

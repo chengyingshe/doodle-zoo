@@ -32,16 +32,19 @@ async def award_exp(conn, animal_id: int, source: str, game_day) -> dict:
     call only on completed actions (not every acting tick / duplicate event).
     """
     workshop = {'gather': 1, 'craft2': 2, 'craft3': 4}
-    amount, cap = (workshop[source], RULES['forage'][1]) if source in workshop else RULES[source]
+    # v1.12's independent buckets sum to 61 (soothe shares pet).
+    daily_cap = sum(cap for name, (_, cap) in RULES.items() if name != 'soothe')
+    production_cap = int(daily_cap * .4)
+    amount, cap = (workshop[source], production_cap) if source in workshop else RULES[source]
     day = as_day(game_day)
-    # Resource activities share the existing forage allowance, adding no quota.
-    bucket = 'forage' if source in workshop else 'pet' if source == 'soothe' else source
+    bucket = 'production' if source in workshop else 'pet' if source == 'soothe' else source
     async with conn.transaction():
         row = await conn.fetchrow('SELECT exp,level FROM animals WHERE id=$1 FOR UPDATE', animal_id)
         if row is None:
             raise ValueError('animal not found')
         used = await conn.fetchval('SELECT amount FROM exp_daily WHERE animal_id=$1 AND game_date=$2 AND source=$3', animal_id, day, bucket) or 0
-        gain = max(0, min(amount, cap-used, MAX_EXP-row['exp']))
+        total_used = await conn.fetchval('SELECT COALESCE(SUM(amount),0) FROM exp_daily WHERE animal_id=$1 AND game_date=$2', animal_id, day) or 0
+        gain = max(0, min(amount, cap-used, daily_cap-total_used, MAX_EXP-row['exp']))
         result = {**growth_fields(row['exp'] + gain), 'awarded': gain, 'levelup': None}
         if not gain:
             return result

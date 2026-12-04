@@ -68,7 +68,11 @@ async def mutation_snapshot(request, action):
         yield None
         return
     async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
-        yield deepcopy(await request.app.state.harness.get_snapshot())
+        from . import workshop
+        snapshot = deepcopy(await request.app.state.harness.get_snapshot())
+        async with request.app.state.pool.acquire() as conn, conn.transaction():
+            await workshop.reconcile(conn, snapshot)
+        yield snapshot
 
 
 async def mutate(request, plot_id, body, user, action):
@@ -90,12 +94,12 @@ async def mutate(request, plot_id, body, user, action):
                     result = await planting.plant(conn, plot_id, body.get('crop'), key, day)
                 else:
                     result = await planting.harvest(conn, plot_id, key, (user.get('nickname') or '游客') if user else '游客',
-                                                    snapshot=snapshot, animal_id=body.get('animalId'))
+                                                    snapshot=snapshot)
                 table, column, value = ('users', 'id', user['id']) if user else ('devices', 'device_id', device)
                 await conn.execute(f'''UPDATE {table} SET tasks=jsonb_set(COALESCE(tasks,'{{}}'::jsonb),
                     ARRAY[$2::text],to_jsonb(COALESCE((tasks->>$2)::int,0)+1)) WHERE {column}=$1''', value, action)
-                if action == 'harvest':
-                    await request.app.state.harness.save_snapshot(snapshot)
+            if action == 'harvest':
+                await request.app.state.harness.save_snapshot(snapshot)
     except planting.PlantingError as exc:
         raise HTTPException(exc.status_code, exc.detail)
     event = result.pop('event', None)

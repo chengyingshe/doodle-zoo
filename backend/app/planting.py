@@ -8,6 +8,7 @@ wall time. Caller authenticates visitor_key; never trust a body user id.
 from __future__ import annotations
 
 import json
+import math
 from datetime import date, timedelta
 from typing import Callable
 
@@ -15,11 +16,11 @@ from .weather import weather_for_date
 from .world import is_walkable, world_map
 
 CROPS = {
-    'apple': {'label': '苹果树苗', 'days': 2, 'yield': 3},
-    'carrot': {'label': '胡萝卜', 'days': 1, 'yield': 2},
-    'seed': {'label': '种子花', 'days': 1, 'yield': 2},
-    'berry': {'label': '浆果丛', 'days': 2, 'yield': 3},
-    'grass': {'label': '牧草', 'days': 1, 'yield': 3},
+    'apple': {'satiety': 12, 'item_key': 'apple', 'label': '苹果树苗', 'days': 2, 'yield': 3},
+    'carrot': {'satiety': 10, 'item_key': 'carrot', 'label': '胡萝卜', 'days': 1, 'yield': 2},
+    'seed': {'satiety': 8, 'item_key': 'seed', 'label': '种子花', 'days': 1, 'yield': 2},
+    'berry': {'satiety': 8, 'item_key': 'crop_berry', 'label': '浆果丛', 'days': 2, 'yield': 3},
+    'grass': {'satiety': 8, 'item_key': 'grass', 'label': '牧草', 'days': 1, 'yield': 3},
 }
 FORAGE_WEIGHT = 0.3
 # Explicit author bindings to existing v3 decorations/objects. V3 has no
@@ -114,7 +115,7 @@ async def plant(conn, plot_id: int, crop: str, key: str, game_date: date) -> dic
             raise PlantingError('每天只能免费种植三块地')
         updated = await conn.fetchrow('''UPDATE garden_plots SET crop=$2,planted_by=$3,
             planted_game_date=$4,ready_game_date=$5,last_growth_game_date=$4,
-            progress=0,remaining=$6,state='growing' WHERE id=$1 RETURNING *''',
+            progress=0,remaining=$6,state='growing',version=version+1 WHERE id=$1 RETURNING *''',
             plot_id, crop, key, game_date, game_date+timedelta(days=CROPS[crop]['days']), CROPS[crop]['yield'])
     return {'plot': serialize_plot(updated), 'plantedToday': count, 'taskAction': 'plant'}
 
@@ -146,68 +147,81 @@ async def advance_growth(conn, game_date: date,
             if boundary == row['last_growth_game_date']:
                 continue
             updated = await conn.fetchrow('''UPDATE garden_plots SET progress=$2,last_growth_game_date=$3,
-                state=$4,ready_game_date=$5 WHERE id=$1 RETURNING *''', row['id'], progress, boundary,
+                state=$4,ready_game_date=$5,version=version+1 WHERE id=$1 RETURNING *''', row['id'], progress, boundary,
                 'ready' if ready else 'growing', ready or boundary+timedelta(days=1))
             if ready:
                 matured.append(serialize_plot(updated))
     return matured
 
 
-async def _clear(conn, plot_id):
+async def _clear(conn, plot_id, version):
     return await conn.fetchrow('''UPDATE garden_plots SET crop=NULL,planted_by=NULL,
         planted_game_date=NULL,ready_game_date=NULL,last_growth_game_date=NULL,
-        progress=0,remaining=0,state='empty' WHERE id=$1 RETURNING *''', plot_id)
+        progress=0,remaining=0,state='empty',version=version+1
+        WHERE id=$1 AND version=$2 AND state='ready' RETURNING *''', plot_id, version)
+
+
+def harvest_recipient(snapshot, row, item, amount):
+    from . import workshop
+    from .world import animal_sector
+    sector = 'grassland' if row['region'] == 'meadow' else 'forest'
+    tile = plot_binding(row['region'], row['plot_index'])['tile']
+    candidates = []
+    for aid, own in snapshot.items():
+        if not str(aid).isdigit() or not isinstance(own, dict) or animal_sector(own) != sector:
+            continue
+        bag = workshop.inventory(own)
+        if workshop.can_add(bag, item, amount):
+            distance = math.dist(own.get('pos') or own.get('tile') or [0, 0], tile)
+            candidates.append((distance, int(aid), own))
+    if not candidates:
+        raise PlantingError('没有可接收全部收获的同栖息地动物或背包已满')
+    _, aid, own = min(candidates, key=lambda candidate: candidate[:2])
+    return aid, own
 
 
 async def harvest(conn, plot_id: int, key: str, nickname: str = '游客', *,
                   snapshot: dict, animal_id: int | None = None) -> dict:
-    """Credit an animal backpack. Caller holds the snapshot lock and persists it.
+    """Body target is deliberately ignored; ownership is chosen by habitat/capacity/distance.
 
-    Without an explicit target, meadow selects grassland animals and orchard
-    selects forest animals, in stable ID order, skipping full backpacks.
+    Caller holds the world lock, commits the DB transaction, then publishes snapshot.
+    Both harvest and animal_eat compare the version observed before mutation.
     """
     from . import workshop
-    from .world import animal_sector
     async with conn.transaction():
-        row = await _locked_plot(conn, plot_id)
+        row = await conn.fetchrow('SELECT * FROM garden_plots WHERE id=$1', plot_id)
+        if not row:
+            raise PlantingError('地块不存在', 404)
         if row['state'] != 'ready' or row['remaining'] < 1:
             raise PlantingError('作物尚未成熟或已被收获')
         crop, amount = row['crop'], row['remaining']
-        if animal_id is not None:
-            if isinstance(animal_id, bool) or not isinstance(animal_id, int):
-                raise PlantingError('无效动物编号', 400)
-            candidates = [(str(animal_id), snapshot.get(str(animal_id)))]
-            if candidates[0][1] is None:
-                raise PlantingError('动物不存在', 404)
-        else:
-            sector = 'grassland' if row['region'] == 'meadow' else 'forest'
-            candidates = sorted(((aid, own) for aid, own in snapshot.items()
-                                 if animal_sector(own) == sector), key=lambda pair: int(pair[0]))
-        target = next(((aid, own) for aid, own in candidates
-                       if workshop.can_add(own.get('inventory', {}), crop)), None)
-        if target is None:
-            raise PlantingError('没有可接收收获的动物或背包已满')
-        aid, own = target
-        bag = dict(own.get('inventory', {}))
-        workshop.add_item(bag, crop, amount)
+        item = CROPS[crop]['item_key']
+        aid, own = harvest_recipient(snapshot, row, item, amount)
+        empty = await _clear(conn, plot_id, row['version'])
+        if empty is None:
+            raise PlantingError('作物已被收获或偷吃，请重试')
+        bag = workshop.inventory(own)
+        if workshop.add_item(bag, item, amount) != amount:
+            raise PlantingError('背包装不下全部收获')
         table, column, value = await _ensure_identity(conn, key)
-        # Opposite-owner simultaneous harvests lock player rows in the same
-        # order, avoiding A->B / B->A deadlocks while preserving inventory.
-        for identity in sorted({key, row['planted_by']}):
-            t, c, v = _identity(identity)
+        for visitor in sorted({key, row['planted_by']}):
+            t, c, v = _identity(visitor)
             await conn.fetchrow(f'SELECT {c} FROM {t} WHERE {c}=$1 FOR UPDATE', v)
         await conn.execute(f'UPDATE {table} SET pick_count=pick_count+1 WHERE {column}=$1', value)
-        await workshop.mirror(conn, int(aid), bag)
+        await workshop.mirror(conn, aid, own)
         t, c, v = _identity(row['planted_by'])
         await conn.execute(f'UPDATE {t} SET keeper_points=keeper_points+2 WHERE {c}=$1', v)
-        empty = await _clear(conn, plot_id)
+        recipient_name = own.get('name')
+        if not recipient_name:
+            recipient_name = await conn.fetchval('SELECT name FROM animals WHERE id=$1', aid) or f'动物 #{aid}'
     event = {'type': 'crop_harvested', 'visitorKey': row['planted_by'], 'plotId': plot_id,
              'crop': crop, 'amount': amount, 'harvestedBy': key, 'nickname': nickname,
              'message': f"你种的{CROPS[crop]['label']}被{nickname}收获啦"}
-    own['inventory'] = bag
-    return {'plot': serialize_plot(empty), 'inventory': bag, 'animalId': int(aid),
-            'message': f'收获已放入动物 #{aid} 的背包',
-            'food': crop, 'item': crop, 'amount': amount, 'keeperPointsAwarded': 2,
+    return {'plot': serialize_plot(empty), 'inventory': dict(bag), 'animalId': aid,
+            'recipient_animal_id': aid, 'recipient_animal_name': recipient_name,
+            'recipient_name': recipient_name, 'item_key': item, 'qty': amount,
+            'message': f"收获的{CROPS[crop]['label']}×{amount} 送给了{recipient_name}",
+            'food': crop, 'item': item, 'amount': amount, 'keeperPointsAwarded': 2,
             'planterKey': row['planted_by'], 'event': event, 'taskAction': 'harvest'}
 
 
@@ -231,15 +245,18 @@ async def animal_eat(conn, plot_id: int, animal_id: int) -> dict | None:
     changes here: caller uses existing forage settlement with returned food.
     """
     async with conn.transaction():
-        row = await _locked_plot(conn, plot_id)
-        if row['state'] != 'ready' or row['remaining'] < 1:
+        row = await conn.fetchrow('SELECT * FROM garden_plots WHERE id=$1', plot_id)
+        if not row or row['state'] != 'ready' or row['remaining'] < 1:
             return None
         t, c, v = _identity(row['planted_by'])
         nickname = await conn.fetchval('SELECT nickname FROM users WHERE id=$1', v) if t == 'users' else None
         if row['remaining'] == 1:
-            updated = await _clear(conn, plot_id)
+            updated = await _clear(conn, plot_id, row['version'])
         else:
-            updated = await conn.fetchrow('UPDATE garden_plots SET remaining=remaining-1 WHERE id=$1 RETURNING *', plot_id)
+            updated = await conn.fetchrow('''UPDATE garden_plots SET remaining=remaining-1,version=version+1
+                WHERE id=$1 AND version=$2 AND state='ready' AND remaining>0 RETURNING *''', plot_id, row['version'])
+        if updated is None:
+            return None
     return {'food': row['crop'], 'amount': 1, 'animalId': animal_id, 'planterKey': row['planted_by'],
             'plot': serialize_plot(updated), 'memory': {
                 'text': f"偷吃了{nickname or '游客'}种的{CROPS[row['crop']]['label']}", 'importance': 3}}

@@ -1,7 +1,6 @@
 """Dependency-light workshop rules and actual runtime completion tests."""
 import asyncio
 import random
-from unittest.mock import AsyncMock
 import pytest
 from app import workshop as w
 from app.world import spawn_state, is_walkable
@@ -12,22 +11,22 @@ def test_exact_inputs_and_atomic_failure():
     bag = {'honey_jar': 1, 'berry': 3}
     assert w.craft_result(bag, 'star_candy') is None
     assert bag == {'honey_jar': 1, 'berry': 3}
-    assert w.craft_result({'honey_jar': 1, 'jam': 1}, 'star_candy') == {'star_candy': 1}
+    assert w.craft_result({'honey_jar': 1, 'jam': 1}, 'star_candy') == {}
     for recipe, spec in w.RECIPES.items():
-        assert w.craft_result(spec['inputs'], recipe) == {recipe: 1}
+        assert w.craft_result(spec['inputs'], recipe) == ({recipe: 1} if spec['tier'] == 2 else {})
         for key in spec['inputs']:
             missing = dict(spec['inputs']); missing[key] -= 1
             assert w.craft_result(missing, recipe) is None
 
 
 def test_capacity_stacking_and_crafting_frees_slots():
-    bag = {f'item{i}': 1 for i in range(20)}
+    bag = {'berry': 12, 'nut': 12, 'wood': 5}
+    assert w.add_item(bag, 'honey', 2) == 1
+    assert w.used_slots(bag) == 30
     assert not w.add_item(bag, 'berry')
-    assert w.add_item(bag, 'item0', 2)
-    assert w.used_slots(bag) == 20
-    bag.pop('item0'); bag['berry'] = 3
-    assert w.craft_result(bag, 'jam')['jam'] == 1
-    assert w.used_slots(w.craft_result(bag, 'jam')) == 20
+    result = w.craft_result(bag, 'jam')
+    assert result['jam'] == 1
+    assert w.used_slots(result) == 28
 
 
 def test_efficiency_boundaries_and_costs():
@@ -39,15 +38,15 @@ def test_efficiency_boundaries_and_costs():
 
 def test_byproduct_large_sample():
     rng = random.Random(1130)
-    rate = sum(w.roll_byproduct(rng) for _ in range(50000))/50000
-    assert .014 <= rate <= .026
+    rate = sum(w.roll_byproduct(rng) for _ in range(100000))/100000
+    assert .027 <= rate <= .033
 
 
 def test_resource_refill_and_region_contract():
     points = w.resource_state(now=100)
     points[0]['stock'] = 0
-    assert w.resource_state(points, now=159)[0]['stock'] == 0
-    assert w.resource_state(points, now=160)[0]['stock'] == 1
+    assert w.resource_state(points, now=279)[0]['stock'] == 0
+    assert w.resource_state(points, now=280)[0]['stock'] == 1
     assert w.resource_state(points, now=1000)[0]['stock'] == 5
     assert {p['item'] for p in points} == {'berry','nut','honey','petal','wood','stone','shell','bamboo'}
     assert all(is_walkable(*p['tile'], {'sector': p['sector']}) for p in points)
@@ -72,22 +71,8 @@ def test_schedule_twelve_and_nocturnal():
 
 
 def test_actual_craft_completion_and_pause(monkeypatch):
-    monkeypatch.setattr(w, 'settle', AsyncMock())
-    own = {**spawn_state({'habitat':'林地'}), 'state':dict(satiety=80,energy=80,mood=80),
-           'inventory':{'berry':3}, 'intent':'craft', 'tile':w.CONFIG['workshop']['tile'],
-           'pos':w.CONFIG['workshop']['tile'], 'path':[],
-           'crafting':{'recipe':'jam','startedAt':0,'endsAt':1000,'checkedAt':0}}
-    async def run():
-        assert not await w.tick(None,1,own,{},'forage',{'day':'2040-01-01'},[],now=2000)
-        assert own['crafting']['endsAt'] == 3000
-        assert own['inventory'] == {'berry':3}
-        assert await w.tick(None,1,own,{},'craft',{'day':'2040-01-01'},[],now=3001)
-    asyncio.run(run())
-    assert own['inventory'] == {'jam':1}
-    assert own['crafting'] is None
-    assert own['state']['satiety'] == 78 and own['state']['energy'] == 77
-    assert isinstance(own['completedIntentAt'], dict)
-    w.settle.assert_awaited_once()
+    from test_v1130_brief2_core import exercise_pause_resume
+    asyncio.run(exercise_pause_resume(monkeypatch))
 
 
 def test_help_affinity_uses_existing_cap():

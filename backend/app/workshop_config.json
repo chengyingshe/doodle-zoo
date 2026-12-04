@@ -51,62 +51,71 @@
     "apple": {
       "label": "苹果",
       "tier": 1,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 12
     },
     "carrot": {
       "label": "胡萝卜",
       "tier": 1,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 10
     },
     "seed": {
       "label": "种子",
       "tier": 1,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 8
     },
     "grass": {
       "label": "牧草",
       "tier": 1,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 8
+    },
+    "crop_berry": {
+      "label": "种植浆果",
+      "tier": 1,
+      "edible": true,
+      "satiety": 8
     },
     "jam": {
       "label": "果酱",
       "tier": 2,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 24
     },
     "dried_fruit": {
       "label": "干果包",
       "tier": 2,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 18
     },
     "honey_jar": {
       "label": "蜂蜜罐",
       "tier": 2,
-      "edible": false,
-      "satiety": 0
+      "edible": true,
+      "satiety": 26
     },
     "wood_toy": {
       "label": "木玩具",
       "tier": 2,
       "edible": false,
-      "satiety": 0
+      "satiety": 0,
+      "mood": 4
     },
     "stone_carving": {
       "label": "石雕",
       "tier": 2,
       "edible": false,
-      "satiety": 0
+      "satiety": 0,
+      "mood": 2
     },
     "garland": {
       "label": "花环",
       "tier": 2,
       "edible": false,
-      "satiety": 0
+      "satiety": 0,
+      "mood": 2
     },
     "star_candy": {
       "label": "星星糖",
@@ -129,6 +138,19 @@
     "golden_acorn": {
       "label": "金橡果",
       "tier": 4,
+      "edible": false,
+      "satiety": 0
+    },
+    "bamboo_basket": {
+      "label": "竹编篮",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0,
+      "mood": 2
+    },
+    "star_puppet": {
+      "label": "星星木偶",
+      "tier": 3,
       "edible": false,
       "satiety": 0
     }
@@ -233,6 +255,29 @@
       "cost": {
         "satiety": 4,
         "energy": 7
+      },
+      "tier": 3
+    },
+    "bamboo_basket": {
+      "inputs": {
+        "bamboo": 2
+      },
+      "minutes": 25,
+      "cost": {
+        "satiety": 2,
+        "energy": 3
+      },
+      "tier": 2
+    },
+    "star_puppet": {
+      "inputs": {
+        "wood_toy": 1,
+        "garland": 1
+      },
+      "minutes": 55,
+      "cost": {
+        "satiety": 3,
+        "energy": 6
       },
       "tier": 3
     }
@@ -377,8 +422,10 @@
   "workshop": {
     "tile": [
       88,
-      68
-    ]
+      76
+    ],
+    "stations": 3,
+    "queueCapacity": 2
   },
   "efficiency": {
     "minimum": 0.6,
@@ -388,7 +435,50 @@
       "mood": 0.2
     },
     "levelStep": 0.03,
-    "levelCap": 1.3
+    "levelCap": 1.3,
+    "maximum": 1.0
   },
-  "byproductChance": 0.02
+  "byproductChance": 0.03,
+  "capacity": {
+    "bag": 30,
+    "perItem": 12
+  },
+  "crops": {
+    "apple": {
+      "satiety": 12,
+      "item_key": "apple",
+      "label": "苹果树苗",
+      "days": 2,
+      "yield": 3
+    },
+    "carrot": {
+      "satiety": 10,
+      "item_key": "carrot",
+      "label": "胡萝卜",
+      "days": 1,
+      "yield": 2
+    },
+    "seed": {
+      "satiety": 8,
+      "item_key": "seed",
+      "label": "种子花",
+      "days": 1,
+      "yield": 2
+    },
+    "berry": {
+      "satiety": 8,
+      "item_key": "crop_berry",
+      "label": "浆果丛",
+      "days": 2,
+      "yield": 3
+    },
+    "grass": {
+      "satiety": 8,
+      "item_key": "grass",
+      "label": "牧草",
+      "days": 1,
+      "yield": 3
+    }
+  },
+  "resourceRefillGameMinutes": 36
 }

@@ -82,7 +82,7 @@ async def retry_animal_deletions(app: Any):
 async def delete_animal(app: Any, animal_id: int, *, release=False, user=None,
                         device_id=None, guest_session_id=None) -> bool:
     """Authorize and delete atomically; retain durable external cleanup work."""
-    async with app.state.pool.acquire() as conn, conn.transaction():
+    async with app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20), app.state.pool.acquire() as conn, conn.transaction():
         if release:
             # Fail promptly for queued/analyzing animals instead of waiting
             # for analysis to finish and then accepting their release.
@@ -111,6 +111,11 @@ async def delete_animal(app: Any, animal_id: int, *, release=False, user=None,
         await conn.execute("DELETE FROM world_events WHERE actor_id=$1 OR target_id=$1", animal_id)
         for table in ("daily_plans", "agent_states", "attr_snapshots", "birth_jobs", "personas"):
             await conn.execute(f"DELETE FROM {table} WHERE animal_id=$1", animal_id)
+        from . import workshop
+        snapshot = await app.state.harness.get_snapshot()
+        own = snapshot.get(str(animal_id), {})
+        await workshop.reconcile(conn, {str(animal_id): own})
+        await workshop.cancel(conn, animal_id, own)
         await conn.execute("DELETE FROM animals WHERE id=$1", animal_id)
         event = {"type": "animal_farewell" if release else "animal_removed", "animalId": animal_id}
         if release:

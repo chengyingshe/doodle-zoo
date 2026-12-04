@@ -1,6 +1,8 @@
 """Snapshot-locked workshop APIs. Public reads never expose visitor identities."""
 from copy import deepcopy
-import random
+import json
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from .auth import get_current_user_optional
 from .garden_routes import identity
@@ -9,11 +11,36 @@ from . import workshop
 router = APIRouter(prefix='/api/animals')
 
 
+def business_date(now=None):
+    return (now or datetime.now(ZoneInfo('Asia/Shanghai'))).astimezone(ZoneInfo('Asia/Shanghai')).date()
+
+
 def payload(aid, own):
-    bag = dict(own.get('inventory', {}))
-    return {'animalId': aid, 'inventory': bag, 'crafting': own.get('crafting'),
-            'capacity': workshop.CAPACITY, 'usedSlots': workshop.used_slots(bag),
-            'items': workshop.ITEMS, 'recipes': workshop.RECIPES}
+    normalized = deepcopy(own)
+    bag = dict(workshop.inventory(normalized))
+    inv = normalized['inventory']
+    return {'animalId': aid, 'inventory': bag, 'bag': bag,
+            'collection': dict(inv.get('collection', {})), 'version': inv.get('version', 0),
+            'crafting': own.get('crafting'), 'capacity': workshop.CAPACITY,
+            'usedSlots': workshop.used_slots(bag), 'items': workshop.ITEMS, 'recipes': workshop.RECIPES}
+
+
+async def help_item(request, own):
+    from .world import animal_sector
+    raw = await request.app.state.redis.get('world:resources')
+    resources = workshop.resource_state(json.loads(raw) if raw else [])
+    choices = [p for p in resources if p.get('sector', p.get('habitat')) == animal_sector(own)]
+    return min(choices, key=lambda p: (-p.get('stock', 0), p['id']))['item'] if choices else None
+
+
+async def help_status(conn, key, aid, day, bag, item):
+    helped = bool(key and await conn.fetchval(
+        'SELECT 1 FROM help_gather_log WHERE visitor_key=$1 AND animal_id=$2 AND biz_date=$3', key, aid, day))
+    count = await conn.fetchval('SELECT count(*) FROM help_gather_log WHERE animal_id=$1 AND biz_date=$2', aid, day)
+    state = ('helped_today' if helped else 'daily_limit' if count >= 3 else
+             'bag_full' if item is None or not workshop.can_add(bag, item) else 'available')
+    return {'state': state, 'remaining': max(0, 3-count) if state == 'available' else 0,
+            'helpedToday': helped, 'dailyCount': count, 'dailyLimit': 3}
 
 
 @router.get('/{animal_id}/inventory')
@@ -24,14 +51,10 @@ async def get_inventory(request: Request, animal_id: int, deviceId: str | None =
     if own is None:
         raise HTTPException(404, '动物不存在')
     result = payload(animal_id, own)
-    if user is not None or deviceId:
-        from .harness import game_date
-        key = identity(user, deviceId)
-        helped = bool(await request.app.state.pool.fetchval(
-            '''SELECT 1 FROM help_gather_daily
-               WHERE visitor_key=$1 AND animal_id=$2 AND game_date=$3''',
-            key, animal_id, game_date()))
-        result.update(helpedToday=helped, helpGather={'remaining': 0 if helped else 1})
+    key = identity(user, deviceId) if user is not None or deviceId else None
+    status = await help_status(request.app.state.pool, key, animal_id, business_date(), result['bag'],
+                               await help_item(request, own))
+    result.update(helpedToday=status['helpedToday'], helpGather=status)
     return result
 
 
@@ -39,42 +62,39 @@ async def get_inventory(request: Request, animal_id: int, deviceId: str | None =
 async def help_gather(request: Request, animal_id: int, body: dict = Body(default={}), user=Depends(get_current_user_optional)):
     from .affinity import award_affinity
     from .harness import game_date
-    from .world import animal_sector
     key = identity(user, body.get('deviceId'))
     harness = request.app.state.harness
     async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
         snapshot = deepcopy(await harness.get_snapshot())
+        async with request.app.state.pool.acquire() as conn, conn.transaction():
+            await workshop.reconcile(conn, snapshot)
         own = snapshot.get(str(animal_id))
         if own is None:
             raise HTTPException(404, '动物不存在')
         bag = workshop.inventory(own)
-        choices = [p['item'] for p in workshop.CONFIG['resources'] if p['sector'] == animal_sector(own) and workshop.can_add(bag, p['item'])]
-        if not choices:
-            raise HTTPException(409, '背包已满或没有可采集资源')
-        item = random.choice(choices)
-        day = game_date()
+        item = await help_item(request, own)
+        day = business_date()
         async with request.app.state.pool.acquire() as conn, conn.transaction():
-            accepted = await conn.fetchval('''INSERT INTO help_gather_daily(visitor_key,animal_id,game_date)
+            await conn.execute('SELECT pg_advisory_xact_lock($1::bigint)', animal_id)
+            status = await help_status(conn, key, animal_id, day, bag, item)
+            if status['state'] != 'available':
+                raise HTTPException(409, {'code': status['state'], 'helpGather': status})
+            accepted = await conn.fetchval('''INSERT INTO help_gather_log(visitor_key,animal_id,biz_date)
                 VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING 1''', key, animal_id, day)
             if not accepted:
-                raise HTTPException(409, '今天已经帮这只动物采集过啦')
-            workshop.add_item(bag, item)
-            affinity = await award_affinity(conn, key, animal_id, 'help_gather', day)
-            await workshop.mirror(conn, animal_id, bag)
-            # A rejected snapshot write must not consume quota or affinity.
-            # Redis and Postgres are not a distributed transaction: a DB commit
-            # failure after this write still requires operational reconciliation.
-            await harness.save_snapshot(snapshot)
-    return {**payload(animal_id, own), 'item': item, 'amount': 1, 'affinity': affinity, 'helpedToday': True}
+                raise HTTPException(409, {'code': 'helped_today'})
+            if workshop.add_item(bag, item) != 1:
+                raise HTTPException(409, {'code': 'bag_full'})
+            affinity = await award_affinity(conn, key, animal_id, 'help_gather', game_date())
+            await workshop.mirror(conn, animal_id, own)
+            status = await help_status(conn, key, animal_id, day, bag, item)
+        await harness.save_snapshot(snapshot)
+    return {**payload(animal_id, own), 'item': item, 'amount': 1, 'affinity': affinity,
+            'helpedToday': True, 'helpGather': status}
 
 
 @router.post('/{animal_id}/eat-resource')
 async def eat_resource(request: Request, animal_id: int, body: dict = Body(...), user=Depends(get_current_user_optional)):
-    """Eat only this animal's edible primary resource; no XP/affinity reward.
-
-    Explicit visitor interaction leaves automatic forage triggers and main-food
-    settlement unchanged. A full animal never wastes a resource.
-    """
     identity(user, body.get('deviceId'))
     item = body.get('item')
     if not isinstance(item, str) or not workshop.ITEMS.get(item, {}).get('edible'):
@@ -82,6 +102,8 @@ async def eat_resource(request: Request, animal_id: int, body: dict = Body(...),
     h = request.app.state.harness
     async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
         snapshot = deepcopy(await h.get_snapshot())
+        async with request.app.state.pool.acquire() as conn, conn.transaction():
+            await workshop.reconcile(conn, snapshot)
         own = snapshot.get(str(animal_id))
         if own is None:
             raise HTTPException(404, '动物不存在')
@@ -97,7 +119,7 @@ async def eat_resource(request: Request, animal_id: int, body: dict = Body(...),
             del bag[item]
         state['satiety'] = min(100, satiety + workshop.ITEMS[item]['satiety'])
         async with request.app.state.pool.acquire() as conn, conn.transaction():
-            await workshop.mirror(conn, animal_id, bag)
-            await h.save_snapshot(snapshot)
+            await workshop.mirror(conn, animal_id, own)
+        await h.save_snapshot(snapshot)
     return {**payload(animal_id, own), 'satiety': state['satiety'],
             'message': f"吃了{workshop.ITEMS[item]['label']}，饱食 +{state['satiety']-satiety:g}"}
