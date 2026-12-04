@@ -74,13 +74,13 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
         if cost != costs.get(current): continue
         if current in goals: reached=current; break
         x,y=current
+        nc=cost+1
         for nxt in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
+            if nc >= costs.get(nxt,10**9): continue
             nx, ny = nxt
             if not (0 <= nx < width and 0 <= ny < height): continue
             if collision[ny][nx] or (not water_allowed and terrain[ny][nx] == 'water'): continue
-            nc=cost+1
-            if nc < costs.get(nxt,10**9):
-                costs[nxt]=nc; came[nxt]=current; heapq.heappush(queue,(nc+h(nxt),nc,nxt))
+            costs[nxt]=nc; came[nxt]=current; heapq.heappush(queue,(nc+h(nxt),nc,nxt))
     if reached is None: return []
     result=[]
     while reached != origin: result.append([reached[0],reached[1]]); reached=came[reached]
