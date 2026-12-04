@@ -29,6 +29,13 @@ RECIPES = CONFIG['recipes']
 logger = logging.getLogger(__name__)
 
 
+def _diagnose(harness, aid, event, **details):
+    """Optional zero-cost hook used by the isolated acceptance harness."""
+    sink = getattr(harness, '_workshop_diagnostic', None)
+    if sink:
+        sink(aid, event, details)
+
+
 def inventory(own):
     raw = own.get('inventory', {})
     if 'bag' not in raw:
@@ -387,6 +394,9 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         # only after admission recovers. Survival still overrides below.
         activity = 'craft'
     if activity not in {'gather', 'craft'} or state['satiety'] < 35 or state['energy'] < 25:
+        if activity in {'gather', 'craft'}:
+            _diagnose(harness, aid, activity + '_blocked', reason='survival',
+                      satiety=state['satiety'], energy=state['energy'])
         release_reservation(own, aid, resources)
         if job:
             changed = copy.deepcopy(own)
@@ -399,6 +409,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
     bag = inventory(own)
     target = target_recipe(bag)
     own['targetRecipe'] = target
+    _diagnose(harness, aid, activity + '_intent', target=target, bag=dict(bag))
     recipe = job['recipe'] if job else next_recipe(bag, target)
     if recipe and (admitted(state, recipe) or (job and job['state'] == 'crafting')):
         activity = 'craft'
@@ -408,6 +419,8 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         activity = 'gather'
     if activity == 'gather':
         if state['satiety'] < 50 or state['energy'] < 40:
+            _diagnose(harness, aid, 'gather_blocked', reason='admission',
+                      satiety=state['satiety'], energy=state['energy'])
             release_reservation(own, aid, resources)
             return False
         p = next((p for p in resources if p['id'] == own.get('resourceTarget')
@@ -419,6 +432,8 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         if p is None:
             chosen = gather_destination(own, animal, resources)
             if not chosen:
+                _diagnose(harness, aid, 'gather_blocked', reason='no_resource',
+                          target=target, missing=missing)
                 release_reservation(own, aid, resources)
                 return False
             p, tile = chosen
@@ -434,6 +449,8 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
             changed = copy.deepcopy(own)
             amount = add_item(inventory(changed), p['item'], min(random.randint(1, 2), p['stock']-p['reserved']+1))
             if amount:
+                _diagnose(harness, aid, 'gather_success', item=p['item'], amount=amount,
+                          target=target)
                 changed.setdefault('completedIntentAt', {})['gather'] = now/1000
                 async with harness.pool.acquire() as conn, conn.transaction():
                     await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, f"采集了{ITEMS[p['item']]['label']}×{amount}")
@@ -464,18 +481,23 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
     if station is None:
         own['phaseLabel'] = '等待工位'
         if str(aid) not in queue:
+            _diagnose(harness, aid, 'craft_blocked', reason='queue_full', recipe=recipe)
             own.pop('workshopArrival', None)
             return False
+        _diagnose(harness, aid, 'craft_blocked', reason='queued', recipe=recipe)
         return True
     changed = copy.deepcopy(own)
     job = changed.get('crafting')
     if not job:
         if recipe not in available_recipes(inventory(changed)):
+            _diagnose(harness, aid, 'craft_blocked', reason='inputs', recipe=recipe,
+                      bag=dict(inventory(changed)))
             return False
         _take(inventory(changed), RECIPES[recipe]['inputs'])
         changed['crafting'] = job = {'craft_id': str(uuid.uuid4()), 'recipe': recipe,
             'reserved': dict(RECIPES[recipe]['inputs']), 'progress': 0, 'state': 'crafting',
             'station': station, 'startedAt': now, 'checkedAt': now}
+        _diagnose(harness, aid, 'craft_admitted', recipe=recipe, station=station)
     elapsed = max(0, now-job.get('checkedAt', now))/5000 if job['state'] == 'crafting' else 0
     job.update(state='crafting', station=station, checkedAt=now, recovering=False)
     job['progress'] += elapsed*efficiency(state, own.get('level', 1))/RECIPES[recipe]['minutes']

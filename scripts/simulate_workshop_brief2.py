@@ -32,7 +32,7 @@ from urllib.parse import urlsplit, urlunsplit
 from unittest.mock import patch
 
 REAL_DATETIME = datetime
-SEED = 1130
+DEFAULT_SEED = 1130
 EPOCH = 1767225600  # game midnight, fixed before observing results
 
 
@@ -162,7 +162,7 @@ async def run(args, result):
             await conn.set_type_codec(typ, encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
         await conn.execute("SELECT set_config('brief2.epoch',$1,true)", str(clock[0]))
         os.environ.update(LLM_API_KEY='disabled', LLM_BASE_URL='http://127.0.0.1:1', LLM_MODEL='disabled')
-        random.seed(SEED)
+        random.seed(args.seed)
         h = hm.AnimalHarness(Pool(conn), redis)
         animals = {r['id']: dict(r) for r in await conn.fetch("SELECT * FROM animals WHERE birth_status='born' ORDER BY id")}
         require(len(animals) == 40, f'Expected 40 animals, found {len(animals)}')
@@ -195,9 +195,9 @@ async def run(args, result):
                            'action': 'rest', 'inventory': {'bag': {}, 'collection': {}, 'version': 0}, 'crafting': None}
                 for aid, animal in animals.items()}
             # RNG consumption when fixture was first generated must not shift runtime.
-            random.seed(SEED)
+            random.seed(args.seed)
             if not fixture:
-                fixture = {'tables': rows, 'snapshot': snapshot, 'seed': SEED, 'epoch': EPOCH}
+                fixture = {'tables': rows, 'snapshot': snapshot, 'seed': args.seed, 'epoch': EPOCH}
                 Path(args.fixture).write_text(json.dumps(fixture, ensure_ascii=False, default=str))
             result['fixtureHash'] = digest(fixture)
             result['initialSnapshotHash'] = digest(snapshot)
@@ -252,7 +252,26 @@ async def run(args, result):
             edge_sql = 'SELECT count(*) FROM relationships WHERE affinity>0'
             edge_start = await conn.fetchval(edge_sql)
             timings = []
-            result.update(tickSeconds=timings, core=metrics, decayByAction=decay_by_action, refill=refill, daily={})
+            diagnostic = {'byAnimalDay': {}, 'events': {}}
+            def record_workshop(aid, event, details):
+                day = hm.game_time()['day']
+                key = f'{day}:{aid}'
+                row = diagnostic['byAnimalDay'].setdefault(key, {'day': day, 'animalId': aid,
+                    'events': {}, 'targets': {}, 'recipes': {}, 'blockedReasons': {}})
+                row['events'][event] = row['events'].get(event, 0)+1
+                diagnostic['events'][event] = diagnostic['events'].get(event, 0)+1
+                target = details.get('target')
+                if target:
+                    row['targets'][target] = row['targets'].get(target, 0)+1
+                recipe = details.get('recipe')
+                if recipe:
+                    row['recipes'][recipe] = row['recipes'].get(recipe, 0)+1
+                reason = details.get('reason')
+                if reason:
+                    row['blockedReasons'][reason] = row['blockedReasons'].get(reason, 0)+1
+            h._workshop_diagnostic = record_workshop
+            result.update(tickSeconds=timings, core=metrics, decayByAction=decay_by_action,
+                          refill=refill, diagnostic=diagnostic, daily={})
             samples_path = Path(args.output).with_suffix('.ticks.jsonl')
             with samples_path.open('w') as samples, Path(args.output).with_suffix('.diagnostics.log').open('w') as diagnostics:
                 for index in range(ticks):
@@ -354,9 +373,10 @@ def main():
     p.add_argument('--baseline-harness')
     p.add_argument('--ticks', type=int)
     p.add_argument('--warmup', type=int, default=5)
+    p.add_argument('--seed', type=int, default=DEFAULT_SEED)
     p.add_argument('--compare', nargs=2)
     args = p.parse_args()
-    result = {'passed': False, 'mode': args.mode, 'seed': SEED, 'epoch': EPOCH,
+    result = {'passed': False, 'mode': args.mode, 'seed': args.seed, 'epoch': EPOCH,
               'method': 'Real AnimalHarness.tick and advance_paths every 2 real seconds; indexed rollback-only private schema; real Redis DB14; fixed empty bags; movement excluded from tick timings',
               'limitations': 'Private cloned tables omit foreign keys/triggers. SQL now() in newly parsed application queries and application clock simulated; copied column-default expressions retain pg_catalog.now(), SQL CURRENT_DATE and Redis TTL are real. Aggregate production by gather_stats_daily.game_date, not craft_log.finished_at. No cognition. Control disables workshop tick/consume and uses exact v1.12.0 fallback_plan. Core forage rate counts choose_activity results, decay is observed before gains; edges are affinity>0.'}
     try:

@@ -106,14 +106,18 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
         plan.append({"start": start, "end": f"{end//60:02d}:{end%60:02d}", "activity": activity, "label": label, **extra})
     plan_day = date.fromisoformat(day or game_time()['day'])
     plan = overlay_plan(plan, animal, weather_for_date(plan_day), season_for_date(plan_day))
-    # Replace only leisure slots; preserve all twelve boundaries and nocturnal sleep.
-    eligible = [p for p in plan if p['activity'] in {'groom', 'play', 'walk'}]
-    if eligible:
-        eligible[0].update(activity='gather', label='采集资源')
-    if len(eligible) > 1:
-        eligible[-1].update(activity='craft', label='工坊加工')
-    if len(eligible) > 2 and rng.random() < min(.9, .4 + trait('curiosity')*.04):
-        eligible[1].update(activity='gather', label='采集资源')
+    # Production gets several deterministic daytime windows without changing any
+    # of the twelve boundaries or the survival/nocturnal overrides.  A craft
+    # window also gathers a missing input, so alternating windows keep a target
+    # moving instead of abandoning it after one distant resource trip.
+    eligible = [p for p in plan if p['activity'] in {
+        'groom', 'play', 'walk', 'scenic', 'visit', 'friend', 'social', 'sunbathe'
+    }]
+    diligence = (trait('conscientiousness') + trait('curiosity')) / 2
+    window_count = min(len(eligible), 4 + int(diligence >= 6))
+    for index, item in enumerate(eligible[:window_count]):
+        activity = 'gather' if index % 2 == 0 else 'craft'
+        item.update(activity=activity, label='采集资源' if activity == 'gather' else '工坊加工')
     return plan
 
 
