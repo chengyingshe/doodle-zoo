@@ -5,6 +5,7 @@ commit. Runtime writes use copies so failed transactions never leak inventory.
 Time arguments retain the old API: resource seconds, tick milliseconds (12x).
 """
 import copy
+import hashlib
 import json
 import logging
 import math
@@ -106,14 +107,37 @@ def primary_deficit(bag, recipe):
     return {k: q-bag.get(k, 0) for k, q in needed.items() if q > bag.get(k, 0)}
 
 
-def target_recipe(bag):
-    candidates = [(sum(primary_deficit(bag, k).values()), k) for k, r in RECIPES.items() if r['tier'] == 3]
-    eligible = [c for c in candidates if c[0] <= 6]
+def _stable_shard(animal_id, size):
+    """Process-independent shard for otherwise equal recipe candidates."""
+    digest = hashlib.sha256(str(animal_id).encode()).digest()
+    return int.from_bytes(digest[:8], 'big') % size
+
+
+def _minimum_deficit(candidates, animal_id):
+    if not candidates:
+        return None
+    candidates.sort(key=lambda candidate: (candidate[0], candidate[1]))
+    minimum = candidates[0][0]
+    tied = [key for deficit, key in candidates if deficit == minimum]
+    return tied[_stable_shard(animal_id, len(tied))] if len(tied) > 1 else tied[0]
+
+
+def target_recipe(bag, animal_id=0):
+    # Eligibility uses total expanded quantity (<=6), while target gap counts
+    # distinct missing primary inputs. Empty bags therefore tie all four t3
+    # recipes, as intended by the stable per-animal partition ruling.
+    eligible = []
+    for key, spec in RECIPES.items():
+        if spec['tier'] != 3:
+            continue
+        deficit = primary_deficit(bag, key)
+        if sum(deficit.values()) <= 6:
+            eligible.append((len(deficit), key))
     if eligible:
-        return min(eligible)[1]
+        return _minimum_deficit(eligible, animal_id)
     candidates = [(sum(primary_deficit(bag, k).values()), k) for k, r in RECIPES.items()
                   if r['tier'] == 2 and bag.get(k, 0) < 3]
-    return min(candidates)[1] if candidates else None
+    return _minimum_deficit(candidates, animal_id)
 
 
 def next_recipe(bag, target):
@@ -162,9 +186,9 @@ def release_reservation(own, aid, resources):
     own.pop('resourceTarget', None)
 
 
-def gather_destination(own, animal, resources):
+def gather_destination(own, animal, resources, animal_id=0):
     bag = inventory(own)
-    target = target_recipe(bag)
+    target = target_recipe(bag, animal_id)
     own['targetRecipe'] = target
     missing = primary_deficit(bag, target) if target else {}
     origin = own.get('pos') or own['tile']
@@ -407,7 +431,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
             own.pop('workshopArrival', None)
         return False
     bag = inventory(own)
-    target = target_recipe(bag)
+    target = target_recipe(bag, aid)
     own['targetRecipe'] = target
     _diagnose(harness, aid, activity + '_intent', target=target, bag=dict(bag))
     recipe = job['recipe'] if job else next_recipe(bag, target)
@@ -430,7 +454,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
             release_reservation(own, aid, resources)
             p = None
         if p is None:
-            chosen = gather_destination(own, animal, resources)
+            chosen = gather_destination(own, animal, resources, aid)
             if not chosen:
                 _diagnose(harness, aid, 'gather_blocked', reason='no_resource',
                           target=target, missing=missing)

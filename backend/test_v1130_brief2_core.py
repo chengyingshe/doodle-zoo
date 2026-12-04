@@ -265,8 +265,10 @@ def test_decoration_once_per_game_day_across_restart(bag, bonus):
 def test_deterministic_recipe_and_expanded_deficits(monkeypatch):
     assert w.primary_deficit({'honey':1,'berry':2}, 'star_candy') == {'honey':1,'berry':1}
     assert w.primary_deficit({'honey_jar':1,'berry':2}, 'star_candy') == {'berry':1}
-    assert w.target_recipe({'jam':1,'honey_jar':1}) == 'star_candy'
-    assert w.target_recipe({'wood_toy':1,'garland':1,'jam':1,'honey_jar':1}) == 'star_candy'
+    assert w.target_recipe({'jam':1,'honey_jar':1}, 1) == 'star_candy'
+    tied_complete = {'wood_toy':1,'garland':1,'jam':1,'honey_jar':1}
+    assert w.target_recipe(tied_complete, 1) in {'star_candy', 'star_puppet'}
+    assert w.target_recipe(tied_complete, 1) == w.target_recipe(tied_complete, 1)
     assert w.target_recipe({}) == 'moonstone'
     # Current catalogue's t3 deficits are all <=6 even with an empty bag;
     # exercise fallback with a controlled catalogue that really exceeds six.
@@ -275,8 +277,23 @@ def test_deterministic_recipe_and_expanded_deficits(monkeypatch):
         if spec['tier'] == 3:
             spec['inputs'] = {'berry':7}
     monkeypatch.setattr(w, 'RECIPES', recipes)
-    assert w.target_recipe({}) == 'bamboo_basket'
-    assert w.target_recipe({key:3 for key,spec in recipes.items() if spec['tier']==2}) is None
+    fallback = w.target_recipe({}, 1)
+    assert recipes[fallback]['tier'] == 2
+    assert fallback == w.target_recipe({}, 1)
+    assert w.target_recipe({key:3 for key,spec in recipes.items() if spec['tier']==2}, 1) is None
+
+
+def test_stable_animal_sharding_only_applies_to_minimum_gap_ties():
+    empty_targets = [w.target_recipe({}, aid) for aid in range(1, 41)]
+    counts = {target: empty_targets.count(target) for target in set(empty_targets)}
+    assert set(counts) == {'star_candy', 'rainbow_bouquet', 'moonstone', 'star_puppet'}
+    assert max(counts.values()) <= 20
+    assert empty_targets == [w.target_recipe({}, aid) for aid in range(1, 41)]
+
+    # A completed pair makes star_candy uniquely minimum-gap; sharding cannot
+    # override that smaller deficit.
+    bag = {'jam': 1, 'honey_jar': 1}
+    assert {w.target_recipe(bag, aid) for aid in range(1, 41)} == {'star_candy'}
 
 
 def test_distance_weight_available_stock_and_ties(monkeypatch):
