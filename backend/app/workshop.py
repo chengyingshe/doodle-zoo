@@ -275,6 +275,15 @@ async def reconcile(conn, snapshot):
     return snapshot
 
 
+def _copy_for_mutation(own):
+    """Detach workshop-written fields, avoiding repeated copies of movement paths."""
+    changed = own.copy()
+    for key in ('inventory', 'state', 'crafting', 'completedIntentAt'):
+        if key in own:
+            changed[key] = copy.deepcopy(own[key])
+    return changed
+
+
 async def _save(harness, aid, own, changed):
     async with harness.pool.acquire() as conn, conn.transaction():
         await mirror(conn, aid, changed)
@@ -289,7 +298,7 @@ async def consume(harness, aid, own, tier):
                   and ITEMS[k].get('edible'))
     if not keys:
         return False
-    changed = copy.deepcopy(own)
+    changed = _copy_for_mutation(own)
     key = keys[0]
     _take(inventory(changed), {key: 1})
     changed['state']['satiety'] = min(100, changed['state']['satiety']+ITEMS[key]['satiety'])
@@ -351,7 +360,7 @@ async def _reward(conn, aid, changed, clock, source, item, quantity=1):
 
 
 async def _complete(harness, aid, own, clock, now):
-    changed = copy.deepcopy(own)
+    changed = _copy_for_mutation(own)
     job = changed['crafting']
     recipe = job['recipe']
     spec = RECIPES[recipe]
@@ -429,7 +438,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
     state = own['state']
     # Daily decoration bonus is persisted with inventory, preventing restart replay.
     if own.get('workshopMoodDay') != clock['day']:
-        changed = copy.deepcopy(own)
+        changed = _copy_for_mutation(own)
         bonus = min(6, sum(ITEMS.get(k, {}).get('mood', 0) for k, q in inventory(changed).items() if q > 0))
         changed['state']['mood'] = min(100, changed['state']['mood']+bonus)
         changed['workshopMoodDay'] = clock['day']
@@ -442,7 +451,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
                 (job.get('recovering') and job.get('endsAt', float('inf')) <= now)):
         return await _complete(harness, aid, own, clock, now)
     if job and (state['satiety'] < 30 or state['energy'] < 20):
-        changed = copy.deepcopy(own)
+        changed = _copy_for_mutation(own)
         changed['crafting'].update(state='paused', station=None, checkedAt=now)
         changed.pop('workshopArrival', None)
         await _save(harness, aid, own, changed)
@@ -461,7 +470,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
                       satiety=state['satiety'], energy=state['energy'])
         release_reservation(own, aid, resources)
         if job:
-            changed = copy.deepcopy(own)
+            changed = _copy_for_mutation(own)
             changed['crafting'].update(checkedAt=now, station=None, state='paused')
             changed.pop('workshopArrival', None)
             await _save(harness, aid, own, changed)
@@ -511,7 +520,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         arrived = advance_movement(own)
         own.update(action='rest' if arrived else 'move', phase='acting' if arrived else 'moving', phaseLabel='采集中' if arrived else '去采集')
         if arrived:
-            changed = copy.deepcopy(own)
+            changed = _copy_for_mutation(own)
             amount = add_item(inventory(changed), p['item'], min(random.randint(1, 2), p['stock']-p['reserved']+1))
             if amount:
                 _diagnose(harness, aid, 'gather_success', item=p['item'], amount=amount,
@@ -551,7 +560,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
             return False
         _diagnose(harness, aid, 'craft_blocked', reason='queued', recipe=recipe)
         return True
-    changed = copy.deepcopy(own)
+    changed = _copy_for_mutation(own)
     job = changed.get('crafting')
     if not job:
         if recipe not in available_recipes(inventory(changed)):
