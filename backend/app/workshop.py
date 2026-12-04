@@ -413,9 +413,13 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         changed.pop('workshopArrival', None)
         await _save(harness, aid, own, changed)
         job = own['crafting']
-    if job and activity not in {'forage', 'rest', 'sleep', 'drink'} and state['satiety'] >= 35 and state['energy'] >= 25:
-        # A schedule boundary cannot cancel in-flight work; paused jobs requeue
-        # only after admission recovers. Survival still overrides below.
+    queued = own.get('workshopArrival') is not None and not job
+    if ((queued and state['satiety'] >= 35 and state['energy'] >= 25) or
+            (job and activity not in {'forage', 'rest', 'sleep', 'drink'} and
+             state['satiety'] >= 35 and state['energy'] >= 25)):
+        # An admitted queue position survives schedule boundaries. In-flight jobs
+        # retain the existing survival/scheduled-meal behavior; queue-full animals
+        # never retain an arrival.
         activity = 'craft'
     if activity not in {'gather', 'craft'} or state['satiety'] < 35 or state['energy'] < 25:
         if activity in {'gather', 'craft'}:
@@ -435,7 +439,10 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
     own['targetRecipe'] = target
     _diagnose(harness, aid, activity + '_intent', target=target, bag=dict(bag))
     recipe = job['recipe'] if job else next_recipe(bag, target)
-    if recipe and (admitted(state, recipe) or (job and job['state'] == 'crafting')):
+    missing = primary_deficit(bag, target) if target else {}
+    bag_blocked = used_slots(bag) >= CAPACITY or any(bag.get(item, 0) >= ITEM_CAPACITY for item in missing)
+    if recipe and (admitted(state, recipe) or (job and job['state'] == 'crafting')) and (
+            job or activity == 'craft' or not missing or bag_blocked):
         activity = 'craft'
     elif job:
         return False
@@ -522,7 +529,11 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
             'reserved': dict(RECIPES[recipe]['inputs']), 'progress': 0, 'state': 'crafting',
             'station': station, 'startedAt': now, 'checkedAt': now}
         _diagnose(harness, aid, 'craft_admitted', recipe=recipe, station=station)
-    elapsed = max(0, now-job.get('checkedAt', now))/5000 if job['state'] == 'crafting' else 0
+        # Opening a job happens during this tick, so that tick contributes its
+        # game-minute quantum just like every subsequent crafting tick.
+        elapsed = float(getattr(harness, 'interval', 0)) / 5
+    else:
+        elapsed = max(0, now-job.get('checkedAt', now))/5000 if job['state'] == 'crafting' else 0
     job.update(state='crafting', station=station, checkedAt=now, recovering=False)
     job['progress'] += elapsed*efficiency(state, own.get('level', 1))/RECIPES[recipe]['minutes']
     changed['actionAnim'] = 'sparkle'

@@ -115,10 +115,9 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
     eligible = [p for p in plan if p['activity'] in {
         'groom', 'play', 'walk', 'social', 'sunbathe'
     }]
-    diligence = (trait('conscientiousness') + trait('curiosity')) / 2
-    window_count = min(len(eligible), 4 + int(diligence >= 6))
+    window_count = min(len(eligible), 5)
     for index, item in enumerate(eligible[:window_count]):
-        activity = 'gather' if index % 2 == 0 else 'craft'
+        activity = 'gather' if index == 0 else 'craft'
         item.update(activity=activity, label='采集资源' if activity == 'gather' else '工坊加工')
     return plan
 
