@@ -1,4 +1,5 @@
 import './InteractionFixes.css'
+import { AnimalBackpack } from './Workshop'
 import { GrowthCard, feedGreeting } from './Growth'
 import './AuthTrust.css'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -18,7 +19,7 @@ function TrustTooltip({ trust }: { trust: number }) {
   </span>
 }
 
-const ACTIONS: Record<string,string> = { move:'散步', rest:'休息', sleep:'睡觉', play:'玩耍', eat:'觅食', self_forage:'自主觅食', drink:'饮水' }
+const ACTIONS: Record<string,string> = { move:'散步', rest:'休息', sleep:'睡觉', play:'玩耍', eat:'觅食', self_forage:'自主觅食', drink:'饮水', gather:'采集', craft:'加工' }
 const n = (v:unknown) => typeof v === 'number' ? Math.round(v) : Number(v || 0)
 const dateText = (v:unknown) => v ? new Date(String(v)).toLocaleString() : '还没有互动'
 export function scheduleStatus(start: string, end: string, hhmm?: string): 'current' | 'past' | 'upcoming' {
@@ -37,6 +38,7 @@ interface Props {
   onChanged:()=>Promise<void>|void; notify:(message:string)=>void
 }
 export default function AnimalPanel({ animal, deviceId, nickname, inventory, onClose, onGraph, onAnimal, onChanged, notify: _notify, canRelease, onRelease }:Props) {
+  const [tab,setTab]=useState<'profile'|'backpack'>('profile')
   const [data,setData]=useState<any>(null), [error,setError]=useState(''), [busy,setBusy]=useState('')
   const [localAnimal,setLocalAnimal]=useState(animal), [open,setOpen]=useState<string[]>([]), [feedback,setFeedback]=useState(''), [showAll,setShowAll]=useState(false), [localInventory,setLocalInventory]=useState(inventory)
   function notify(message:string) { setFeedback(message); window.dispatchEvent(new CustomEvent('zoo-toast', { detail: message })) }
@@ -73,6 +75,9 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
   return <div className="modal" onClick={onClose}><div className="card animal-panel" onClick={e=>e.stopPropagation()}>
     <button className="panel-close" aria-label="关闭" onClick={onClose}>×</button>
     <div className="panel-head"><img src={data.animal.mediumUrl || data.animal.imageUrl} alt={data.animal.name}/><div><h2>{data.animal.name}</h2><p>{data.animal.speciesLabel} · {habitatName(data.animal.habitat)}</p><span className="access-tag">{data.access==='owner'?'主人：我':'公开档案 · 可互动'}</span></div></div>
+    <div className="panel-tabs" role="tablist" aria-label="动物档案页签"><button id="animal-profile-tab" role="tab" aria-selected={tab==='profile'} aria-controls="animal-profile" onClick={()=>setTab('profile')}>档案与互动</button><button id="animal-backpack-tab" role="tab" aria-selected={tab==='backpack'} aria-controls="animal-backpack" onClick={()=>setTab('backpack')}>背包</button></div>
+    {tab==='backpack'&&<div id="animal-backpack" role="tabpanel" aria-labelledby="animal-backpack-tab"><AnimalBackpack key={animal.id} animalId={animal.id} deviceId={deviceId} onChanged={()=>{void load();void onChanged()}}/></div>}
+    <div id="animal-profile" role="tabpanel" aria-labelledby="animal-profile-tab" hidden={tab!=='profile'}>
     <GrowthCard growth={data.growth} affinity={data.affinity}/>
     {data.affinity?.points>=30&&<p className="affinity-greeting" role="status">{data.greeting||data.affinity.greeting||`${nickname}，你来啦！`}</p>}
     <div className="status-strip"><div className={n(state.satiety)<35?'status-warning':''}><span>饱食</span><meter low={35} optimum={100} min="0" max="100" value={n(state.satiety)}/><b>{n(state.satiety)}</b></div><div className={n(state.energy ?? 70)<35?'status-warning':''}><span>体力</span><meter low={35} optimum={100} min="0" max="100" value={n(state.energy ?? 70)}/><b>{n(state.energy ?? 70)}</b></div><div className={n(state.mood ?? 70)<35?'status-warning':''}><span>心情</span><meter low={35} optimum={100} min="0" max="100" value={n(state.mood ?? 70)}/><b>{n(state.mood ?? 70)}</b></div></div>
@@ -89,5 +94,6 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
     {section('relations','关系',relationships.length?<>{Object.entries((showAll?relationships:relationships.slice(0,8)).reduce((groups:Record<string,any[]>,r:any)=>{const key=relationName(r.kind);(groups[key] ||= []).push(r);return groups},{} as Record<string,any[]>)).map(([kind,items])=><div key={kind}><h4>{kind}</h4>{(items as any[]).map((r:any)=><button className="relation-row" key={`${r.a_id}-${r.b_id}`} onClick={()=>onAnimal(r.other_id||r.otherId||(r.a_id===animal.id?r.b_id:r.a_id))}><b>{r.other_name}</b>{r.trust != null && <TrustTooltip trust={r.trust}/>}<small>{r.summary}</small><i>打开档案 →</i></button>)}</div>)}{relationships.length>8&&<button className="btn small" onClick={()=>setShowAll(!showAll)}>{showAll?'收起':`展开全部 ${relationships.length} 条关系`}</button>}</>:<p>还没有关系记录。</p>)}
     {error&&<p className="err">{error}</p>}<button className="btn graph-link" onClick={()=>onGraph(animal.id)}>查看全园关系图谱</button>
     {canRelease && <div className="panel-release"><ReleaseButton animal={animal} onRelease={onRelease} disabled={!!busy}/></div>}
+    </div>
   </div></div>
 }

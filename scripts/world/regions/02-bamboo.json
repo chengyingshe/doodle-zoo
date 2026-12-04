@@ -543,5 +543,34 @@
     }
   ],
   "decor": [],
-  "fence": true
+  "fence": true,
+  "resourcePoints": [
+    {
+      "id": "bamboo-petal",
+      "item": "petal",
+      "sector": "bamboo",
+      "tile": [
+        84,
+        19
+      ]
+    },
+    {
+      "id": "bamboo-wood",
+      "item": "wood",
+      "sector": "bamboo",
+      "tile": [
+        91,
+        19
+      ]
+    },
+    {
+      "id": "bamboo-bamboo",
+      "item": "bamboo",
+      "sector": "bamboo",
+      "tile": [
+        98,
+        19
+      ]
+    }
+  ]
 }

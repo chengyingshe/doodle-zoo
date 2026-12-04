@@ -6,7 +6,7 @@ from snapshot.gameTime. Daily caps apply AFTER the streak multiplier.
 from datetime import timedelta
 from .growth import as_day
 
-POINTS = {'feed_main': 3, 'feed_supplement': 1, 'pet': 1, 'soothe': 2, 'rate': 1}
+POINTS = {'feed_main': 3, 'feed_supplement': 1, 'pet': 1, 'soothe': 2, 'rate': 1, 'help_gather': 1}
 
 
 def visitor_key(user=None, device_id=None):

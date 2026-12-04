@@ -133,5 +133,34 @@
       ]
     }
   ],
-  "fence": true
+  "fence": true,
+  "resourcePoints": [
+    {
+      "id": "rainforest-berry",
+      "item": "berry",
+      "sector": "rainforest",
+      "tile": [
+        204,
+        120
+      ]
+    },
+    {
+      "id": "rainforest-honey",
+      "item": "honey",
+      "sector": "rainforest",
+      "tile": [
+        211,
+        120
+      ]
+    },
+    {
+      "id": "rainforest-bamboo",
+      "item": "bamboo",
+      "sector": "rainforest",
+      "tile": [
+        218,
+        120
+      ]
+    }
+  ]
 }

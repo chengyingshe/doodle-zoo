@@ -29,7 +29,7 @@ SHANGHAI = ZoneInfo("Asia/Shanghai")
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
 INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
 ACTIVITY_LABELS.update({"scenic": "游览景点", "visit": "串门", "friend": "找朋友玩", "play": "玩耍", "sunbathe": "晒太阳", "groom": "梳理毛发"})
-ACTIVITY_LABELS['shelter'] = '躲雨'
+ACTIVITY_LABELS.update(shelter='躲雨', gather='采集', craft='加工')
 INTENT_ICONS.update({key: "🐾" for key in ACTIVITY_LABELS if key not in INTENT_ICONS})
 SCENIC_VISIT_ARENAS = [
     key for key in world_map()["addressTiles"]
@@ -105,7 +105,16 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
         end = (int(slots[i+1][0][:2])*60 + int(slots[i+1][0][3:]) - 1) if i+1 < len(slots) else 1439
         plan.append({"start": start, "end": f"{end//60:02d}:{end%60:02d}", "activity": activity, "label": label, **extra})
     plan_day = date.fromisoformat(day or game_time()['day'])
-    return overlay_plan(plan, animal, weather_for_date(plan_day), season_for_date(plan_day))
+    plan = overlay_plan(plan, animal, weather_for_date(plan_day), season_for_date(plan_day))
+    # Replace only leisure slots; preserve all twelve boundaries and nocturnal sleep.
+    eligible = [p for p in plan if p['activity'] in {'groom', 'play', 'walk'}]
+    if eligible:
+        eligible[0].update(activity='gather', label='采集资源')
+    if len(eligible) > 1:
+        eligible[-1].update(activity='craft', label='工坊加工')
+    if len(eligible) > 2 and rng.random() < min(.9, .4 + trait('curiosity')*.04):
+        eligible[1].update(activity='gather', label='采集资源')
+    return plan
 
 
 class AnimalHarness:
@@ -119,6 +128,11 @@ class AnimalHarness:
         self.interval = max(10.0, float(os.getenv("WORLD_DECISION_MINUTES", "3")) * 60)
 
     async def restore(self):
+        async with self.redis.lock('lock:world:snapshot', timeout=120, blocking_timeout=20):
+            await self._restore_locked()
+        await self.run_daily_cognition()
+
+    async def _restore_locked(self):
         rows = await self.pool.fetch("""SELECT a.id,a.name,a.habitat,p.traits_base,p.attrs_base,p.traits_now,p.attrs_now,p.backstory,p.voice,p.rendered_prompt,s.state
           FROM animals a JOIN personas p ON p.animal_id=a.id LEFT JOIN agent_states s ON s.animal_id=a.id""")
         snapshot = await self.get_snapshot()
@@ -136,7 +150,6 @@ class AnimalHarness:
                 migrate_snapshot_state(own, animal)
             advance_movement(own)
         await self.save_snapshot(snapshot)
-        await self.run_daily_cognition()
 
     async def reconcile_habitat(self, aid: int, own: dict, animal: dict):
         """Repair movement before replacing habitat; never touch needs or relationships."""
@@ -192,8 +205,14 @@ class AnimalHarness:
             if not isinstance(own.get("path"), list):
                 own["path"] = []
             advance_movement(own)
+        from .workshop import inventory, resource_state, CONFIG
+        for own in animals.values():
+            inventory(own)
+        world = await read_world(self.pool, self.redis)
+        raw = await self.redis.get('world:resources')
+        world.update(resources=resource_state(json.loads(raw) if raw else []), workshop=CONFIG['workshop'])
         return {"animals": animals, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time(),
-                "world": await read_world(self.pool, self.redis)}
+                "world": world}
 
     async def save_snapshot(self, snapshot: dict[str, Any]):
         from .growth import growth_fields
@@ -576,6 +595,10 @@ class AnimalHarness:
           FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.birth_status='born' AND NOT (a.id=ANY($1::bigint[]))""", list(self.agents) or [0])
         for row in missing: await self.add_agent(dict(row))
         snapshot=await self.get_snapshot(); clock=game_time()
+        from . import workshop
+        raw_resources = await self.redis.get('world:resources')
+        resources = workshop.resource_state(json.loads(raw_resources) if raw_resources else [])
+        self._workshop_events = []
         world = await sync_weather(self.pool, self.redis, game_date(clock), self.publish)
         from .planting import advance_growth
         async with self.pool.acquire() as conn:
@@ -648,6 +671,15 @@ class AnimalHarness:
                     activity = 'shelter'
                 if "tile" not in own: own.update(spawn_state(animal))
                 else: migrate_snapshot_state(own, animal)
+                if await workshop.tick(self, aid, own, animal, activity, clock, resources):
+                    own['updated_at'] = datetime.now(timezone.utc).isoformat()
+                    from .schedule_progress import mark_completed
+                    if mark_completed(own, clock, plans.get(aid, [])):
+                        from .progression import award
+                        await award(self, aid, 'schedule', game_date(clock), own)
+                    continue
+                if activity in {'gather', 'craft'}:
+                    activity = 'rest'
                 arrived = advance_movement(own)
                 needs_route = changed_slot or activity == "friend" or own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
                 if needs_route:
@@ -709,7 +741,11 @@ class AnimalHarness:
                 traceback.print_exc()
         await self.process_encounters(snapshot)
         for own in snapshot.values(): own.pop('_migrationTick', None)
-        await self.save_snapshot(snapshot); await self.snapshot_daily(snapshot)
+        await self.save_snapshot(snapshot)
+        await self.redis.set('world:resources', json.dumps(resources))
+        for event in self._workshop_events:
+            await self.publish(event)
+        await self.snapshot_daily(snapshot)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
         async with self.pool.acquire() as conn:

@@ -142,5 +142,34 @@
       ]
     }
   ],
-  "fence": true
+  "fence": true,
+  "resourcePoints": [
+    {
+      "id": "grassland-nut",
+      "item": "nut",
+      "sector": "grassland",
+      "tile": [
+        26,
+        19
+      ]
+    },
+    {
+      "id": "grassland-petal",
+      "item": "petal",
+      "sector": "grassland",
+      "tile": [
+        33,
+        19
+      ]
+    },
+    {
+      "id": "grassland-stone",
+      "item": "stone",
+      "sector": "grassland",
+      "tile": [
+        40,
+        19
+      ]
+    }
+  ]
 }

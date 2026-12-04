@@ -174,5 +174,16 @@
       ]
     }
   ],
-  "fence": true
+  "fence": true,
+  "resourcePoints": [
+    {
+      "id": "pond-shell",
+      "item": "shell",
+      "sector": "pond",
+      "tile": [
+        127,
+        14
+      ]
+    }
+  ]
 }

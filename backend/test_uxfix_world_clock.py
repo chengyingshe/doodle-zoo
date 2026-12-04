@@ -34,6 +34,7 @@ for node in source.body:
         nodes.append(node)
     elif isinstance(node, ast.ClassDef) and node.name == 'AnimalHarness':
         nodes.append(ast.ClassDef(name='HarnessRules', bases=[], keywords=[], body=[m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name in methods], decorator_list=[]))
+__package__ = 'app'  # Extracted methods retain their real relative-import context.
 exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<harness-rules>', 'exec'))
 
 
@@ -125,9 +126,12 @@ def test_snapshot_adapter_does_not_pollute_animals():
     result = asyncio.run(harness.snapshot_payload())
     assert set(result) == {'animals','serverTime','gameTime','world'}
     assert set(result['animals']) == {'1'}
-    assert result['world'] == expected_world
+    assert {k: result['world'][k] for k in expected_world} == expected_world
+    assert result['world']['resources'] and result['world']['workshop']
+    assert result['animals']['1']['inventory'] == {}
+    assert result['animals']['1']['crafting'] is None
     assert json.loads(harness.redis.values['world:state']) == expected_world
-    assert asyncio.run(harness.snapshot_payload())['world'] == expected_world
+    assert {k: asyncio.run(harness.snapshot_payload())['world'][k] for k in expected_world} == expected_world
 
 
 def test_plan_generation_no_llm_and_game_date():

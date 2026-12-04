@@ -1,0 +1,394 @@
+{
+  "items": {
+    "berry": {
+      "label": "浆果",
+      "tier": 1,
+      "edible": true,
+      "satiety": 6
+    },
+    "nut": {
+      "label": "坚果",
+      "tier": 1,
+      "edible": true,
+      "satiety": 6
+    },
+    "honey": {
+      "label": "蜂蜜",
+      "tier": 1,
+      "edible": true,
+      "satiety": 8
+    },
+    "petal": {
+      "label": "花瓣",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "wood": {
+      "label": "木材",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "stone": {
+      "label": "石头",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "shell": {
+      "label": "贝壳",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "bamboo": {
+      "label": "竹子",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "apple": {
+      "label": "苹果",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "carrot": {
+      "label": "胡萝卜",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "seed": {
+      "label": "种子",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "grass": {
+      "label": "牧草",
+      "tier": 1,
+      "edible": false,
+      "satiety": 0
+    },
+    "jam": {
+      "label": "果酱",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0
+    },
+    "dried_fruit": {
+      "label": "干果包",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0
+    },
+    "honey_jar": {
+      "label": "蜂蜜罐",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0
+    },
+    "wood_toy": {
+      "label": "木玩具",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0
+    },
+    "stone_carving": {
+      "label": "石雕",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0
+    },
+    "garland": {
+      "label": "花环",
+      "tier": 2,
+      "edible": false,
+      "satiety": 0
+    },
+    "star_candy": {
+      "label": "星星糖",
+      "tier": 3,
+      "edible": false,
+      "satiety": 0
+    },
+    "rainbow_bouquet": {
+      "label": "彩虹花束",
+      "tier": 3,
+      "edible": false,
+      "satiety": 0
+    },
+    "moonstone": {
+      "label": "月光石雕",
+      "tier": 3,
+      "edible": false,
+      "satiety": 0
+    },
+    "golden_acorn": {
+      "label": "金橡果",
+      "tier": 4,
+      "edible": false,
+      "satiety": 0
+    }
+  },
+  "recipes": {
+    "jam": {
+      "inputs": {
+        "berry": 3
+      },
+      "minutes": 30,
+      "cost": {
+        "satiety": 2,
+        "energy": 3
+      },
+      "tier": 2
+    },
+    "dried_fruit": {
+      "inputs": {
+        "nut": 2
+      },
+      "minutes": 20,
+      "cost": {
+        "satiety": 2,
+        "energy": 2
+      },
+      "tier": 2
+    },
+    "honey_jar": {
+      "inputs": {
+        "honey": 2
+      },
+      "minutes": 25,
+      "cost": {
+        "satiety": 2,
+        "energy": 3
+      },
+      "tier": 2
+    },
+    "wood_toy": {
+      "inputs": {
+        "wood": 2
+      },
+      "minutes": 40,
+      "cost": {
+        "satiety": 3,
+        "energy": 5
+      },
+      "tier": 2
+    },
+    "stone_carving": {
+      "inputs": {
+        "stone": 2
+      },
+      "minutes": 45,
+      "cost": {
+        "satiety": 3,
+        "energy": 5
+      },
+      "tier": 2
+    },
+    "garland": {
+      "inputs": {
+        "petal": 3
+      },
+      "minutes": 30,
+      "cost": {
+        "satiety": 2,
+        "energy": 4
+      },
+      "tier": 2
+    },
+    "star_candy": {
+      "inputs": {
+        "honey_jar": 1,
+        "jam": 1
+      },
+      "minutes": 60,
+      "cost": {
+        "satiety": 4,
+        "energy": 6
+      },
+      "tier": 3
+    },
+    "rainbow_bouquet": {
+      "inputs": {
+        "garland": 1,
+        "dried_fruit": 1
+      },
+      "minutes": 50,
+      "cost": {
+        "satiety": 3,
+        "energy": 6
+      },
+      "tier": 3
+    },
+    "moonstone": {
+      "inputs": {
+        "stone_carving": 1,
+        "shell": 2
+      },
+      "minutes": 70,
+      "cost": {
+        "satiety": 4,
+        "energy": 7
+      },
+      "tier": 3
+    }
+  },
+  "resources": [
+    {
+      "id": "grassland-nut",
+      "item": "nut",
+      "sector": "grassland",
+      "tile": [
+        26,
+        19
+      ]
+    },
+    {
+      "id": "grassland-petal",
+      "item": "petal",
+      "sector": "grassland",
+      "tile": [
+        33,
+        19
+      ]
+    },
+    {
+      "id": "grassland-stone",
+      "item": "stone",
+      "sector": "grassland",
+      "tile": [
+        40,
+        19
+      ]
+    },
+    {
+      "id": "bamboo-petal",
+      "item": "petal",
+      "sector": "bamboo",
+      "tile": [
+        84,
+        19
+      ]
+    },
+    {
+      "id": "bamboo-wood",
+      "item": "wood",
+      "sector": "bamboo",
+      "tile": [
+        91,
+        19
+      ]
+    },
+    {
+      "id": "bamboo-bamboo",
+      "item": "bamboo",
+      "sector": "bamboo",
+      "tile": [
+        98,
+        19
+      ]
+    },
+    {
+      "id": "pond-shell",
+      "item": "shell",
+      "sector": "pond",
+      "tile": [
+        127,
+        14
+      ]
+    },
+    {
+      "id": "snow-stone",
+      "item": "stone",
+      "sector": "snow",
+      "tile": [
+        26,
+        120
+      ]
+    },
+    {
+      "id": "forest-berry",
+      "item": "berry",
+      "sector": "forest",
+      "tile": [
+        84,
+        120
+      ]
+    },
+    {
+      "id": "forest-nut",
+      "item": "nut",
+      "sector": "forest",
+      "tile": [
+        91,
+        120
+      ]
+    },
+    {
+      "id": "forest-honey",
+      "item": "honey",
+      "sector": "forest",
+      "tile": [
+        98,
+        120
+      ]
+    },
+    {
+      "id": "forest-wood",
+      "item": "wood",
+      "sector": "forest",
+      "tile": [
+        88,
+        121
+      ]
+    },
+    {
+      "id": "rainforest-berry",
+      "item": "berry",
+      "sector": "rainforest",
+      "tile": [
+        204,
+        120
+      ]
+    },
+    {
+      "id": "rainforest-honey",
+      "item": "honey",
+      "sector": "rainforest",
+      "tile": [
+        211,
+        120
+      ]
+    },
+    {
+      "id": "rainforest-bamboo",
+      "item": "bamboo",
+      "sector": "rainforest",
+      "tile": [
+        218,
+        120
+      ]
+    }
+  ],
+  "workshop": {
+    "tile": [
+      88,
+      68
+    ]
+  },
+  "efficiency": {
+    "minimum": 0.6,
+    "weights": {
+      "satiety": 0.4,
+      "energy": 0.4,
+      "mood": 0.2
+    },
+    "levelStep": 0.03,
+    "levelCap": 1.3
+  },
+  "byproductChance": 0.02
+}

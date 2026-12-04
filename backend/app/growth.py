@@ -31,9 +31,11 @@ async def award_exp(conn, animal_id: int, source: str, game_day) -> dict:
     Returns growth fields, awarded, and optional levelup SSE payload. Caller must
     call only on completed actions (not every acting tick / duplicate event).
     """
-    amount, cap = RULES[source]
+    workshop = {'gather': 1, 'craft2': 2, 'craft3': 4}
+    amount, cap = (workshop[source], RULES['forage'][1]) if source in workshop else RULES[source]
     day = as_day(game_day)
-    bucket = 'pet' if source == 'soothe' else source
+    # Resource activities share the existing forage allowance, adding no quota.
+    bucket = 'forage' if source in workshop else 'pet' if source == 'soothe' else source
     async with conn.transaction():
         row = await conn.fetchrow('SELECT exp,level FROM animals WHERE id=$1 FOR UPDATE', animal_id)
         if row is None:

@@ -74,11 +74,14 @@ async def _database_gate():
         sql = Path(__file__).with_name('migrations').joinpath('017_planting.sql').read_text()
         await root.execute(sql)
         await root.execute(sql)  # migration rerunnable
+        await root.execute('CREATE TABLE animals(id bigint PRIMARY KEY); INSERT INTO animals VALUES(42)')
+        await root.execute(Path(__file__).with_name('migrations').joinpath('018_workshop.sql').read_text())
+        snapshot = {'42': {'sector': 'grassland', 'inventory': {'apple': 3}}}
         pool = await asyncpg.create_pool(os.environ['PLANTING_TEST_DSN'], min_size=1, max_size=8,
                                          server_settings={'search_path': schema})
         async def call(fn, *args):
             async with pool.acquire() as conn:
-                return await fn(conn, *args)
+                return await fn(conn, *args, **({'snapshot': snapshot, 'animal_id': 42} if fn is harvest else {}))
         ids = [r['id'] for r in await root.fetch('SELECT id FROM garden_plots ORDER BY id')]
         assert len(ids) == 12
         results = await asyncio.gather(*(call(plant, i, 'apple', 'u:1', DAY) for i in ids[:4]), return_exceptions=True)
@@ -105,7 +108,7 @@ async def _database_gate():
         async with pool.acquire() as conn:
             with pytest.raises(RuntimeError):
                 async with conn.transaction():
-                    await harvest(conn, planted[2], 'd:c')
+                    await harvest(conn, planted[2], 'd:c', snapshot=__import__('copy').deepcopy(snapshot), animal_id=42)
                     raise RuntimeError('abort route')
         assert await root.fetchval('SELECT state FROM garden_plots WHERE id=$1', planted[2]) == 'ready'
         assert await root.fetchval('SELECT keeper_points FROM users WHERE id=1') == 2

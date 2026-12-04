@@ -1,4 +1,6 @@
 """Authenticated visitor-scoped garden routes and affinity presence."""
+from copy import deepcopy
+from contextlib import asynccontextmanager
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from .auth import get_current_user_optional
 from . import planting
@@ -60,27 +62,40 @@ async def garden(request: Request, deviceId: str | None = None, user=Depends(get
             'plantedToday': count, 'dailyLimit': 3, 'gameDate': day.isoformat()}
 
 
+@asynccontextmanager
+async def mutation_snapshot(request, action):
+    if action != 'harvest':
+        yield None
+        return
+    async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
+        yield deepcopy(await request.app.state.harness.get_snapshot())
+
+
 async def mutate(request, plot_id, body, user, action):
     from .harness import game_date
     from .legacy import _device, _user_state
     device = body.get('deviceId')
     key = identity(user, device)
     try:
-        async with request.app.state.pool.acquire() as conn, conn.transaction():
-            day = game_date()
-            await planting.advance_growth(conn, day)
-            # Refresh task day before the mutation; do not pre-lock inventory rows.
-            if user:
-                await _user_state(conn, user['id'])
-            else:
-                await _device(conn, device)
-            if action == 'plant':
-                result = await planting.plant(conn, plot_id, body.get('crop'), key, day)
-            else:
-                result = await planting.harvest(conn, plot_id, key, (user.get('nickname') or '游客') if user else '游客')
-            table, column, value = ('users', 'id', user['id']) if user else ('devices', 'device_id', device)
-            await conn.execute(f'''UPDATE {table} SET tasks=jsonb_set(COALESCE(tasks,'{{}}'::jsonb),
-                ARRAY[$2::text],to_jsonb(COALESCE((tasks->>$2)::int,0)+1)) WHERE {column}=$1''', value, action)
+        async with mutation_snapshot(request, action) as snapshot:
+            async with request.app.state.pool.acquire() as conn, conn.transaction():
+                day = game_date()
+                await planting.advance_growth(conn, day)
+                # Refresh task day before the mutation; do not pre-lock inventory rows.
+                if user:
+                    await _user_state(conn, user['id'])
+                else:
+                    await _device(conn, device)
+                if action == 'plant':
+                    result = await planting.plant(conn, plot_id, body.get('crop'), key, day)
+                else:
+                    result = await planting.harvest(conn, plot_id, key, (user.get('nickname') or '游客') if user else '游客',
+                                                    snapshot=snapshot, animal_id=body.get('animalId'))
+                table, column, value = ('users', 'id', user['id']) if user else ('devices', 'device_id', device)
+                await conn.execute(f'''UPDATE {table} SET tasks=jsonb_set(COALESCE(tasks,'{{}}'::jsonb),
+                    ARRAY[$2::text],to_jsonb(COALESCE((tasks->>$2)::int,0)+1)) WHERE {column}=$1''', value, action)
+                if action == 'harvest':
+                    await request.app.state.harness.save_snapshot(snapshot)
     except planting.PlantingError as exc:
         raise HTTPException(exc.status_code, exc.detail)
     event = result.pop('event', None)

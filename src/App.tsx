@@ -353,6 +353,7 @@ export default function App() {
         const event = JSON.parse(message.data)
         if(event.type==='world_event'){window.dispatchEvent(new CustomEvent('zoo-world-event',{detail:event}));void syncWorld();return}
         if(event.type==='weather_changed'){void syncWorld();return}
+        if(event.type==='craft_done'){const d=event.payload||event;window.dispatchEvent(new CustomEvent('zoo-craft-done',{detail:{...d,animalId:Number(d.animalId||event.actor_id)}}));void syncWorld();return}
         if(event.type==='animal_levelup'){const d=event.payload||event;const animalId=Number(d.animalId||event.actor_id);window.dispatchEvent(new CustomEvent('zoo-levelup',{detail:{animalId,level:d.level}}));void syncWorld();void refresh();return}
         const id = Number(event.actor_id || event.target_id)
         if (removedIds.current.has(id)) return

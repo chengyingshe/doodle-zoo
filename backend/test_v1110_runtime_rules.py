@@ -49,10 +49,14 @@ def test_snapshot_normalizes_redis_empty_path_objects():
     method = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'snapshot_payload')
     async def read_world(*args): return {'weather': 'sunny'}
     ns = dict(datetime=datetime, timezone=timezone, advance_movement=advance_movement,
-              game_time=lambda: {'hhmm': '02:00'}, read_world=read_world, Any=object)
+              game_time=lambda: {'hhmm': '02:00'}, read_world=read_world, Any=object,
+              __name__='app.harness', __package__='app', json=__import__('json'))
     exec(compile(ast.Module(body=[method], type_ignores=[]), '<snapshot>', 'exec'), ns)
+    class Redis:
+        async def get(self, key): return None
     class Fixture:
-        pool = redis = None
+        pool = None
+        redis = Redis()
         async def get_snapshot(self):
             return {'1': {'tile': [1, 1], 'path': {}}, '2': {'tile': [2, 2], 'path': []}}
     payload = asyncio.run(ns['snapshot_payload'](Fixture()))

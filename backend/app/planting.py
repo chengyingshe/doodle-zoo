@@ -159,29 +159,55 @@ async def _clear(conn, plot_id):
         progress=0,remaining=0,state='empty' WHERE id=$1 RETURNING *''', plot_id)
 
 
-async def harvest(conn, plot_id: int, key: str, nickname: str = '游客') -> dict:
+async def harvest(conn, plot_id: int, key: str, nickname: str = '游客', *,
+                  snapshot: dict, animal_id: int | None = None) -> dict:
+    """Credit an animal backpack. Caller holds the snapshot lock and persists it.
+
+    Without an explicit target, meadow selects grassland animals and orchard
+    selects forest animals, in stable ID order, skipping full backpacks.
+    """
+    from . import workshop
+    from .world import animal_sector
     async with conn.transaction():
         row = await _locked_plot(conn, plot_id)
         if row['state'] != 'ready' or row['remaining'] < 1:
             raise PlantingError('作物尚未成熟或已被收获')
+        crop, amount = row['crop'], row['remaining']
+        if animal_id is not None:
+            if isinstance(animal_id, bool) or not isinstance(animal_id, int):
+                raise PlantingError('无效动物编号', 400)
+            candidates = [(str(animal_id), snapshot.get(str(animal_id)))]
+            if candidates[0][1] is None:
+                raise PlantingError('动物不存在', 404)
+        else:
+            sector = 'grassland' if row['region'] == 'meadow' else 'forest'
+            candidates = sorted(((aid, own) for aid, own in snapshot.items()
+                                 if animal_sector(own) == sector), key=lambda pair: int(pair[0]))
+        target = next(((aid, own) for aid, own in candidates
+                       if workshop.can_add(own.get('inventory', {}), crop)), None)
+        if target is None:
+            raise PlantingError('没有可接收收获的动物或背包已满')
+        aid, own = target
+        bag = dict(own.get('inventory', {}))
+        workshop.add_item(bag, crop, amount)
         table, column, value = await _ensure_identity(conn, key)
         # Opposite-owner simultaneous harvests lock player rows in the same
         # order, avoiding A->B / B->A deadlocks while preserving inventory.
         for identity in sorted({key, row['planted_by']}):
             t, c, v = _identity(identity)
             await conn.fetchrow(f'SELECT {c} FROM {t} WHERE {c}=$1 FOR UPDATE', v)
-        amount, crop = row['remaining'], row['crop']
-        inventory = await conn.fetchval(f'''UPDATE {table} SET inventory=jsonb_set(inventory,
-            ARRAY[$2::text],to_jsonb(COALESCE((inventory->>$2)::integer,0)+$3::integer)),
-            pick_count=pick_count+1 WHERE {column}=$1 RETURNING inventory''', value, crop, amount)
+        await conn.execute(f'UPDATE {table} SET pick_count=pick_count+1 WHERE {column}=$1', value)
+        await workshop.mirror(conn, int(aid), bag)
         t, c, v = _identity(row['planted_by'])
         await conn.execute(f'UPDATE {t} SET keeper_points=keeper_points+2 WHERE {c}=$1', v)
         empty = await _clear(conn, plot_id)
     event = {'type': 'crop_harvested', 'visitorKey': row['planted_by'], 'plotId': plot_id,
              'crop': crop, 'amount': amount, 'harvestedBy': key, 'nickname': nickname,
              'message': f"你种的{CROPS[crop]['label']}被{nickname}收获啦"}
-    return {'plot': serialize_plot(empty), 'inventory': json.loads(inventory) if isinstance(inventory, str) else inventory,
-            'food': crop, 'amount': amount, 'keeperPointsAwarded': 2,
+    own['inventory'] = bag
+    return {'plot': serialize_plot(empty), 'inventory': bag, 'animalId': int(aid),
+            'message': f'收获已放入动物 #{aid} 的背包',
+            'food': crop, 'item': crop, 'amount': amount, 'keeperPointsAwarded': 2,
             'planterKey': row['planted_by'], 'event': event, 'taskAction': 'harvest'}
 
 

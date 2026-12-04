@@ -155,5 +155,43 @@
       ]
     }
   ],
-  "fence": true
+  "fence": true,
+  "resourcePoints": [
+    {
+      "id": "forest-berry",
+      "item": "berry",
+      "sector": "forest",
+      "tile": [
+        84,
+        120
+      ]
+    },
+    {
+      "id": "forest-nut",
+      "item": "nut",
+      "sector": "forest",
+      "tile": [
+        91,
+        120
+      ]
+    },
+    {
+      "id": "forest-honey",
+      "item": "honey",
+      "sector": "forest",
+      "tile": [
+        98,
+        120
+      ]
+    },
+    {
+      "id": "forest-wood",
+      "item": "wood",
+      "sector": "forest",
+      "tile": [
+        88,
+        121
+      ]
+    }
+  ]
 }

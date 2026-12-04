@@ -205,6 +205,12 @@ def export_chunks(world,output):
 def main():
  ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world_map.json"); ap.add_argument("--validate-only",action="store_true"); args=ap.parse_args(); world=build_world(); validate(world)
  if not args.validate_only:
+  # Bundle region-authored resources with backend assets (Docker copies app/).
+  # Updating a region JSON and running this generator needs no rule-code change.
+  workshop_path=ROOT/'backend/app/workshop_config.json'
+  if workshop_path.exists():
+   workshop=json.loads(workshop_path.read_text()); workshop['resources']=[point for pack in load_regions() for point in pack.get('resourcePoints',[])]
+   workshop_path.write_text(json.dumps(workshop,ensure_ascii=False,indent=2)+'\n')
   export_chunks(world,ROOT/'frontend/public/world-v3')
   out=ROOT/args.output; out.write_text(json.dumps(world,ensure_ascii=False,separators=(",",":"))); print(f"WROTE {out}: {W}x{H}, version 3, {len(world['regions'])} regions, {sum(bool(o.get('sourceId')) for o in world['objects'].values())} food sources")
 if __name__=="__main__": main()
