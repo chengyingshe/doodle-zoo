@@ -58,7 +58,12 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
     goals = {g for g in goals if safe_destination(g) and is_walkable(*g,animal)}
     if origin is None or not goals: return []
     if origin in goals: return []
-    def h(p): return min(abs(p[0]-g[0])+abs(p[1]-g[1]) for g in goals)
+    goal_list = tuple(goals)
+    if len(goal_list) == 1:
+        gx, gy = goal_list[0]
+        def h(p): return abs(p[0]-gx)+abs(p[1]-gy)
+    else:
+        def h(p): return min(abs(p[0]-g[0])+abs(p[1]-g[1]) for g in goal_list)
     queue=[(h(origin),0,origin)]; came={}; costs={origin:0}; reached=None
     while queue:
         _f,cost,current=heapq.heappop(queue)
