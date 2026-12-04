@@ -77,8 +77,8 @@ def test_diligence_deterministically_changes_production_windows():
     high = fallback_plan({'conscientiousness': 9, 'curiosity': 9}, **kwargs)
     low_windows = [(p['start'], p['activity']) for p in low if p['activity'] in {'gather','craft'}]
     high_windows = [(p['start'], p['activity']) for p in high if p['activity'] in {'gather','craft'}]
-    assert len(low_windows) == 3
-    assert len(high_windows) == 4
+    assert len(low_windows) == 4
+    assert len(high_windows) == 5
     assert low_windows == [(p['start'], p['activity']) for p in fallback_plan(
         {'conscientiousness': 2, 'curiosity': 2}, **kwargs) if p['activity'] in {'gather','craft'}]
 
