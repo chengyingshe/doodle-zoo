@@ -42,8 +42,9 @@ async def award_exp(conn, animal_id: int, source: str, game_day) -> dict:
         row = await conn.fetchrow('SELECT exp,level FROM animals WHERE id=$1 FOR UPDATE', animal_id)
         if row is None:
             raise ValueError('animal not found')
-        used = await conn.fetchval('SELECT amount FROM exp_daily WHERE animal_id=$1 AND game_date=$2 AND source=$3', animal_id, day, bucket) or 0
-        total_used = await conn.fetchval('SELECT COALESCE(SUM(amount),0) FROM exp_daily WHERE animal_id=$1 AND game_date=$2', animal_id, day) or 0
+        totals = await conn.fetchrow('''SELECT COALESCE(SUM(amount) FILTER (WHERE source=$3),0) AS used,
+            COALESCE(SUM(amount),0) AS total_used FROM exp_daily WHERE animal_id=$1 AND game_date=$2''', animal_id, day, bucket)
+        used, total_used = totals['used'], totals['total_used']
         gain = max(0, min(amount, cap-used, daily_cap-total_used, MAX_EXP-row['exp']))
         result = {**growth_fields(row['exp'] + gain), 'awarded': gain, 'levelup': None}
         if not gain:
