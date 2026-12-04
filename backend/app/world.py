@@ -64,6 +64,10 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
         def h(p): return abs(p[0]-gx)+abs(p[1]-gy)
     else:
         def h(p): return min(abs(p[0]-g[0])+abs(p[1]-g[1]) for g in goal_list)
+    world = world_map()
+    width, height = world['width'], world['height']
+    collision, terrain = world['layers']['collision'], world['layers']['terrain']
+    water_allowed = animal_sector(animal) == 'pond'
     queue=[(h(origin),0,origin)]; came={}; costs={origin:0}; reached=None
     while queue:
         _f,cost,current=heapq.heappop(queue)
@@ -71,7 +75,9 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
         if current in goals: reached=current; break
         x,y=current
         for nxt in ((x-1,y),(x+1,y),(x,y-1),(x,y+1)):
-            if not is_walkable(*nxt,animal): continue
+            nx, ny = nxt
+            if not (0 <= nx < width and 0 <= ny < height): continue
+            if collision[ny][nx] or (not water_allowed and terrain[ny][nx] == 'water'): continue
             nc=cost+1
             if nc < costs.get(nxt,10**9):
                 costs[nxt]=nc; came[nxt]=current; heapq.heappush(queue,(nc+h(nxt),nc,nxt))
