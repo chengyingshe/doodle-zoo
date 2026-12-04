@@ -64,7 +64,9 @@ async def help_gather(request: Request, animal_id: int, body: dict = Body(defaul
     from .harness import game_date
     key = identity(user, body.get('deviceId'))
     harness = request.app.state.harness
-    async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
+    # The DB-first affinity/inventory transaction can exceed 30s on a loaded
+    # host. Keep ownership through publication instead of failing after commit.
+    async with request.app.state.redis.lock('lock:world:snapshot', timeout=120, blocking_timeout=20):
         snapshot = deepcopy(await harness.get_snapshot())
         async with request.app.state.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
