@@ -110,8 +110,10 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
     # of the twelve boundaries or the survival/nocturnal overrides.  A craft
     # window also gathers a missing input, so alternating windows keep a target
     # moving instead of abandoning it after one distant resource trip.
+    # Keep one concrete scenic visit and friend visit for the established plan
+    # contract; leisure/grooming/social slots carry production instead.
     eligible = [p for p in plan if p['activity'] in {
-        'groom', 'play', 'walk', 'scenic', 'visit', 'friend', 'social', 'sunbathe'
+        'groom', 'play', 'walk', 'social', 'sunbathe'
     }]
     diligence = (trait('conscientiousness') + trait('curiosity')) / 2
     window_count = min(len(eligible), 4 + int(diligence >= 6))
