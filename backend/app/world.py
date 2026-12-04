@@ -51,6 +51,8 @@ def nearest_walkable(tile: Iterable[float], animal: dict[str, Any] | None = None
                 if is_walkable(*p,animal): return p
     return None
 
+_route_map = None
+
 def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], animal: dict[str, Any] | None = None) -> list[list[int]]:
     """Return four-direction A* route excluding start and including reached goal."""
     origin = nearest_walkable(start, animal)
@@ -58,6 +60,19 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
     goals = {g for g in goals if safe_destination(g) and is_walkable(*g,animal)}
     if origin is None or not goals: return []
     if origin in goals: return []
+    global _route_map
+    world = world_map()
+    if world is not _route_map:
+        _cached_route.cache_clear()
+        _route_map = world
+    route = _cached_route(origin, frozenset(goals), animal_sector(animal) == "pond")
+    return [list(tile) for tile in route]
+
+
+@lru_cache(maxsize=4096)
+def _cached_route(origin, goals, water_allowed):
+    # Goal iteration only feeds min(Manhattan distance); heap ties are
+    # still resolved by the original (f, cost, (x, y)) tuple.
     goal_list = tuple(goals)
     if len(goal_list) == 1:
         gx, gy = goal_list[0]
@@ -67,7 +82,6 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
     world = world_map()
     width, height = world['width'], world['height']
     collision, terrain = world['layers']['collision'], world['layers']['terrain']
-    water_allowed = animal_sector(animal) == 'pond'
     queue=[(h(origin),0,origin)]; came={}; costs={origin:0}; reached=None
     while queue:
         _f,cost,current=heapq.heappop(queue)
@@ -81,10 +95,10 @@ def find_path(start: Iterable[float], goal_tiles: Iterable[Iterable[int]], anima
             nc=cost+1
             if nc < costs.get(nxt,10**9):
                 costs[nxt]=nc; came[nxt]=current; heapq.heappush(queue,(nc+h(nxt),nc,nxt))
-    if reached is None: return []
+    if reached is None: return ()
     result=[]
-    while reached != origin: result.append([reached[0],reached[1]]); reached=came[reached]
-    result.reverse(); return result
+    while reached != origin: result.append(reached); reached=came[reached]
+    result.reverse(); return tuple(result)
 
 def random_tile_in_arena(sector: str, arena: str, animal: dict[str, Any] | None = None, rng: random.Random | None = None) -> list[int] | None:
     choices=[t for t in tiles_of_address(f"{sector}:{arena}") if safe_destination(t) and is_walkable(t[0],t[1],animal)]
