@@ -106,14 +106,14 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
         plan.append({"start": start, "end": f"{end//60:02d}:{end%60:02d}", "activity": activity, "label": label, **extra})
     plan_day = date.fromisoformat(day or game_time()['day'])
     plan = overlay_plan(plan, animal, weather_for_date(plan_day), season_for_date(plan_day))
-    # Preserve all twelve boundaries and concrete scenic/visit/friend slots.
-    # R2 maps diligence to deterministic capacity; including the existing
-    # forage slots lets the diligent cohort start production earlier.
+    # Preserve all twelve boundaries and the concrete scenic/visit/friend slots.
+    # R2 maps diligence to deterministic production capacity: diligent animals
+    # receive an earlier fifth window, while every animal keeps two gather windows.
     eligible = [p for p in plan if p['activity'] in {
-        'forage', 'groom', 'play', 'walk', 'social', 'sunbathe'
+        'groom', 'play', 'walk', 'social', 'sunbathe'
     }]
     diligence = (trait('conscientiousness') + trait('curiosity')) / 2
-    window_count = min(len(eligible), 5 if diligence >= 6 else 4)
+    window_count = min(len(eligible), 4 if diligence >= 6 else 3)
     pattern = ('gather', 'craft', 'gather', 'craft', 'craft')
     for index, item in enumerate(eligible[:window_count]):
         activity = pattern[index]
