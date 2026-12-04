@@ -385,6 +385,8 @@ async def _complete(harness, aid, own, clock, now):
             await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, message)
             levelup = await _reward(conn, aid, changed, clock, 'craft3' if spec['tier'] == 3 else 'craft2', recipe)
             await mirror(conn, aid, changed)
+            _diagnose(harness, aid, 'craft_complete', recipe=recipe,
+                      target=own.get('targetRecipe'))
             event = {'type': 'craft_done', 'animalId': aid, 'recipe': recipe, 'item': recipe,
                      'amount': 1, 'byproduct': hit, 'inventory': changed['inventory'], 'message': message}
     own.clear()
@@ -544,7 +546,8 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         changed['crafting'] = job = {'craft_id': str(uuid.uuid4()), 'recipe': recipe,
             'reserved': dict(RECIPES[recipe]['inputs']), 'progress': 0, 'state': 'crafting',
             'station': station, 'startedAt': now, 'checkedAt': now}
-        _diagnose(harness, aid, 'craft_admitted', recipe=recipe, station=station)
+        _diagnose(harness, aid, 'craft_admitted', recipe=recipe, station=station,
+                  target=changed.get('targetRecipe'))
         # Opening a job happens during this tick, so that tick contributes its
         # game-minute quantum just like every subsequent crafting tick.
         elapsed = float(getattr(harness, 'interval', 0)) / 5
