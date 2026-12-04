@@ -629,7 +629,18 @@ class AnimalHarness:
                 from .growth import prune_exp_events
                 await prune_exp_events(conn)
                 await self.redis.set('growth:pruned-day', clock['day'])
-        plans={aid: (await self.generate_plan(aid, clock=clock))["plan"] for aid in self.agents}
+        aids = list(self.agents)
+        existing_plans = {r['animal_id']: r for r in await self.pool.fetch(
+            'SELECT animal_id,plan,source,usage FROM daily_plans WHERE plan_date=$1 AND animal_id=ANY($2::bigint[])',
+            game_date(clock), aids)} if aids else {}
+        plans = {}
+        for aid in aids:
+            existing = existing_plans.get(aid)
+            if (existing and existing['source'] == 'rules' and len(existing['plan']) == 12
+                    and existing['usage'].get('rulesVersion') == '1.11.0'):
+                plans[aid] = existing['plan']
+            else:
+                plans[aid] = (await self.generate_plan(aid, clock=clock))['plan']
         animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE birth_status='born'")}
         friend_edges = await self.pool.fetch("SELECT a_id,b_id FROM relationships WHERE affinity>0")
         friends_by_id = {}
