@@ -398,6 +398,19 @@ async def _complete(harness, aid, own, clock, now):
     return True
 
 
+def _queue_ready_tier3(harness, aid, own, now):
+    target = own.get('targetRecipe')
+    if target not in RECIPES or RECIPES[target]['tier'] != 3 or not admitted(own['state'], target):
+        return
+    if craft_result(inventory(own), target) is None:
+        return
+    own['workshopArrival'] = now
+    snapshot = getattr(harness, '_workshop_snapshot', None) or {str(aid): own}
+    assignments, queue = station_assignment(snapshot)
+    if str(aid) not in assignments and str(aid) not in queue:
+        own.pop('workshopArrival', None)
+
+
 async def recover(harness, snapshot, clock, now=None):
     """Complete committed in-flight jobs once during locked startup recovery."""
     now = time.time()*1000 if now is None else now
@@ -557,6 +570,9 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
     job['progress'] += elapsed*efficiency(state, own.get('level', 1))/RECIPES[recipe]['minutes']
     changed['actionAnim'] = 'sparkle'
     await _save(harness, aid, own, changed)
-    if job['progress'] >= 1:
-        await _complete(harness, aid, own, clock, now)
+    if job['progress'] >= 1 and await _complete(harness, aid, own, clock, now):
+        if RECIPES[recipe]['tier'] == 2 and not own.get('crafting'):
+            # The animal is already at the workshop. Claim only an available
+            # FIFO position; do not count the same tick toward two jobs.
+            _queue_ready_tier3(harness, aid, own, now)
     return True

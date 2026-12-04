@@ -328,6 +328,19 @@ def test_persistent_target_reselects_only_on_completion_or_invalidity(monkeypatc
     assert w.persistent_target(own_state, {'jam': 3}, 1) != 'jam'
 
 
+def test_final_secondary_completion_queues_tier3_without_double_progress(monkeypatch):
+    async def run():
+        arrived(monkeypatch)
+        h, o = harness(), own({'honey_jar': 1}, targetRecipe='star_candy')
+        o['crafting'] = job(progress=.9)
+        h._workshop_snapshot = {'1': o, '2': {'workshopArrival': 1}}
+        assert await w.tick(h, 1, o, {}, 'craft', DAY, [], now=30000)
+        assert o['crafting'] is None and o['workshopArrival'] == 30000
+        assert w.station_assignment(h._workshop_snapshot)[0]['2'] == 0
+        assert o['inventory']['bag'] == {'jam': 1, 'honey_jar': 1}
+    asyncio.run(run())
+
+
 def test_completed_tier3_clears_chain_before_next_selection():
     async def run():
         h, o = harness(), own({'wood_toy': 1, 'garland': 1}, targetRecipe='star_candy')
