@@ -77,9 +77,11 @@ class Store:
         if 'DELETE FROM animal_inventory' in sql:
             self.items = {key: value for key, value in self.items.items() if key[0] != args[0]}
         elif 'INSERT INTO animal_inventory(' in sql:
-            aid, key, qty, location, version = args
+            aid, keys, quantities, locations, version = args
             assert self.versions[aid]['version'] == version
-            self.items[aid, key, location] = qty
+            assert 'WITH ORDINALITY' in sql and 'ORDER BY ord' in sql
+            for key, qty, location in zip(keys, quantities, locations, strict=True):
+                self.items[aid, key, location] = qty
         elif 'INSERT INTO craft_log' in sql:
             cid, aid, recipe, started = args
             self.logs.setdefault(cid, dict(animal_id=aid, recipe=recipe, status='cancelled', byproduct=False))
