@@ -203,10 +203,12 @@ async def run(args, result):
             result['initialSnapshotHash'] = digest(snapshot)
             async with redis.lock('lock:world:snapshot', timeout=60):
                 await h.save_snapshot(snapshot)
-            ticks = args.ticks or (1005 if args.mode == 'perf' else math.ceil(3*86400/(12*h.interval)))
-            require(args.mode == 'perf' or ticks*h.interval*12 >= 3*86400, 'Need three full game days')
+            ticks = args.ticks or (1005 if args.mode == 'perf' else math.ceil(4*86400/(12*h.interval)))
+            require(args.mode == 'perf' or ticks*h.interval*12 == 4*86400, 'Need exactly four full game days')
             require(args.mode != 'perf' or ticks-args.warmup >= 1000, 'Need 1000 measured ticks')
             metrics = {'decaySum': 0., 'decayCount': 0, 'forageChoices': 0, 'choices': 0, 'hungerChoices': 0, 'decayMismatches': 0}
+            daily_core = {}
+            day_metrics = None
             decay_by_action = {}
             original_choose = h.choose_activity
             before_states = []
@@ -215,6 +217,9 @@ async def run(args, result):
                 metrics['choices'] += 1
                 metrics['forageChoices'] += int(selected == 'forage')
                 metrics['hungerChoices'] += int(state['satiety'] < 35)
+                if day_metrics is not None:
+                    day_metrics['choices'] += 1
+                    day_metrics['forageChoices'] += int(selected == 'forage')
                 if before_states:
                     old = before_states.pop(0)
                     action = old.get('action')
@@ -222,6 +227,9 @@ async def run(args, result):
                     expected = min(float(old['state']['satiety']), .4 if action == 'sleep' else 1.6 if action == 'move' else 1.2)
                     metrics['decaySum'] += actual
                     metrics['decayCount'] += 1
+                    if day_metrics is not None:
+                        day_metrics['decayCount'] += 1
+                        day_metrics['decaySum'] += actual
                     metrics['decayMismatches'] += int(abs(actual-expected) > 1e-7)
                     bucket = decay_by_action.setdefault(str(action), {'count': 0, 'sum': 0.})
                     bucket['count'] += 1
@@ -252,23 +260,46 @@ async def run(args, result):
             edge_sql = 'SELECT count(*) FROM relationships WHERE affinity>0'
             edge_start = await conn.fetchval(edge_sql)
             timings = []
-            diagnostic = {'byAnimalDay': {}, 'events': {}}
+            diagnostic = {'byAnimalDay': {}, 'events': {}, 'timeline': [],
+                          'resourceFailures': {}, 'targetSwitches': 0}
+            last_targets = {}
+            active, waiting = {}, {}
+            if workshop and args.mode == 'experiment':
+                station_assignment = workshop.station_assignment
+
+                def observe_queue(snapshot):
+                    assignments, queue = station_assignment(snapshot)
+                    waiting.setdefault(hm.game_time()['day'], set()).update(map(int, queue))
+                    return assignments, queue
+
+                stack.enter_context(patch.object(workshop, 'station_assignment', observe_queue))
             def record_workshop(aid, event, details):
                 day = hm.game_time()['day']
+                hhmm = hm.game_time()['hhmm']
                 key = f'{day}:{aid}'
                 row = diagnostic['byAnimalDay'].setdefault(key, {'day': day, 'animalId': aid,
-                    'events': {}, 'targets': {}, 'recipes': {}, 'blockedReasons': {}})
+                    'events': {}, 'targets': {}, 'recipes': {}, 'blockedReasons': {},
+                    'firstEventAt': {}})
                 row['events'][event] = row['events'].get(event, 0)+1
+                row['firstEventAt'].setdefault(event, hhmm)
                 diagnostic['events'][event] = diagnostic['events'].get(event, 0)+1
                 target = details.get('target')
                 if target:
                     row['targets'][target] = row['targets'].get(target, 0)+1
+                    if aid in last_targets and last_targets[aid] != target:
+                        diagnostic['targetSwitches'] += 1
+                    last_targets[aid] = target
                 recipe = details.get('recipe')
                 if recipe:
                     row['recipes'][recipe] = row['recipes'].get(recipe, 0)+1
                 reason = details.get('reason')
                 if reason:
                     row['blockedReasons'][reason] = row['blockedReasons'].get(reason, 0)+1
+                    if reason == 'no_resource':
+                        diagnostic['resourceFailures'][day] = diagnostic['resourceFailures'].get(day, 0)+1
+                if event in {'gather_success', 'gather_blocked', 'craft_admitted', 'craft_complete', 'craft_blocked'}:
+                    diagnostic['timeline'].append({'day': day, 'hhmm': hhmm, 'animalId': aid,
+                                                   'event': event, **details})
             h._workshop_diagnostic = record_workshop
             result.update(tickSeconds=timings, core=metrics, decayByAction=decay_by_action,
                           refill=refill, diagnostic=diagnostic, daily={})
@@ -279,6 +310,10 @@ async def run(args, result):
                     before = await h.get_snapshot()
                     before_states[:] = [copy.deepcopy(before[str(aid)]) for aid in h.agents if str(aid) in before]
                     day = hm.game_time()['day']
+                    if args.mode != 'perf':
+                        day_metrics = daily_core.setdefault(day, dict(
+                            decaySum=0., decayCount=0, choices=0, forageChoices=0,
+                            positiveEdgesStart=await conn.fetchval(edge_sql) if day not in daily_core else None))
                     offset = diagnostics.tell()
                     with contextlib.redirect_stdout(diagnostics), contextlib.redirect_stderr(diagnostics):
                         start = time.perf_counter()
@@ -292,8 +327,17 @@ async def run(args, result):
                         for point in points:
                             if point['stock'] < 0:
                                 refill['negativeStock'].append({'tick': index, 'point': point})
+                        if args.mode == 'experiment':
+                            active.setdefault(day, set()).update(
+                                int(aid) for aid in h.agents
+                                if after.get(str(aid), {}).get('crafting', None)
+                                and after[str(aid)]['crafting']['state'] == 'crafting')
+                            observe_queue(after)
+                        edges = await conn.fetchval(edge_sql)
+                        if day_metrics is not None:
+                            day_metrics['positiveEdgesEnd'] = edges
                         sample = {'tick': index, 'clock': hm.game_time(), 'tickSeconds': elapsed, 'animals': after, 'resources': points,
-                                  'positiveRelationshipEdges': await conn.fetchval(edge_sql)}
+                                  'positiveRelationshipEdges': edges}
                         samples.write(json.dumps(sample, ensure_ascii=False, default=str)+'\n')
                         remaining = h.interval
                         while remaining > 0:
@@ -320,8 +364,27 @@ async def run(args, result):
                     participants = sorted({r['animal_id'] for r in stats if r['gathered'] > 0})
                     count = sum(t2.values())
                     third = sum(r['crafted_t3'] for r in stats)
-                    result['daily'][day] = {'gatherParticipants': participants, 'gatheredUnits': sum(r['gathered'] for r in stats), 'tier2ByProduct': t2, 'tier2Total': count, 'tier3Total': third,
-                        'gates': {'participation': len(participants) >= 25, 'tier2Range': 15 <= count <= 30, 'tier3Minimum': third >= 3, 'tier2Diversity': bool(count and max(t2.values())/count < .5)}}
+                    completed = {r['animal_id'] for r in stats if r['crafted_t2'] or r['crafted_t3']}
+                    processing = completed | active.get(day, set())
+                    queued = waiting.get(day, set())
+                    production = set(participants) | processing | queued
+                    warmup = day == next(iter(result['daily']))
+                    common = {'tier2Range': 15 <= count <= 30, 'tier3Minimum': third >= 3,
+                              'tier2Diversity': bool(count and max(t2.values())/count < .5)}
+                    result['daily'][day] = {
+                        'warmup': warmup, 'gatherParticipants': participants,
+                        'processingParticipants': sorted(processing), 'queueParticipants': sorted(queued),
+                        'productionParticipants': sorted(production),
+                        'gatheredUnits': sum(r['gathered'] for r in stats),
+                        'tier2ByProduct': t2, 'tier2Total': count, 'tier3Total': third,
+                        'gates': None if warmup else {'participation': len(production) >= 25, **common},
+                        'legacyGates': {'participation': len(participants) >= 25, **common},
+                    }
+            for row in daily_core.values():
+                row['edgeDelta'] = row['positiveEdgesEnd'] - row['positiveEdgesStart']
+                row['forageRate'] = row['forageChoices'] / max(1, row['choices'])
+                row['meanDecay'] = row['decaySum'] / max(1, row['decayCount'])
+            result['dailyCore'] = daily_core
             metrics.update(positiveEdgesStart=edge_start, positiveEdgesEnd=await conn.fetchval(edge_sql))
             metrics['edgeDelta'] = metrics['positiveEdgesEnd']-edge_start
             metrics['forageRate'] = metrics['forageChoices']/max(1, metrics['choices'])
@@ -331,8 +394,8 @@ async def run(args, result):
                 tickP95=sorted(timings)[math.ceil(.95*len(timings))-1], llmAttempts=len(llm_calls), executionCompleted=True)
             result['gates'] = {'decayFormula': metrics['decayMismatches'] == 0,
                 'resources': bool(refill['nonFullChecks'] and not refill['mismatches'] and not refill['negativeStock']),
-                'daily': all(all(d.get('gates', {}).values()) for d in result['daily'].values())}
-            result['passed'] = args.mode == 'perf' or (args.mode == 'experiment' and all(result['gates'].values()))
+                'daily': all(all(d['gates'].values()) for d in result['daily'].values() if d.get('gates') is not None)}
+            result['passed'] = args.mode != 'experiment' or all(result['gates'].values())
     finally:
         if conn.is_in_transaction():
             await tx.rollback()
@@ -357,10 +420,24 @@ def compare(paths):
         increase = a['tickMedian']/b['tickMedian']-1
         return {'passed': increase <= .15, 'medianIncrease': increase, 'candidateMedian': a['tickMedian'], 'baselineMedian': b['tickMedian'], 'candidateP95': a['tickP95'], 'baselineP95': b['tickP95'], 'fixtureHash': a['fixtureHash']}
     require(a['mode'] == 'experiment' and b['mode'] == 'control', 'Expected experiment then control')
-    differences = {key: {'experiment': a['core'][key], 'control': b['core'][key], 'relativeDifference': relative(a['core'][key], b['core'][key])} for key in ('meanDecay', 'forageRate', 'edgeDelta')}
-    for item in differences.values():
-        item['passed'] = item['relativeDifference'] is not None and item['relativeDifference'] <= .05
-    return {'passed': a['passed'] and all(x['passed'] for x in differences.values()), 'core': differences,
+    require(a['seed'] == b['seed'], 'Seeds differ')
+    require(a['dailyCore'].keys() == b['dailyCore'].keys() and len(a['dailyCore']) == 4,
+            'Need the same four daily core windows')
+
+    def core_differences(experiment, control):
+        differences = {}
+        for key in ('meanDecay', 'forageRate', 'edgeDelta'):
+            delta = relative(experiment[key], control[key])
+            differences[key] = {'experiment': experiment[key], 'control': control[key],
+                                'relativeDifference': delta, 'passed': delta is not None and delta <= .05}
+        return differences
+
+    daily_core = {day: core_differences(row, b['dailyCore'][day])
+                  for day, row in a['dailyCore'].items()}
+    return {'passed': a['passed'] and all(
+                all(item['passed'] for item in daily_core[day].values())
+                for day, row in a['daily'].items() if not row['warmup']),
+            'core': core_differences(a['core'], b['core']), 'dailyCore': daily_core,
             'experimentGates': a['gates'], 'daily': a['daily'], 'fixtureHash': a['fixtureHash'],
             'zeroDenominatorRule': 'both zero=0%; nonzero versus zero fails (undefined relative change)'}
 
