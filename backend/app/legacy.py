@@ -164,15 +164,19 @@ async def _add_board(conn: asyncpg.Connection, nickname: str | None, points: flo
 
 async def _ensure_and_refresh_sources(conn: asyncpg.Connection) -> None:
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    for source_id in SOURCE_MAP:
-        await conn.execute("INSERT INTO sources(id,stock,updated_at) VALUES($1,5,$2) ON CONFLICT(id) DO NOTHING", source_id, now_ms)
-    for tree_id in TREE_IDS:
-        await conn.execute("INSERT INTO trees(id,apples,updated_at) VALUES($1,5,$2) ON CONFLICT(id) DO NOTHING", tree_id, now_ms)
+    await conn.execute("""INSERT INTO sources(id,stock,updated_at)
+        SELECT id,5,$2 FROM unnest($1::text[]) WITH ORDINALITY AS ids(id,ord) ORDER BY ord
+        ON CONFLICT(id) DO NOTHING""", list(SOURCE_MAP), now_ms)
+    await conn.execute("""INSERT INTO trees(id,apples,updated_at)
+        SELECT id,5,$2 FROM unnest($1::text[]) WITH ORDINALITY AS ids(id,ord) ORDER BY ord
+        ON CONFLICT(id) DO NOTHING""", list(TREE_IDS), now_ms)
     rows = await conn.fetch("SELECT id,stock,updated_at FROM sources FOR UPDATE")
-    for row in rows:
-        grown = max(0, (now_ms - int(row["updated_at"])) // 60000)
-        if grown:
-            await conn.execute("UPDATE sources SET stock=$2,updated_at=$3 WHERE id=$1", row["id"], min(5, row["stock"] + grown), now_ms)
+    refills = [(row["id"], min(5, row["stock"] + grown))
+               for row in rows if (grown := max(0, (now_ms - int(row["updated_at"])) // 60000))]
+    if refills:
+        await conn.execute("""UPDATE sources SET stock=u.stock,updated_at=$3
+            FROM unnest($1::text[],$2::int[]) AS u(id,stock) WHERE sources.id=u.id""",
+            [r[0] for r in refills], [r[1] for r in refills], now_ms)
     apple = await conn.fetchval("SELECT stock FROM sources WHERE id='apple-tree'")
     await conn.execute("UPDATE trees SET apples=$1 WHERE apples IS DISTINCT FROM $1", apple if apple is not None else 5)
 
