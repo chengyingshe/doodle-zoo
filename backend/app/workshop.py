@@ -463,6 +463,8 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None, 
         changed.pop('workshopArrival', None)
         await _save(harness, aid, own, changed)
         job = own['crafting']
+    if not job and own.get('intent') != 'craft':
+        own.pop('workshopArrival', None)
     queued = own.get('workshopArrival') is not None and not job
     if ((queued and state['satiety'] >= 35 and state['energy'] >= 25) or
             (job and activity not in {'forage', 'rest', 'sleep', 'drink'} and
@@ -499,6 +501,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None, 
     else:
         activity = 'gather'
     if activity == 'gather':
+        own.pop('workshopArrival', None)
         if state['satiety'] < 50 or state['energy'] < 40:
             _diagnose(harness, aid, 'gather_blocked', reason='admission',
                       satiety=state['satiety'], energy=state['energy'])

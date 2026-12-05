@@ -199,6 +199,8 @@ class AnimalHarness:
                     aid, f'搬到了{habitat}的新家', {'habitatMigration': migration_key}, migration_key)
             own.update(spawn_state(animal))
             own.update(phase='acting', intent='rest', action='rest', phaseLabel=f'搬到了{habitat}的新家')
+            if not own.get('crafting'):
+                own.pop('workshopArrival', None)
             own.pop('forageTarget', None)
             own.pop('scheduleKey', None)
         own['habitat'] = habitat
@@ -606,6 +608,8 @@ class AnimalHarness:
             )}
             settled = 0
             batch = []
+            craft_arrivals = []
+            arrival_ms = time.time() * 1000
             for aid in moving_ids:
                 own, animal = snapshot.get(str(aid)), animals.get(aid)
                 if not own or not animal or not advance_movement(own):
@@ -615,6 +619,11 @@ class AnimalHarness:
                 own["action"] = "sleep" if activity == "sleep" else ("eat" if activity == "forage" else "rest")
                 own["phaseLabel"] = ("🍎 吃饭中" if activity == "forage" else "💧 喝水中" if activity == "drink"
                                      else "💤 休息中" if activity in {"rest", "sleep"} else ACTIVITY_LABELS.get(activity, activity))
+                if activity == 'craft' and not own.get('crafting') and own.get('workshopArrival') is None:
+                    tile = workshop.nearest_walkable(workshop.CONFIG['workshop']['tile'], animal)
+                    if tile and math.dist(own.get('pos') or own['tile'], tile) < 1:
+                        own['workshopArrival'] = arrival_ms
+                        craft_arrivals.append(str(aid))
                 if activity in {"forage", "drink", "rest", "sleep"}:
                     await self.complete_activity(aid, own, activity, animal, batch)
                     last = own.get("completedIntentAt") or {}
@@ -624,6 +633,12 @@ class AnimalHarness:
                 elif activity in {"visit", "friend", "social", "groom"}:
                     interactions.arrived(batch, aid, own, activity, snapshot)
                 own["updated_at"] = datetime.now(timezone.utc).isoformat()
+            if craft_arrivals:
+                # Apply decision-tick FIFO and capacity to the whole movement batch.
+                assignments, queue = workshop.station_assignment(snapshot)
+                for key in craft_arrivals:
+                    if key not in assignments and key not in queue:
+                        snapshot[key].pop('workshopArrival', None)
             await self.save_snapshot(snapshot)
             if batch:
                 await interactions.flush(self.pool, self.redis, game_time(), batch)
@@ -650,6 +665,8 @@ class AnimalHarness:
                 if interaction=="encounter_yield":
                     # Movement remains path-authoritative; the next decision chooses a safe tile.
                     wa["intent"] = "walk"; wa["path"] = []
+                    if not wa.get('crafting'):
+                        wa.pop('workshopArrival', None)
                 updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
                 await self.write_event(aid,interaction,bid,delta={"distance": math.dist(pa, pb), "relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
                 if observations is not None and interaction in {'encounter_play', 'encounter_confront'}:
@@ -849,6 +866,8 @@ class AnimalHarness:
                         workshop.release_reservation(own, aid, resources)
                         if own.get('crafting'):
                             await workshop.tick(self, aid, own, animal, 'forage', clock, resources)
+                        else:
+                            own.pop('workshopArrival', None)
                         own['forageTarget'] = None
                         own['path'] = []
                         own.setdefault('completedIntentAt', {})['forage'] = time.time()
