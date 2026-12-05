@@ -126,6 +126,14 @@ class AnimalHarness:
         self.pool, self.redis = pool, redis
         self.agents: dict[int, Agent] = {}
         self.locks: dict[int, asyncio.Lock] = {}
+        # Born-animal registry: metadata is immutable once born (written only
+        # by the birth transaction), so the tick tracks births incrementally
+        # instead of rescanning the update-bloated animals heap every tick.
+        self._meta: dict[int, dict[str, Any]] = {}
+        self._pending_ids: set[int] = set()
+        self._max_animal_id = 0
+        self._gap_watch: dict[int, int] = {}
+        self._registry_ready = False
         self.stop = asyncio.Event()
         credential = OpenAICredential(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
         self.model = OpenAIChatModel(credential=credential, model=os.environ.get("LLM_CHAT_MODEL") or os.environ["LLM_MODEL"], stream=False, formatter=OpenAIMultiAgentFormatter(), client_kwargs={"timeout": 90})
@@ -603,16 +611,85 @@ class AnimalHarness:
                 updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
                 await self.write_event(aid,interaction,bid,delta={"distance": math.dist(pa, pb), "relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
 
+    async def _ensure_registry(self):
+        if self._registry_ready:
+            return
+        registry = await self.pool.fetch("SELECT id,birth_status FROM animals")
+        self._max_animal_id = max((r["id"] for r in registry), default=0)
+        self._pending_ids = {r["id"] for r in registry if r["birth_status"] != "born"}
+        self._meta = {r["id"]: dict(r) for r in await self.pool.fetch(
+            "SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE birth_status='born'")}
+        self._registry_ready = True
+
+    async def _refresh_registry(self):
+        candidates: list[int] = []
+        # New rows above the high-water mark (births register here first).
+        new_rows = await self.pool.fetch(
+            "SELECT id,birth_status FROM animals WHERE id>$1 ORDER BY id", self._max_animal_id)
+        if new_rows:
+            seen = {r["id"] for r in new_rows}
+            top = max(seen)
+            for gap_id in range(self._max_animal_id + 1, top):
+                if gap_id not in seen:
+                    self._gap_watch[gap_id] = 0
+            self._max_animal_id = top
+            for r in new_rows:
+                if r["birth_status"] == "born":
+                    candidates.append(r["id"])
+                else:
+                    self._pending_ids.add(r["id"])
+        # Ids allocated but still uncommitted when the mark passed them.
+        if self._gap_watch:
+            found = {r["id"]: r["birth_status"] for r in await self.pool.fetch(
+                "SELECT id,birth_status FROM animals WHERE id=ANY($1::bigint[])", list(self._gap_watch))}
+            for gap_id in list(self._gap_watch):
+                status = found.get(gap_id)
+                if status is None:
+                    self._gap_watch[gap_id] += 1
+                    if self._gap_watch[gap_id] > 100:
+                        del self._gap_watch[gap_id]
+                else:
+                    del self._gap_watch[gap_id]
+                    if status == "born":
+                        candidates.append(gap_id)
+                    else:
+                        self._pending_ids.add(gap_id)
+        # Pending births that finished since the previous tick.
+        if self._pending_ids:
+            flipped = [r["id"] for r in await self.pool.fetch(
+                "SELECT id FROM animals WHERE id=ANY($1::bigint[]) AND birth_status='born'",
+                list(self._pending_ids))]
+            self._pending_ids -= set(flipped)
+            candidates.extend(flipped)
+        # Deletions are tombstoned under the same world lock as the tick.
+        deleted = {int(x) for x in await self.redis.smembers("world:deleted")}
+        if deleted:
+            for aid in deleted:
+                self._meta.pop(aid, None)
+                self._pending_ids.discard(aid)
+                self._gap_watch.pop(aid, None)
+            candidates = [c for c in candidates if c not in deleted]
+        fresh = [c for c in dict.fromkeys(candidates) if c not in self.agents]
+        if fresh:
+            rows = await self.pool.fetch("""SELECT a.id,a.name,p.rendered_prompt,p.traits_base,p.attrs_base,p.backstory,p.voice
+              FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=ANY($1::bigint[])""", fresh)
+            joined = {r["id"] for r in rows}
+            for row in rows:
+                await self.add_agent(dict(row))
+            # Born but persona not visible yet: retry on the next tick.
+            self._pending_ids.update(c for c in fresh if c not in joined)
+            for r in await self.pool.fetch(
+                    "SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE id=ANY($1::bigint[])", fresh):
+                self._meta[r["id"]] = dict(r)
+
     async def tick(self):
         lock = self.redis.lock("lock:world:snapshot", timeout=max(20, self.interval * 2), blocking_timeout=20)
         async with lock:
             await self._tick_locked()
 
     async def _tick_locked(self):
-        missing = await self.pool.fetch("""SELECT a.id,a.name,p.rendered_prompt,p.traits_base,p.attrs_base,p.backstory,p.voice
-          FROM animals a JOIN personas p ON p.animal_id=a.id
-          WHERE a.id IN (SELECT id FROM animals WHERE birth_status='born' AND NOT (id=ANY($1::bigint[])))""", list(self.agents) or [0])
-        for row in missing: await self.add_agent(dict(row))
+        await self._ensure_registry()
+        await self._refresh_registry()
         snapshot=await self.get_snapshot(); clock=game_time()
         from . import workshop
         raw_resources = await self.redis.get('world:resources')
@@ -642,7 +719,7 @@ class AnimalHarness:
                 plans[aid] = existing['plan']
             else:
                 plans[aid] = (await self.generate_plan(aid, clock=clock))['plan']
-        animals={r["id"]:dict(r) for r in await self.pool.fetch("SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE birth_status='born'")}
+        animals={aid: dict(meta) for aid, meta in self._meta.items()}
         friend_edges = await self.pool.fetch("SELECT a_id,b_id FROM relationships WHERE affinity>0")
         friends_by_id = {}
         for edge in friend_edges:
