@@ -243,10 +243,14 @@ def _animals(snapshot):
 async def reconcile(conn, snapshot):
     """Run under world lock and caller transaction; return repaired snapshot."""
     animals = _animals(snapshot)
-    rows = await conn.fetch('SELECT * FROM animal_inventory_version')
+    aids = [int(a) for a in animals if str(a).isdigit()]
+    rows = await conn.fetch(
+        'SELECT * FROM animal_inventory_version WHERE animal_id=ANY($1::bigint[])', aids) if aids else []
     stored = {}
-    for item in await conn.fetch('SELECT animal_id,item_key,qty,location FROM animal_inventory'):
-        stored.setdefault(item['animal_id'], []).append(item)
+    if aids:
+        for item in await conn.fetch(
+                'SELECT animal_id,item_key,qty,location FROM animal_inventory WHERE animal_id=ANY($1::bigint[])', aids):
+            stored.setdefault(item['animal_id'], []).append(item)
     for row in rows:
         aid = str(row['animal_id'])
         own = animals.get(aid, animals.get(row['animal_id']))

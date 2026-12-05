@@ -35,10 +35,11 @@ async def database():
             CREATE TABLE exp_daily(animal_id bigint, game_date date, source text, amount integer,
                 PRIMARY KEY(animal_id,game_date,source));
             CREATE TABLE exp_events(animal_id bigint, game_date date, source text, amount integer);""")
-        for name in ('017_planting.sql', '018_workshop.sql', '019_workshop_revision.sql'):
+        for name in ('017_planting.sql', '018_workshop.sql', '019_workshop_revision.sql', '020_tick_scan_indexes.sql'):
             await root.execute((Path(__file__).parent / 'migrations' / name).read_text())
-        # Production startup replays migrations, so the revision must be rerunnable.
+        # Production startup replays migrations, so the revisions must be rerunnable.
         await root.execute((Path(__file__).parent / 'migrations/019_workshop_revision.sql').read_text())
+        await root.execute((Path(__file__).parent / 'migrations/020_tick_scan_indexes.sql').read_text())
         pool = await asyncpg.create_pool(dsn, min_size=2, max_size=6, server_settings={'search_path': schema})
         yield root, pool
     finally:
