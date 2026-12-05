@@ -167,6 +167,112 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
     asyncio.run(run())
 
 
+@pytest.mark.skipif(not os.getenv('WORKSHOP_TEST_DSN'), reason='requires isolated Postgres')
+@pytest.mark.parametrize('recipe,tier,location,reserved,byproduct', [
+    ('jam', 2, 'bag', {'berry': 3}, False),
+    ('star_candy', 3, 'collection', {'honey_jar': 1, 'jam': 1}, True),
+], ids=['tier2-bag', 'tier3-golden-acorn'])
+def test_craft_done_observes_real_completion(recipe, tier, location, reserved, byproduct, monkeypatch):
+    from app import workshop
+    from test_v1130_brief2_database import database, own
+
+    # Exercise the real pity logic deterministically: a tier-3 craft at 15 misses hits.
+    monkeypatch.setattr(workshop, 'roll_byproduct', lambda rng=None: False)
+
+    async def complete(batch):
+        async with database() as (db, pool):
+            animal = own({'wood': 2})
+            animal.update(habitat='草原', craftPity=15, crafting={
+                'craft_id': 'observation-test-job', 'recipe': recipe, 'progress': 1,
+                'state': 'crafting', 'station': 0, 'startedAt': 1000, 'reserved': reserved,
+            })
+            async with pool.acquire() as conn, conn.transaction():
+                await workshop.mirror(conn, 1, animal)
+            h = SimpleNamespace(pool=pool, _workshop_events=[])
+            assert await workshop._complete(h, 1, animal, CLOCK, 2000, observations=batch)
+            assert animal['crafting'] is None
+            assert animal['inventory'][location][recipe] == 1
+            assert animal['inventory']['collection'].get('golden_acorn', 0) == int(byproduct)
+            items = await db.fetch('''SELECT location,item_key,qty FROM animal_inventory
+                                      WHERE animal_id=1 ORDER BY location,item_key''')
+            log = await db.fetch('SELECT recipe_key,status,byproduct FROM craft_log WHERE animal_id=1')
+            assert (location, recipe, 1) in list(map(tuple, items))
+            assert list(map(tuple, log)) == [(recipe, 'done', byproduct)]
+            return animal, h._workshop_events, items, log
+
+    async def compare():
+        batch = []
+        observed = await complete(batch)
+        assert observed == await complete(None)
+        [event] = [e for e in observed[1] if e['type'] == 'craft_done']
+        assert (event['animalId'], event['recipe'], event['item'], event['byproduct']) == (1, recipe, recipe, byproduct)
+        [row] = batch
+        assert row['event_type'] == event['type'] and row['actor_id'] == event['animalId']
+        assert row['params'] == {
+            'recipe': event['recipe'], 'tier': tier,
+            'item': workshop.ITEMS[event['item']]['label'], 'golden_acorn': event['byproduct'],
+        }
+
+    asyncio.run(compare())
+
+
+@pytest.mark.skipif(not os.getenv('WORKSHOP_TEST_DSN'), reason='requires isolated Postgres')
+def test_help_gather_flushes_only_on_success(monkeypatch):
+    from contextlib import asynccontextmanager
+    from datetime import date
+    from fastapi import HTTPException
+    from app import harness, workshop, workshop_routes
+    from test_v1130_brief2_database import database, own
+
+    async def run():
+        async with database() as (db, _):
+            await db.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
+            await db.execute('''ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born',
+                ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text''')
+            migrations = Path(__file__).with_name('migrations')
+            for name in ('016_affinity.sql', '021_interaction_events.sql'):
+                await db.execute((migrations / name).read_text())
+
+            @asynccontextmanager
+            async def acquire():
+                yield db
+
+            pool = SimpleNamespace(acquire=acquire, fetch=db.fetch)
+            lock = asyncio.Lock()
+            redis = SimpleNamespace(lock=lambda *a, **k: lock, get=AsyncMock(return_value=None),
+                                    publish=AsyncMock())
+            snapshot = {'1': {**own(), 'habitat': '林地'}}
+            h = SimpleNamespace(get_snapshot=AsyncMock(return_value=snapshot), save_snapshot=AsyncMock())
+            request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(harness=h, pool=pool, redis=redis)))
+            monkeypatch.setattr(workshop_routes, 'business_date', lambda: date(2026, 12, 6))
+            monkeypatch.setattr(harness, 'game_date', lambda: date.fromisoformat(CLOCK['day']))
+            monkeypatch.setattr(harness, 'game_time', lambda: CLOCK)
+
+            body = {'deviceId': 'observation-test-device'}
+            result = await workshop_routes.help_gather(request, 1, body, None)
+            assert (result['item'], result['amount'], result['bag']) == ('berry', 1, {'berry': 1})
+            query = 'SELECT id,event_type,actor_id,params FROM interaction_events ORDER BY id'
+            [row] = await db.fetch(query)
+            assert (row['event_type'], row['actor_id'], row['params']) == (
+                'help_gather', 1, {'item': workshop.ITEMS['berry']['label'], 'item_key': 'berry'})
+            redis.publish.assert_awaited_once()
+            channel, payload = redis.publish.await_args.args
+            assert channel == 'world:events'
+            published = json.loads(payload)
+            assert published['type'] == 'interaction_batch'
+            [event] = published['events']
+            assert (event['id'], event['event_type'], event['params']) == (row['id'], 'help_gather', row['params'])
+
+            with pytest.raises(HTTPException) as duplicate:
+                await workshop_routes.help_gather(request, 1, body, None)
+            assert duplicate.value.status_code == 409
+            assert duplicate.value.detail['code'] == 'helped_today'
+            assert await db.fetch(query) == [row]
+            redis.publish.assert_awaited_once()
+
+    asyncio.run(run())
+
+
 def test_public_routes_and_named_sse(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
