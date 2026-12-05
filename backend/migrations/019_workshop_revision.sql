@@ -40,4 +40,11 @@ DO $$ BEGIN
  WHERE action IN ('visitor_feed','feed');
  END IF;
 END $$;
+-- Keep the new-agent scan on born animal IDs before probing personas.
+DO $$ BEGIN
+ IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='animals'::regclass
+            AND attname='birth_status' AND NOT attisdropped) THEN
+ CREATE INDEX IF NOT EXISTS animals_born_id_idx ON animals(id) WHERE birth_status='born';
+ END IF;
+END $$;
 COMMIT;
