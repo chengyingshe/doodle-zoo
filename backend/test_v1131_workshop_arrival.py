@@ -38,7 +38,7 @@ class Scenario:
                                  save_snapshot=AsyncMock())
 
     def animal_at(self, aid, destination=None, **kwargs):
-        o = own({'wood': 2}, **kwargs)
+        o = own({'wood': 2}, **({'targetRecipe': 'wood_toy'} | kwargs))
         o.update(tile=self.tile.copy(), pos=self.tile.copy(), workshopMoodDay=hm.game_time()['day'])
         if destination is not None:
             o.update(tile=[destination[0] - 1, destination[1]], path=[destination],
