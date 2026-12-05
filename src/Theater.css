@@ -1,0 +1,18 @@
+.theater-feed{position:relative;margin:.5rem 0;background:#fff9e7;color:#314534;border:1px solid #d6cbaa;border-radius:14px;overflow:hidden}
+.theater-title{display:flex;justify-content:space-between;gap:8px;padding:4px 10px}
+.theater-title button,.theater-list button,.theater-friends button{font:inherit;color:inherit;cursor:pointer;border:0;background:none}
+.theater-title button{padding:6px;font-weight:700}
+.theater-list{max-height:162px;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable}
+.theater-list button{display:flex;align-items:start;gap:8px;text-align:left;width:100%;padding:7px 12px;border-top:1px solid #ded6c2;overflow-wrap:anywhere}
+.theater-list button:hover,.theater-list button:focus-visible{background:#f4ebcf}
+.theater-list small{display:block;color:#596456}.theater-list p{margin:8px 12px}
+.theater-new{animation:theater-enter .35s ease-out}@keyframes theater-enter{from{opacity:0;transform:translateY(-5px)}to{opacity:1;transform:none}}
+.theater-staging{position:absolute;inset:0;width:100%;height:100%;z-index:12;pointer-events:none!important;overflow:hidden}
+.theater-stage-line{stroke:#efad50;stroke-width:2.5;stroke-dasharray:5 4;stroke-linecap:round}
+.theater-speaker{font:600 11px system-ui,sans-serif;fill:#283d31;text-anchor:middle;dominant-baseline:middle}
+.theater-chip{fill:#fff9e7;stroke:#bc8b46}.theater-halo{fill:none;stroke:#f9c34f;stroke-width:3}
+.theater-friends{border-top:1px solid #d6cbaa;padding:12px 0}.theater-friends h4{margin:.7em 0 .25em}.theater-friends ul{list-style:none;padding:0}.theater-friends li{padding:5px 0;overflow-wrap:anywhere}.theater-friends label{display:inline-flex;gap:4px;align-items:center;margin:0 8px 0 0;font-size:.85em}.theater-friends meter{width:55px}.theater-friends button{text-decoration:underline;padding:0 4px}.theater-friends small{opacity:.8}
+.graph-active-line{stroke:#c58316;stroke-width:3;stroke-dasharray:5 4;pointer-events:none}
+@media(max-width:600px){.theater-feed{position:sticky;bottom:0;z-index:20}.theater-list{max-height:min(32vh,180px)}}
+@media(prefers-reduced-motion:reduce){.theater-new{animation:none}}
+.theater-pair{animation:theater-stage-life 6.5s both}@keyframes theater-stage-life{0%{opacity:0}8%,80%{opacity:1}100%{opacity:0}}@media(prefers-reduced-motion:reduce){.theater-pair{animation:none}}

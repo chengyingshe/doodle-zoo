@@ -346,7 +346,8 @@ export default function App() {
   }, [hasGuestAnimal, user])
   useEffect(() => {
     const es = new EventSource('/api/world/stream')
-    es.onopen = () => setSseStatus('live')
+    es.onopen = () => {setSseStatus('live');window.dispatchEvent(new Event('zoo-theater-open'))}
+    es.addEventListener('interaction',event=>window.dispatchEvent(new MessageEvent('zoo-theater-event',{data:event.data})))
     es.onerror = () => setSseStatus('retrying')
     es.onmessage = (message) => {
       try {

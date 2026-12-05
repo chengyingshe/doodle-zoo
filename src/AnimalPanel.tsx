@@ -1,3 +1,4 @@
+import { FriendsPanel } from './Theater'
 import './InteractionFixes.css'
 import { AnimalBackpack } from './Workshop'
 import { GrowthCard, feedGreeting } from './Growth'
@@ -91,6 +92,7 @@ export default function AnimalPanel({ animal, deviceId, nickname, inventory, onC
     {section('plan','今日安排',<>{data.gameTime && <p className="plan-clock">游戏第 {data.gameTime.day} 天 · {data.gameTime.hhmm} · {data.gameTime.phase}</p>}{plan.length?<div className="daily-plan">{plan.map((x:any,i:number)=>{const status=scheduleStatus(x.start,x.end,data.gameTime?.hhmm);return <div key={i} className={`plan-${status}`} aria-current={status==='current'?'step':undefined}><time>{x.start}–{x.end}</time><b>{x.label||ACTIONS[x.activity]||x.activity}</b>{status==='current'&&<small>正在进行</small>}{status==='past'&&<small>已结束</small>}</div>})}</div>:<p>今日安排正在准备。</p>}</>)}
     {section('thought','它最近在想什么',<><time>{data.reflection?.reflection_date ? dateText(data.reflection.reflection_date) : ''}</time><blockquote>{data.reflection?.thought||'今天还没有新的想法。'}</blockquote></>)}
     {section('memory','最近记忆',memories.length?memories.map((m:any)=><div className="memory-row" key={m.id}><span>💭</span><b>{m.content}</b><time>{dateText(m.ts)}</time></div>):<p>最近还没有留下显著记忆。</p>)}
+    <FriendsPanel key={animal.id} id={animal.id} onAnimal={onAnimal}/>
     {section('relations','关系',relationships.length?<>{Object.entries((showAll?relationships:relationships.slice(0,8)).reduce((groups:Record<string,any[]>,r:any)=>{const key=relationName(r.kind);(groups[key] ||= []).push(r);return groups},{} as Record<string,any[]>)).map(([kind,items])=><div key={kind}><h4>{kind}</h4>{(items as any[]).map((r:any)=><button className="relation-row" key={`${r.a_id}-${r.b_id}`} onClick={()=>onAnimal(r.other_id||r.otherId||(r.a_id===animal.id?r.b_id:r.a_id))}><b>{r.other_name}</b>{r.trust != null && <TrustTooltip trust={r.trust}/>}<small>{r.summary}</small><i>打开档案 →</i></button>)}</div>)}{relationships.length>8&&<button className="btn small" onClick={()=>setShowAll(!showAll)}>{showAll?'收起':`展开全部 ${relationships.length} 条关系`}</button>}</>:<p>还没有关系记录。</p>)}
     {error&&<p className="err">{error}</p>}<button className="btn graph-link" onClick={()=>onGraph(animal.id)}>查看全园关系图谱</button>
     {canRelease && <div className="panel-release"><ReleaseButton animal={animal} onRelease={onRelease} disabled={!!busy}/></div>}
