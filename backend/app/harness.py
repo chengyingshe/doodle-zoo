@@ -175,7 +175,7 @@ class AnimalHarness:
         batch = []
         await workshop.recover(self, snapshot, clock, observations=batch)
         await self.save_snapshot(snapshot)
-        await interactions.persist(self.pool, clock, batch)
+        await interactions.flush(self.pool, self.redis, clock, batch)
 
     async def reconcile_habitat(self, aid: int, own: dict, animal: dict):
         """Repair movement before replacing habitat; never touch needs or relationships."""
@@ -605,7 +605,7 @@ class AnimalHarness:
                 own["updated_at"] = datetime.now(timezone.utc).isoformat()
             await self.save_snapshot(snapshot)
             if batch:
-                await interactions.persist(self.pool, game_time(), batch)
+                await interactions.flush(self.pool, self.redis, game_time(), batch)
             return settled
 
     async def process_encounters(self, snapshot: dict[str, Any], observations=None):
@@ -915,7 +915,7 @@ class AnimalHarness:
         for event in self._workshop_events:
             await self.publish(event)
         await self.snapshot_daily(snapshot)
-        await interactions.persist(self.pool, clock, batch)
+        await interactions.flush(self.pool, self.redis, clock, batch)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
         keys = [int(k) for k in snapshot if str(k).isdigit()]

@@ -1,6 +1,7 @@
 """Theater observation records. Never feed these rows back into the simulation."""
 from datetime import date
 import logging
+import json
 
 log = logging.getLogger(__name__)
 RETENTION = 2000
@@ -77,7 +78,7 @@ def craft_observation(event, own):
                        recipe=recipe, tier=RECIPES[recipe]['tier'], golden_acorn=bool(event['byproduct']))
 
 
-async def persist(pool, clock, batch):
+async def persist(pool, clock, batch, *, details=False):
     if not batch:
         return []
     batch = batch[-RETENTION:]
@@ -96,7 +97,7 @@ async def persist(pool, clock, batch):
               params jsonb, affinity_delta double precision
             )) WITH ORDINALITY AS x
             ORDER BY x.ordinality
-          )
+          ), inserted AS (
           INSERT INTO interaction_events
             (id, game_day, game_hhmm, event_type, actor_id, target_id, habitat,
              template_key, params, affinity_delta)
@@ -104,7 +105,9 @@ async def persist(pool, clock, batch):
           SELECT id, $2::date, $3, event_type, actor_id, target_id, habitat,
                  event_type || ':' || ((hashint8(id)::bigint & 2147483647) % 3), params, affinity_delta
           FROM incoming RETURNING *
-        ''', batch, date.fromisoformat(clock['day']), clock['hhmm'], RETENTION - len(batch))
+          )
+        ''' + (f'SELECT {DETAILS} FROM inserted e {PARTICIPANTS} ORDER BY e.id'
+               if details else 'SELECT * FROM inserted ORDER BY id'), batch, date.fromisoformat(clock['day']), clock['hhmm'], RETENTION - len(batch))
     except Exception:
         # Observability failure must not block (or retry) a committed action.
         log.exception('Failed to persist interaction observation batch')
@@ -117,3 +120,40 @@ def render(row, actor, target=None):
     params.update(actor=actor, target=target or '伙伴', company=f'，见到了{target}' if target else '',
                   bonus='还收获了一颗金橡果！' if params.get('golden_acorn') else '')
     return TEMPLATES[event_type][int(variant)].format(**params)
+
+
+PARTICIPANTS = '''
+    JOIN animals a ON e.actor_type='animal' AND e.actor_id=a.id AND a.birth_status='born'
+    LEFT JOIN animals b ON e.target_id=b.id AND b.birth_status='born'
+'''
+DETAILS = '''e.*, a.name actor_name, a.species actor_species,
+    a.species_label actor_species_label, a.habitat actor_habitat,
+    b.name target_name, b.species target_species, b.species_label target_species_label,
+    b.habitat target_habitat'''
+
+
+def public_event(row):
+    def animal(side):
+        name = row[f'{side}_name']
+        if name is None:
+            return None
+        return {'id': row[f'{side}_id'], 'name': name, 'species': row[f'{side}_species'],
+                'species_label': row[f'{side}_species_label'], 'habitat': row[f'{side}_habitat']}
+
+    return {**{key: row[key] for key in ('id', 'created_at', 'game_day', 'game_hhmm', 'event_type',
+                'actor_type', 'actor_id', 'target_id', 'habitat', 'template_key', 'params', 'affinity_delta')},
+            'actor': animal('actor'), 'target': animal('target'),
+            'text': render(row, row['actor_name'], row['target_name'])}
+
+
+async def flush(pool, redis, clock, batch):
+    rows = await persist(pool, clock, batch, details=True)
+    if not rows:
+        return
+    # Only one publication for the whole batch; the SSE bridge fans it out
+    # as individually named frames on the existing subscriber connection.
+    try:
+        await redis.publish('world:events', json.dumps({'type': 'interaction_batch',
+            'events': [public_event(row) for row in rows]}, ensure_ascii=False, default=str))
+    except Exception:
+        log.exception('Failed to publish interaction observations; REST can recover them')

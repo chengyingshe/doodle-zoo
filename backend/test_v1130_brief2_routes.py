@@ -100,7 +100,7 @@ def test_help_quota_full_bag_natural_days_commit_order(monkeypatch):
     monkeypatch.setattr(routes, 'business_date', lambda: day)
     monkeypatch.setattr(routes, 'help_item', AsyncMock(return_value='berry'))
     persist = AsyncMock()
-    monkeypatch.setattr(routes.interactions, 'persist', persist)
+    monkeypatch.setattr(routes.interactions, 'flush', persist)
     monkeypatch.setitem(sys.modules, 'app.harness', SimpleNamespace(game_date=lambda: game_day,
         game_time=lambda: {'day': game_day.isoformat(), 'hhmm': '10:00'}))
     async def rejected(device, code):
@@ -131,7 +131,7 @@ def test_help_quota_full_bag_natural_days_commit_order(monkeypatch):
         assert ('d:crash', 1, day) in logs  # committed DB survives failed publication
         assert persist.await_count == 4
         for recorded in persist.await_args_list:
-            [event] = recorded.args[2]
+            [event] = recorded.args[3]
             assert event['event_type'] == 'help_gather' and event['actor_id'] == 1
             assert event['params']['item_key'] == 'berry'
     asyncio.run(run())

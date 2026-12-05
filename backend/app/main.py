@@ -85,6 +85,8 @@ from .garden_routes import router as garden_router
 app.include_router(garden_router)
 from .workshop_routes import router as workshop_router
 app.include_router(workshop_router)
+from .interaction_routes import router as interaction_router
+app.include_router(interaction_router)
 app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
 
@@ -436,8 +438,15 @@ async def stream(request:Request):
         try:
             while not await request.is_disconnected():
                 msg=await pub.get_message(ignore_subscribe_messages=True,timeout=15)
-                if msg: yield "data: "+msg["data"]+"\n\n"
-                else: yield ": keepalive\n\n"
+                if not msg:
+                    yield ": keepalive\n\n"
+                else:
+                    payload = json.loads(msg["data"])
+                    if payload.get("type") == "interaction_batch":
+                        for item in payload["events"]:
+                            yield "event: interaction\nid: "+str(item["id"])+"\ndata: "+json.dumps(item,ensure_ascii=False)+"\n\n"
+                    else:
+                        yield "data: "+msg["data"]+"\n\n"
         finally: await pub.unsubscribe("world:events"); await pub.aclose()
     return StreamingResponse(events(),media_type="text/event-stream",headers={"Cache-Control":"no-cache","X-Accel-Buffering":"no"})
 
@@ -498,8 +507,17 @@ async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
 async def graph():
     await refresh_thumbnails()
     nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,frames,guest_created AS \"guestCreated\",guest_released AS \"guestReleased\",owner_user_id AS \"ownerUserId\" FROM animals WHERE birth_status='born' ORDER BY id")
-    edges=await app.state.pool.fetch("""SELECT r.a_id,r.b_id,r.kind,r.affinity,r.trust,r.summary,r.last_interaction_at FROM relationships r
-      JOIN animals a ON a.id=r.a_id AND a.birth_status='born' JOIN animals b ON b.id=r.b_id AND b.birth_status='born' ORDER BY r.a_id,r.b_id""")
+    from .harness import game_time
+    from datetime import date
+    clock = game_time()
+    edges=await app.state.pool.fetch("""WITH active AS (
+      SELECT DISTINCT LEAST(actor_id,target_id) a_id, GREATEST(actor_id,target_id) b_id
+      FROM interaction_events WHERE target_id IS NOT NULL AND actor_type='animal'
+      AND (game_day=$1::date OR (game_day=$1::date-1 AND game_hhmm >= $2))
+    ) SELECT r.a_id,r.b_id,r.kind,r.affinity,r.trust,r.summary,r.last_interaction_at,
+      active.a_id IS NOT NULL AS recently_active FROM relationships r
+      LEFT JOIN active USING (a_id,b_id)
+      JOIN animals a ON a.id=r.a_id AND a.birth_status='born' JOIN animals b ON b.id=r.b_id AND b.birth_status='born' ORDER BY r.a_id,r.b_id""", date.fromisoformat(clock["day"]),clock["hhmm"])
     return {"nodes":[{**dict(x), **image_fields(dict(x))} for x in nodes],"edges":[dict(x) for x in edges]}
 
 

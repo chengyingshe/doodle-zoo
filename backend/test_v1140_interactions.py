@@ -55,9 +55,9 @@ def test_visit_and_groom_after_real_path_arrival(monkeypatch):
                          get_snapshot=AsyncMock(return_value=snapshot), save_snapshot=AsyncMock())
         monkeypatch.setattr(workshop, 'reconcile', AsyncMock())
         persist = AsyncMock()
-        monkeypatch.setattr(interactions, 'persist', persist)
+        monkeypatch.setattr(interactions, 'flush', persist)
         assert await h.advance_paths() == 0  # original return contract
-        rows = persist.await_args.args[2]
+        rows = persist.await_args.args[3]
         assert [(r['event_type'], r['actor_id'], r['target_id']) for r in rows] == [
             ('visit', 1, None), ('groom', 2, None), ('visit', 3, 1)]
         await h.advance_paths()
@@ -131,7 +131,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
     async def run():
         async with database() as (db, _):
             await db.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
-            await db.execute("ALTER TABLE animal_memories ADD COLUMN metadata jsonb; ALTER TABLE users ADD COLUMN tasks jsonb")
+            await db.execute("ALTER TABLE animal_memories ADD COLUMN metadata jsonb; ALTER TABLE users ADD COLUMN tasks jsonb; ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born', ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text")
             await db.execute(Path(__file__).with_name('migrations').joinpath('021_interaction_events.sql').read_text())
             from datetime import date, timedelta
             day = date.fromisoformat(CLOCK['day'])
@@ -145,7 +145,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
 
             pool = SimpleNamespace(acquire=acquire, fetch=db.fetch)
             snapshot = {'1': {**own(), 'habitat': '草原', 'forageTarget': f'garden:{plot}'}}
-            redis = SimpleNamespace(lock=lambda *a, **k: asyncio.Lock(), exists=AsyncMock(return_value=False))
+            redis = SimpleNamespace(lock=lambda *a, **k: asyncio.Lock(), exists=AsyncMock(return_value=False), publish=AsyncMock())
             h = bare_harness(pool=pool, redis=redis, write_event=AsyncMock(),
                              save_snapshot=AsyncMock(), get_snapshot=AsyncMock(return_value=snapshot))
             batch = []

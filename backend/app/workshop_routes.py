@@ -91,7 +91,7 @@ async def help_gather(request: Request, animal_id: int, body: dict = Body(defaul
             await workshop.mirror(conn, animal_id, own)
             status = await help_status(conn, key, animal_id, day, bag, item)
         await harness.save_snapshot(snapshot)
-        await interactions.persist(request.app.state.pool, game_time(), [
+        await interactions.flush(request.app.state.pool, request.app.state.redis, game_time(), [
             interactions.observation('help_gather', animal_id, own, item=workshop.ITEMS[item]['label'], item_key=item)])
     return {**payload(animal_id, own), 'item': item, 'amount': 1, 'affinity': affinity,
             'helpedToday': True, 'helpGather': status}

@@ -101,7 +101,7 @@ async def mutate(request, plot_id, body, user, action):
             if action == 'harvest':
                 await request.app.state.harness.save_snapshot(snapshot)
                 aid = result['recipient_animal_id']
-                await interactions.persist(request.app.state.pool, game_time(), [
+                await interactions.flush(request.app.state.pool, request.app.state.redis, game_time(), [
                     interactions.observation('harvest_gift', aid, snapshot[str(aid)],
                         food=planting.CROPS[result['food']]['label'], crop=result['food'],
                         amount=result['amount'], plot_id=plot_id)])
