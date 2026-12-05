@@ -30,7 +30,9 @@ async def database_gate(monkeypatch):
     day = date(2040, 1, 1)
     real_day = date(2026, 12, 4)
     monkeypatch.setattr(routes, 'business_date', lambda: real_day)
-    monkeypatch.setitem(sys.modules, 'app.harness', SimpleNamespace(game_date=lambda: day))
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(routes.interactions, 'flush', AsyncMock())
+    monkeypatch.setitem(sys.modules, 'app.harness', SimpleNamespace(game_date=lambda: day, game_time=lambda: {"day": day.isoformat(), "hhmm": "10:00"}))
     root = await asyncpg.connect(os.environ['WORKSHOP_TEST_DSN'])
     schema = 'workshop_routes_' + uuid.uuid4().hex
     pool = None

@@ -131,7 +131,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
     async def run():
         async with database() as (db, _):
             await db.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
-            await db.execute("ALTER TABLE animal_memories ADD COLUMN metadata jsonb; ALTER TABLE users ADD COLUMN tasks jsonb; ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born', ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text")
+            await db.execute("ALTER TABLE animal_memories ADD COLUMN metadata jsonb; ALTER TABLE users ADD COLUMN tasks jsonb, ADD COLUMN pick_count integer DEFAULT 0; ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born', ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text")
             await db.execute(Path(__file__).with_name('migrations').joinpath('021_interaction_events.sql').read_text())
             from datetime import date, timedelta
             day = date.fromisoformat(CLOCK['day'])
@@ -165,3 +165,46 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
             assert 'nickname' not in row['params'] and 'visitorKey' not in row['params']
 
     asyncio.run(run())
+
+
+def test_public_routes_and_named_sse(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app import interaction_routes, main
+    from datetime import date, datetime, timezone
+
+    def row(i):
+        return {**interactions.observation('play', 1, {'habitat': '草原'}, target=2),
+            'id': i, 'actor_type':'animal', 'actor_name':'云朵', 'target_name':'飞飞',
+            'actor_species':'custom', 'target_species':'custom', 'actor_species_label':'羊驼',
+            'target_species_label':'鸵鸟', 'actor_habitat':'草原','target_habitat':'草原',
+            'created_at':datetime.now(timezone.utc), 'game_day':date(2040,1,1),
+            'game_hhmm':'10:00','template_key':'play:0'}
+
+    async def fetch(query, before, count, *args):
+        return [row(i) for i in (4,3,2,1) if i<before][:count]
+
+    app=FastAPI(); app.include_router(interaction_routes.router)
+    app.state.pool=SimpleNamespace(fetch=fetch,fetchval=AsyncMock(return_value=None))
+    client=TestClient(app)
+    first=client.get('/api/world/interactions?limit=2').json()
+    assert [r['id'] for r in first['events']]==[4,3] and first['next_before_id']==3
+    second=client.get('/api/world/interactions?limit=2&before_id=3').json()
+    assert [r['id'] for r in second['events']]==[2,1] and second['next_before_id'] is None
+    assert first['events'][0]['target']['name']=='飞飞'
+    assert client.get('/api/animals/99/friends').status_code==404
+    assert client.get('/api/world/interactions?limit=101').status_code==422
+
+    async def read_stream():
+        pub=SimpleNamespace(subscribe=AsyncMock(),unsubscribe=AsyncMock(),aclose=AsyncMock(),get_message=AsyncMock(
+            side_effect=[{'data':json.dumps({'type':'interaction_batch','events':[first['events'][0]]})},
+                         {'data':'{"action":"drink"}'}]))
+        monkeypatch.setattr(main.app.state,'redis',SimpleNamespace(pubsub=lambda: pub),raising=False)
+        req=SimpleNamespace(is_disconnected=AsyncMock(side_effect=[False,False,True]))
+        response=await main.stream(req)
+        frames=[frame async for frame in response.body_iterator]
+        assert frames[0].startswith('event: interaction\nid: 4\ndata: ')
+        assert frames[1]=='data: {"action":"drink"}\n\n'
+        pub.aclose.assert_awaited_once()
+
+    asyncio.run(read_stream())
