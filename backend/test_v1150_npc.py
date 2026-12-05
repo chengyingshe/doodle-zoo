@@ -137,6 +137,9 @@ def test_summary_public_only_and_marker_route():
         assert summary['animals'][0]['mood']==51
     asyncio.run(run())
     assert [m['role'] for m in npc.markers('07:00')]==['director','keeper','vet']
+    for hhmm in ('07:00', '12:00', '17:00', '22:00'):
+        tiles = [tuple(m['tile']) for m in npc.markers(hhmm)]
+        assert len(tiles) == len(set(tiles)) == 3
     assert all(a['tile']!=b['tile'] for a,b in zip(npc.markers('08:00'),npc.markers('17:00')))
 
 
