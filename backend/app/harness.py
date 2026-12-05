@@ -610,7 +610,8 @@ class AnimalHarness:
 
     async def _tick_locked(self):
         missing = await self.pool.fetch("""SELECT a.id,a.name,p.rendered_prompt,p.traits_base,p.attrs_base,p.backstory,p.voice
-          FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.birth_status='born' AND NOT (a.id=ANY($1::bigint[]))""", list(self.agents) or [0])
+          FROM animals a JOIN personas p ON p.animal_id=a.id
+          WHERE a.id IN (SELECT id FROM animals WHERE birth_status='born' AND NOT (id=ANY($1::bigint[])))""", list(self.agents) or [0])
         for row in missing: await self.add_agent(dict(row))
         snapshot=await self.get_snapshot(); clock=game_time()
         from . import workshop
