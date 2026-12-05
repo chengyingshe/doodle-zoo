@@ -1,0 +1,15 @@
+.npc-marker{position:absolute;z-index:9;transform:translate(-50%,-100%) scale(calc(1 / var(--map-scale, 1)));transform-origin:50% 100%;border:1px solid #817957;border-radius:12px;background:#fff7dc;color:#29261a;white-space:nowrap;padding:4px 7px;cursor:pointer;transition:left .55s,top .55s}
+.npc-marker:focus-visible{outline:3px solid #167867}
+.npc-directory{display:flex;gap:5px;flex-wrap:wrap;margin:6px 0}
+.npc-dialog{width:min(560px,calc(100% - 24px));max-height:85dvh;box-sizing:border-box;overflow:auto;border:1px solid #807556;border-radius:16px;padding:16px;background:#fffbef;color:#27251f;overflow-wrap:anywhere}
+.npc-dialog::backdrop{background:#16190fb0}
+.npc-dialog header,.npc-chat-title,.npc-compose{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.npc-dialog h2,.npc-dialog h3,.npc-dialog p{margin:4px 0}
+.npc-records{background:#f3edd8;padding:10px;margin:10px 0;border-radius:10px;max-height:24dvh;overflow:auto}
+.npc-records time{color:#575240}
+.npc-chat-log{max-height:34dvh;min-height:70px;overflow:auto;padding:8px 0}
+.npc-message{background:#f0edde;padding:8px 10px;margin:6px 0;border-radius:10px}
+.npc-message.user{background:#e1efdf;margin-left:10%}
+.npc-compose textarea{flex:1;min-width:0;resize:vertical;padding:8px;font:inherit}
+.npc-feed-bubble{position:absolute;top:-22px;left:50%;transform:translateX(-50%);pointer-events:none;background:#fff7dc;border-radius:10px;padding:2px 4px}
+@media(prefers-reduced-motion:reduce){.npc-marker{transition:none}}

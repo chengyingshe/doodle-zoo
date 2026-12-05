@@ -88,7 +88,7 @@ function StatCards({ items }: { items: { label: string; value: unknown }[] }) {
 }
 function Overview({ data }: { data: any }) {
   if (!data) return <p className="admin-empty">正在加载总览…</p>
-  return <StatCards items={[{ label: '用户总数', value: data.users_total }, { label: '动物总数', value: data.animals_total }, { label: '今日新用户', value: data.today_new_users }, { label: '未认领游客动物', value: data.unclaimed_guest_animals }]}/>
+  return <><StatCards items={[{ label: '用户总数', value: data.users_total }, { label: '动物总数', value: data.animals_total }, { label: '今日新用户', value: data.today_new_users }, { label: '未认领游客动物', value: data.unclaimed_guest_animals }]}/><h3>园长 AI · 今日用量（北京时间）</h3>{(data.director_usage||[]).length?(data.director_usage||[]).map((r:any)=><div className="setting-row" key={r.kind}><span>{({briefing:'晨会简报',comment:'事件点评',chat:'访客对话'} as Record<string,string>)[r.kind]}：调用 {r.calls} 次，回退 {r.fallbacks} 次<br/><small>输入 {r.prompt_tokens??'—'} / 输出 {r.completion_tokens??'—'} token · 未回传用量 {r.usage_unknown} 次</small></span></div>):<p>今天暂无调用或回退。</p>}</>
 }
 function Analytics({ data }: { data: any }) {
   if (!data) return <p className="admin-empty">正在加载访问统计…</p>

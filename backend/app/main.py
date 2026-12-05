@@ -16,7 +16,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from .core import (ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
+from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
@@ -66,6 +66,8 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
     scheduler.add_job(app.state.harness.advance_paths, "interval", seconds=20, id="world-movement-advance", max_instances=1, coalesce=True)
     scheduler.add_job(retry_animal_deletions, "interval", seconds=30, args=[app], id="animal-deletion-cleanup", max_instances=1)
+    from .director import run_jobs
+    scheduler.add_job(run_jobs, "interval", seconds=15, args=[app.state.harness], id="npc-director", max_instances=1, coalesce=True)
     scheduler.start()
     app.state.scheduler = scheduler
     try: yield
@@ -87,6 +89,8 @@ from .workshop_routes import router as workshop_router
 app.include_router(workshop_router)
 from .interaction_routes import router as interaction_router
 app.include_router(interaction_router)
+from .npc_routes import router as npc_router
+app.include_router(npc_router)
 app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
 
@@ -135,7 +139,8 @@ async def admin_overview(admin=Depends(get_current_admin)):
       (SELECT count(*) FROM animals) animals_total,
       (SELECT count(*) FROM users WHERE created_at>=current_date) today_new_users,
       (SELECT count(*) FROM animals WHERE guest_created=true AND owner_user_id IS NULL) unclaimed_guest_animals""")
-    return dict(row)
+    from .director import usage_today
+    return {**dict(row), "director_usage": await usage_today(app.state.pool)}
 
 
 @app.get("/api/species")
@@ -640,8 +645,7 @@ async def enqueue(body:EventIn, request:Request, user=Depends(get_current_user_o
 async def settle_environment(aid:int,kind:str,source_event:int|None=None):
     rule=ENVIRONMENT_RULES.get(kind)
     if not rule:return
-    state_delta,growth=rule; snap=await app.state.harness.get_snapshot(); world=snap.setdefault(str(aid),state_default(await app.state.pool.fetchval("SELECT habitat FROM animals WHERE id=$1",aid) or "林地")); state=world["state"]; changes={}
-    for k,d in state_delta.items(): old=float(state.get(k,50)); state[k]=clamp(old+d,0,100); changes[k]={"from":old,"to":state[k],"reason":kind}
+    _,growth=rule; snap=await app.state.harness.get_snapshot(); world=snap.setdefault(str(aid),state_default(await app.state.pool.fetchval("SELECT habitat FROM animals WHERE id=$1",aid) or "林地")); changes=apply_environment_state(world["state"], kind)
     growth_changes=await apply_growth(aid,growth,kind)
     world["updated_at"]=datetime.now(timezone.utc).isoformat(); await app.state.harness.save_snapshot(snap)
     await app.state.harness.write_event(aid,"settle_"+kind,delta={"sourceEvent":source_event,"state":changes,"growth":growth_changes})

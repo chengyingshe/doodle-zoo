@@ -16,3 +16,5 @@
 @media(max-width:600px){.theater-feed{position:sticky;bottom:0;z-index:20}.theater-list{max-height:min(32vh,180px)}}
 @media(prefers-reduced-motion:reduce){.theater-new{animation:none}}
 .theater-pair{animation:theater-stage-life 6.5s both}@keyframes theater-stage-life{0%{opacity:0}8%,80%{opacity:1}100%{opacity:0}}@media(prefers-reduced-motion:reduce){.theater-pair{animation:none}}
+
+.theater-list .theater-pinned{background:#fff2c7;color:#302818;white-space:normal;overflow-wrap:anywhere}

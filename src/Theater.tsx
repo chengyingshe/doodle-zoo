@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import './Theater.css'
 
 export type Participant = { id:number; name:string; species:string; habitat:string }
-export type Interaction = { id:number; actor_id:number; target_id:number|null; actor:Participant; target:Participant|null; text:string; event_type:string; game_hhmm:string; game_day:string }
-export const interactionIcons:Record<string,string> = {visit:'👋',play:'❤️',groom:'🐾',confront:'💢',steal_crop:'🥕',help_gather:'🧺',craft_done:'✦',harvest_gift:'🎁'}
-type Page = { events:Interaction[]; next_before_id:number|null }
+export type Interaction = { id:number; actor_type?:string; actor_id:number; target_id:number|null; actor:Participant; target:Participant|null; text:string; event_type:string; game_hhmm:string; game_day:string }
+export const interactionIcons:Record<string,string> = {director_briefing:'📌',director_comment:'🧑‍🌾',keeper_feed:'🧺',vet_comfort:'🤍',visit:'👋',play:'❤️',groom:'🐾',confront:'💢',steal_crop:'🥕',help_gather:'🧺',craft_done:'✦',harvest_gift:'🎁'}
+type Page = { briefing?:Interaction|null; events:Interaction[]; next_before_id:number|null }
 export async function theaterRead<T>(path:string, signal?:AbortSignal):Promise<T> {
   const response = await fetch(`/api/${path}`, {signal})
   if (!response.ok) throw new Error('园中动态暂未连接')
@@ -12,6 +12,7 @@ export async function theaterRead<T>(path:string, signal?:AbortSignal):Promise<T
 }
 export function useTheater() {
   const [events,setEvents] = useState<Interaction[]>([]), [live,setLive] = useState<number[]>([])
+  const [briefing,setBriefing]=useState<Interaction|null>(null)
   const newest = useRef(0)
   useEffect(()=>{
     const controller = new AbortController()
@@ -26,6 +27,7 @@ export function useTheater() {
       const items:Interaction[] = []
       do {
         const page:Page = await theaterRead(`world/interactions?limit=${floor?100:50}${before?'&before_id='+before:''}`,controller.signal)
+        if(!before&&current===generation)setBriefing(page.briefing??null)
         items.push(...page.events.filter(e=>e.id>floor))
         before = floor && page.events.every(e=>e.id>floor) ? page.next_before_id : null
       } while(before && current===generation)
@@ -39,6 +41,7 @@ export function useTheater() {
     const receive = (event:Event)=>{
       try {
         const item:Interaction = JSON.parse((event as MessageEvent).data)
+        if(item.event_type==='director_briefing')setBriefing(item)
         merge([item]);setLive(ids=>[...new Set([item.id,...ids])])
         const timer=window.setTimeout(()=>{timers.delete(timer);setLive(ids=>ids.filter(i=>i!==item.id))},6500)
         timers.add(timer)
@@ -50,18 +53,20 @@ export function useTheater() {
     const interval=window.setInterval(retry,30000)
     return ()=>{controller.abort();clearInterval(interval);timers.forEach(clearTimeout);window.removeEventListener('zoo-theater-open',retry);window.removeEventListener('zoo-theater-event',receive)}
   },[])
-  return {events,live}
+  return {events,live,briefing}
 }
 
-export function TheaterFeed({events,live,onFocus}:{events:Interaction[];live:number[];onFocus:(e:Interaction)=>void}) {
+export function TheaterFeed({events,live,briefing,onFocus}:{events:Interaction[];live:number[];briefing:Interaction|null;onFocus:(e:Interaction)=>void}) {
   const [open,setOpen]=useState(()=>!matchMedia('(max-width: 600px)').matches)
+  useEffect(()=>{const show=()=>setOpen(true);window.addEventListener('zoo-show-theater',show);return()=>window.removeEventListener('zoo-show-theater',show)},[])
   const [hold,setHold]=useState(false),[paused,setPaused]=useState(false),[visible,setVisible]=useState(events)
   useEffect(()=>{if(!hold&&!paused)setVisible(events)},[events,hold,paused])
   return <section className="theater-feed" aria-label="园中动态">
     <div className="theater-title"><button type="button" aria-expanded={open} onClick={()=>setOpen(!open)}>🎭 园中动态 {open?'▾':'▴'}</button>{open&&<button type="button" aria-pressed={paused} onClick={()=>setPaused(!paused)}>{paused?'继续':'暂停'}</button>}</div>
     {open&&<div className="theater-list" onPointerEnter={e=>{if(e.pointerType==='mouse')setHold(true)}} onPointerLeave={()=>setHold(false)} onPointerDown={()=>setHold(true)} onPointerUp={e=>{if(e.pointerType!=='mouse')setHold(false)}} onPointerCancel={()=>setHold(false)}>
-      {!visible.length&&<p>园里正安静着，下一段小故事也许就快来了。</p>}
-      {visible.slice(0,100).map(e=><button key={e.id} type="button" className={live.includes(e.id)?'theater-new':''} onClick={()=>{onFocus(e);if(matchMedia('(max-width: 600px)').matches)setOpen(false)}}><span aria-hidden="true">{interactionIcons[e.event_type]||'🐾'}</span><span>{e.text}<small>园中 {e.game_hhmm}</small></span></button>)}
+      {briefing&&<button className="theater-pinned" onClick={()=>onFocus(briefing)}><span aria-hidden="true">📌</span><span><b>今日园长简报</b><br/>{briefing.text}<small>园中 {briefing.game_hhmm}</small></span></button>}
+      {!briefing&&!visible.length&&<p>园里正安静着，下一段小故事也许就快来了。</p>}
+      {visible.filter(e=>e.id!==briefing?.id).slice(0,100).map(e=><button key={e.id} type="button" className={live.includes(e.id)?'theater-new':''} onClick={()=>{onFocus(e);if(matchMedia('(max-width: 600px)').matches)setOpen(false)}}><span aria-hidden="true">{interactionIcons[e.event_type]||'🐾'}</span><span>{e.text}<small>园中 {e.game_hhmm}</small></span></button>)}
     </div>}
   </section>
 }
@@ -73,7 +78,7 @@ export function FriendsPanel({id,onAnimal}:{id:number;onAnimal:(id:number)=>void
     const controller=new AbortController()
     const load=()=>void Promise.all([theaterRead<Page>(`animals/${id}/interactions?limit=5`,controller.signal),theaterRead<Friends>(`animals/${id}/friends`,controller.signal)]).then(([page,people])=>{if(!controller.signal.aborted){setData({events:page.events,people});setError(false)}}).catch(()=>{if(!controller.signal.aborted)setError(true)})
     setData(null);setError(false);load()
-    const update=(e:Event)=>{const item:Interaction=JSON.parse((e as MessageEvent).data);if(item.actor_id===id||item.target_id===id)load()}
+    const update=(e:Event)=>{const item:Interaction=JSON.parse((e as MessageEvent).data);if((item.actor_type!=='npc'&&item.actor_id===id)||item.target_id===id)load()}
     window.addEventListener('zoo-theater-event',update)
     return ()=>{controller.abort();window.removeEventListener('zoo-theater-event',update)}
   },[id])
@@ -91,7 +96,7 @@ export function TheaterStage({events,live,focused,point,root}:{events:Interactio
   const width=root.current?.clientWidth||0,height=root.current?.clientHeight||0
   if(!width||!height||(!live.length&&!focused.length))return null
   const clamp=(v:number,lo:number,hi:number)=>Math.min(Math.max(lo,v),hi)
-  const pairs=events.filter(e=>live.includes(e.id)&&e.target).slice(0,3).flatMap(e=>{
+  const pairs=events.filter(e=>e.actor_type!=='npc'&&live.includes(e.id)&&e.target).slice(0,3).flatMap(e=>{
     const a=point(e.actor_id),b=point(e.target_id!)
     if(!a||!b||[a,b].every(p=>p.x<0||p.x>width||p.y<0||p.y>height))return []
     return [{e,a,b}]
