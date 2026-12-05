@@ -872,12 +872,26 @@ class AnimalHarness:
         await self.snapshot_daily(snapshot)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
+        keys = [int(k) for k in snapshot if str(k).isdigit()]
+        if not keys: return
         async with self.pool.acquire() as conn:
-            for key, world in snapshot.items():
-                if not str(key).isdigit(): continue
-                p=await conn.fetchrow("SELECT traits_now,attrs_now FROM personas WHERE animal_id=$1",int(key))
-                if p: await conn.execute("""INSERT INTO attr_snapshots(animal_id,snapshot_date,state,traits_now,attrs_now) VALUES($1,(now() AT TIME ZONE 'Asia/Shanghai')::date,$2::jsonb,$3::jsonb,$4::jsonb)
-                  ON CONFLICT(animal_id,snapshot_date) DO UPDATE SET state=EXCLUDED.state,traits_now=EXCLUDED.traits_now,attrs_now=EXCLUDED.attrs_now""",int(key),world.get("state",{}),dict(p["traits_now"]),dict(p["attrs_now"]))
+            by_id = {r["animal_id"]: r for r in await conn.fetch(
+                "SELECT animal_id,traits_now,attrs_now FROM personas WHERE animal_id=ANY($1::bigint[])", keys)}
+            ids, states, traits, attrs = [], [], [], []
+            for key in keys:
+                p = by_id.get(key)
+                if p:
+                    ids.append(key)
+                    states.append(snapshot[str(key)].get("state", {}))
+                    traits.append(dict(p["traits_now"]))
+                    attrs.append(dict(p["attrs_now"]))
+            if ids:
+                await conn.execute("""INSERT INTO attr_snapshots(animal_id,snapshot_date,state,traits_now,attrs_now)
+                  SELECT animal_id,(now() AT TIME ZONE 'Asia/Shanghai')::date,state,traits_now,attrs_now
+                  FROM unnest($1::bigint[],$2::jsonb[],$3::jsonb[],$4::jsonb[]) WITH ORDINALITY AS u(animal_id,state,traits_now,attrs_now,ord)
+                  ORDER BY ord
+                  ON CONFLICT(animal_id,snapshot_date) DO UPDATE SET state=EXCLUDED.state,traits_now=EXCLUDED.traits_now,attrs_now=EXCLUDED.attrs_now""",
+                  ids, states, traits, attrs)
 
     async def loop(self):
         while not self.stop.is_set():
