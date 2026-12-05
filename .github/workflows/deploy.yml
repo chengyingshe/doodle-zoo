@@ -12,6 +12,7 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - name: Set up SSH
         run: |
@@ -26,7 +27,7 @@ jobs:
       # exit from the script fails this step.
       - name: Deploy tag on server
         run: |
-          ssh -i ~/.ssh/id_ed25519 ubuntu@124.222.161.23 "deploy ${{ github.ref_name }}"
+          ssh -i ~/.ssh/id_ed25519 -o ServerAliveInterval=20 -o ServerAliveCountMax=30 -o TCPKeepAlive=yes ubuntu@124.222.161.23 "deploy ${{ github.ref_name }}"
 
       - name: Verify public site
         run: |
