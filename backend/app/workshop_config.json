@@ -417,6 +417,46 @@
         218,
         120
       ]
+    },
+    {
+      "id": "coast-shell",
+      "item": "shell",
+      "sector": "pond",
+      "tile": [
+        23,
+        180
+      ],
+      "label": "海岸贝壳"
+    },
+    {
+      "id": "snow-camp-nut",
+      "item": "nut",
+      "sector": "snow",
+      "tile": [
+        97,
+        182
+      ],
+      "label": "营地松果"
+    },
+    {
+      "id": "tea-house-bamboo",
+      "item": "bamboo",
+      "sector": "bamboo",
+      "tile": [
+        167,
+        184
+      ],
+      "label": "茶馆竹枝"
+    },
+    {
+      "id": "lake-island-wood",
+      "item": "wood",
+      "sector": "pond",
+      "tile": [
+        208,
+        184
+      ],
+      "label": "湖岛漂木"
     }
   ],
   "workshop": {

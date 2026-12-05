@@ -26,7 +26,7 @@ export function CraftProgress({craft,compact=false}:{craft?:Crafting|null;compac
     {!compact&&<progress aria-label={text} max={1} value={progress}/>}
   </span>
 }
-interface ResourcePoint { id:string; item:string; stock:number; reserved?:number; maxStock?:number; tile:[number,number]; gathering?:boolean }
+interface ResourcePoint { id:string; label?:string; item:string; stock:number; reserved?:number; maxStock?:number; tile:[number,number]; gathering?:boolean }
 export function WorkshopMap({width,height,scale,world,animals,names={}}:{width:number;height:number;scale:number;world:any;animals:Record<string,any>;names?:Record<string,string>}) {
   const position=(tile:number[]):CSSProperties=>({left:`${(tile[0]+.5)/width*100}%`,top:`${(tile[1]+.5)/height*100}%`,'--map-scale':scale} as CSSProperties)
   const resources=(Array.isArray(world?.resources)?world.resources:Object.entries(world?.resources||{}).map(([id,p])=>({...p as ResourcePoint,id}))) as ResourcePoint[]
@@ -36,8 +36,8 @@ export function WorkshopMap({width,height,scale,world,animals,names={}}:{width:n
   return <>
     {world?.workshop?.tile&&<div className="workshop-facility" style={position(world.workshop.tile)} title="工坊 · 3 个工位，最多 2 只排队"><img src="/tiles/objects/workshop.svg" alt="工坊小屋"/><b>工坊</b><div className="workshop-stations">{[0,1,2].map(station=>{const worker=workers.find(([,a])=>a.crafting.station===station);return <span key={station} className={worker?'occupied':''} title={worker?`${worker[1].name||names[worker[0]]||`动物 ${worker[0]}`}正在加工`:'空闲工位'}>{station+1}号<br/>{worker?'加工中':'空闲'}</span>})}</div><small className="workshop-queue">排队 {queue.length}/2{queue.length>0&&` · ${queue.map(([id,a])=>a.name||names[id]||`动物 ${id}`).join('、')}`}</small></div>}
     {resources.filter(p=>p.tile&&resourceKeys.has(p.item)).map(p=>{
-      const available=Math.max(0,p.stock-(p.reserved??0)),active=(p.reserved??0)>0||p.gathering||gathering.has(p.id),state=available<=0?'empty':active?'gathering':'full',label=`${itemName(p.item)}资源点：可用 ${available}/${p.maxStock??5}${active?`，预订 ${p.reserved??1}`:''}`
-      return <span key={p.id} className={`resource-point resource-${state}${active?' resource-reserved':''}`} data-resource-id={p.id} data-state={state} style={position(p.tile)} title={label} aria-label={label}><ItemIcon item={p.item}/><small>{available}/{p.maxStock??5}{active?' · 预订中':''}</small></span>
+      const available=Math.max(0,p.stock-(p.reserved??0)),active=(p.reserved??0)>0||p.gathering||gathering.has(p.id),state=available<=0?'empty':active?'gathering':'full',label=`${p.label||itemName(p.item)}资源点：可用 ${available}/${p.maxStock??5}${active?`，预订 ${p.reserved??1}`:''}`
+      return <span key={p.id} className={`resource-point resource-${state}${active?' resource-reserved':''}`} data-resource-id={p.id} data-state={state} style={position(p.tile)} title={label} aria-label={label}><ItemIcon item={p.item}/><small>{p.label?`${p.label} `:""}{available}/{p.maxStock??5}{active?' · 预订中':''}</small></span>
     })}
   </>
 }

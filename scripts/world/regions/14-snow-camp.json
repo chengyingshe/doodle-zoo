@@ -1,0 +1,159 @@
+{
+  "id": "snow-camp",
+  "name": "雪山营地",
+  "rect": [
+    64,
+    159,
+    57,
+    46
+  ],
+  "kind": "scenic",
+  "affinitySectors": [
+    "snow"
+  ],
+  "terrain": [
+    {
+      "op": "fill",
+      "type": "snow",
+      "rect": [
+        0,
+        0,
+        57,
+        46
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "cliff",
+      "center": [
+        14,
+        30
+      ],
+      "radius": [
+        10,
+        9
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "ice",
+      "center": [
+        44,
+        36
+      ],
+      "radius": [
+        9,
+        5
+      ]
+    },
+    {
+      "op": "path",
+      "type": "worn-dirt",
+      "points": [
+        [
+          28,
+          0
+        ],
+        [
+          28,
+          23
+        ],
+        [
+          28,
+          45
+        ]
+      ],
+      "width": 3
+    }
+  ],
+  "objects": [
+    {
+      "type": "pine",
+      "x": 8,
+      "y": 14
+    },
+    {
+      "type": "pine",
+      "x": 46,
+      "y": 8
+    },
+    {
+      "type": "camp-tent",
+      "x": 18,
+      "y": 16,
+      "w": 3,
+      "h": 3
+    },
+    {
+      "type": "camp-tent",
+      "x": 37,
+      "y": 16,
+      "w": 3,
+      "h": 3
+    },
+    {
+      "type": "campfire",
+      "x": 28,
+      "y": 22
+    },
+    {
+      "type": "grass-patch",
+      "x": 39,
+      "y": 25,
+      "sourceId": "camp-grass",
+      "name": "营地山草",
+      "food": "grass",
+      "emoji": "🌱",
+      "habitats": [
+        "雪地"
+      ]
+    },
+    {
+      "type": "fish",
+      "x": 44,
+      "y": 32,
+      "sourceId": "camp-fish",
+      "name": "营地冰泉鱼",
+      "food": "fish",
+      "emoji": "🐟",
+      "habitats": [
+        "雪地"
+      ]
+    }
+  ],
+  "arenas": [
+    {
+      "kind": "activity",
+      "ellipse": [
+        28,
+        28,
+        15,
+        5
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 28,
+      "y": 0
+    },
+    {
+      "x": 28,
+      "y": 45
+    }
+  ],
+  "decor": [],
+  "fence": false,
+  "resourcePoints": [
+    {
+      "id": "snow-camp-nut",
+      "item": "nut",
+      "sector": "snow",
+      "tile": [
+        97,
+        182
+      ],
+      "label": "营地松果"
+    }
+  ]
+}

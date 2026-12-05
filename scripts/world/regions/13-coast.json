@@ -1,0 +1,123 @@
+{
+  "id": "coast",
+  "name": "沙滩海岸",
+  "rect": [
+    6,
+    159,
+    55,
+    46
+  ],
+  "kind": "scenic",
+  "affinitySectors": [
+    "pond",
+    "snow"
+  ],
+  "terrain": [
+    {
+      "op": "fill",
+      "type": "sand",
+      "rect": [
+        0,
+        0,
+        55,
+        46
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "water",
+      "center": [
+        25,
+        33
+      ],
+      "radius": [
+        23,
+        12
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "beach-sand",
+      "center": [
+        25,
+        22
+      ],
+      "radius": [
+        18,
+        3
+      ]
+    }
+  ],
+  "objects": [
+    {
+      "type": "palm",
+      "x": 8,
+      "y": 11
+    },
+    {
+      "type": "palm",
+      "x": 43,
+      "y": 15
+    },
+    {
+      "type": "starfish",
+      "x": 39,
+      "y": 22,
+      "blocking": false
+    },
+    {
+      "type": "shell",
+      "x": 17,
+      "y": 21,
+      "blocking": false
+    },
+    {
+      "type": "fish",
+      "x": 28,
+      "y": 19,
+      "sourceId": "coast-fish",
+      "name": "海岸浅滩鱼",
+      "food": "fish",
+      "emoji": "🐟",
+      "habitats": [
+        "水池",
+        "雪地"
+      ]
+    }
+  ],
+  "arenas": [
+    {
+      "kind": "activity",
+      "ellipse": [
+        25,
+        15,
+        17,
+        5
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 27,
+      "y": 0
+    },
+    {
+      "x": 27,
+      "y": 45
+    }
+  ],
+  "decor": [],
+  "fence": false,
+  "resourcePoints": [
+    {
+      "id": "coast-shell",
+      "item": "shell",
+      "sector": "pond",
+      "tile": [
+        23,
+        180
+      ],
+      "label": "海岸贝壳"
+    }
+  ]
+}

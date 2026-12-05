@@ -10,12 +10,12 @@ from io import BytesIO
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from PIL import Image
-from author_world import ROOT, build_world, immutable_write, json_bytes
+from author_world import ROOT, ATLAS_DIR, build_world, immutable_write, json_bytes
 
 
 def main():
     world = build_world()
-    output = ROOT / 'frontend/public/atlases-v3'
+    output = ROOT / 'frontend/public' / ATLAS_DIR
     index = {'version': 3, 'atlases': {}, 'tiles': {}}
     for kind, names in world['assets'].items():
         width = 2048

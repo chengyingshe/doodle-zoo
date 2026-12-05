@@ -505,6 +505,13 @@ class AnimalHarness:
         async with self.pool.acquire() as conn, conn.transaction():
             await _ensure_and_refresh_sources(conn)
             stocks = {r["id"]: int(r["stock"]) for r in await conn.fetch("SELECT id,stock FROM sources")}
+        # Expansion sources follow existing habitat/diet/stock checks. Choose
+        # only a nearer local option; no additional draw from the tick RNG.
+        new_sources = world_map().get('foodSources', [])
+        expansion = {f['id'] for f in new_sources if animal.get('habitat') in f['habitats']}
+        if new_sources:
+            new_ids = {f['id'] for f in new_sources}
+            candidates = [pair for pair in candidates if pair[0] not in new_ids]
         custom_foods = animal.get("custom_foods") or []
         mains = list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"), []) if animal.get("species") == "custom" else DIETS.get(animal.get("species"), []))
         preferred = [item for item in candidates if stocks.get(item[0],0) >= 1 and SOURCE_MAP.get(item[0],{}).get("food") in mains]
@@ -516,6 +523,17 @@ class AnimalHarness:
         gardens = [g for g in gardens if g['food'] in mains and g['interactTiles']
                    and find_path(own.get('tile', [0, 0]), g['interactTiles'], animal)]
         ordinary = preferred or available or candidates
+        if expansion:
+            origin = own.get('pos') or own['tile']
+            def distance(sid):
+                return min((math.dist(origin, tile) for tile in interact_tiles(sid)), default=math.inf)
+            closer = sorted((sid for sid in expansion if stocks.get(sid, 0) > 0 and SOURCE_MAP[sid]['food'] in mains),
+                            key=lambda sid: (distance(sid), sid))
+            if closer and distance(closer[0]) < min((distance(sid) for sid, _ in preferred), default=math.inf):
+                sid = closer[0]
+                if own['tile'] in interact_tiles(sid) or find_path(own['tile'], interact_tiles(sid), animal):
+                    ordinary = [(sid, world_map()['objects'][sid])]
+
         if gardens:
             choices = [(sid, interact_tiles(sid)) for sid, _ in ordinary]
             choices += [(g['id'], g['interactTiles']) for g in gardens]

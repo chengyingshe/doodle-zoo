@@ -751,7 +751,7 @@ export default function App() {
         <>
           {!stateData&&animals.length===0?<section className="zoo-map-panel map-loading"><div className="loading-skeleton"><span/>正在打开动物园…</div></section>:<section className="zoo-map-panel">
             <div className="map-heading">
-              <div><h2>动物园大地图</h2><p>12 个区域 · 6 个栖息地，点采集点拿食物，点动物看档案。</p></div>
+              <div><h2>动物园大地图</h2><p>16 个区域 · 6 个常住区，点采集点拿食物，点动物看档案。</p></div>
               <span className="map-inventory">🎒 背包 {inventoryTotal}</span>
             </div>
             <ZooMap affinities={affinities} animals={animals} sources={stateData?.sources || {}} mapSources={MAP_SOURCES} sourcePositions={SOURCE_POSITIONS}

@@ -3,7 +3,7 @@ export interface WorldObject { type:string;sprite:string;tiles:number[][];source
 export interface Region { id:string;name:string;kind:'habitat'|'scenic'|'town';rect:number[];center:number[];labelAnchor?:number[] }
 export interface Decor { type:string;x:number;y:number;region:string }
 export interface ChunkIndex { id:string;cx:number;cy:number;x:number;y:number;width:number;height:number;url:string }
-export interface Manifest { version:number;width:number;height:number;tileSize:number;chunkSize:number;terrainTypes?:string[];sectorTypes?:string[];arenaTypes?:string[];chunks:ChunkIndex[];palette:Record<string,string>;overview:string[][];overviewStep:number;regions:Region[];lamps:number[][];atlasIndex:string }
+export interface Manifest { foodSources?:import('./data').FoodSourceDef[]; version:number;width:number;height:number;tileSize:number;chunkSize:number;terrainTypes?:string[];sectorTypes?:string[];arenaTypes?:string[];chunks:ChunkIndex[];palette:Record<string,string>;overview:string[][];overviewStep:number;regions:Region[];lamps:number[][];atlasIndex:string }
 export interface Chunk { x:number;y:number;width:number;height:number;layers:{terrain:string[][];collision:number[][];sector:string[][];arena:string[][];object:string[][]};objects:Record<string,WorldObject>;decor:Decor[] }
 export interface StreamWorld extends Manifest { layers:Chunk['layers'];objects:Record<string,WorldObject> }
 interface AtlasSheet { webp:string;png:string;tiles:Record<string,{x:number;y:number;w:number;h:number}> }
@@ -17,7 +17,7 @@ export function mark(name:string){if(metrics.marks[name]!==undefined)return;perf
 const asset=(path:string)=>path.startsWith('/')?path:`/world-v3/${path}`
 async function json<T>(url:string,signal?:AbortSignal):Promise<T>{const r=await fetch(asset(url),{signal:signal??AbortSignal.timeout(15000)});if(!r.ok)throw new Error(`${r.status} ${url}`);return r.json()}
 let manifestPromise:Promise<Manifest>|undefined
-export function loadManifest(){return manifestPromise??=json<Manifest & {terrainPalette:Record<string,string>;terrainTypes:string[];preview:{cellSize:number;terrain:number[][]};atlas:string}>('/world-v3/manifest.json').then(raw=>({...raw,palette:raw.terrainPalette,overview:raw.preview.terrain.map(row=>row.map(i=>raw.terrainTypes[i])),overviewStep:raw.preview.cellSize,atlasIndex:raw.atlas})).catch(e=>{manifestPromise=undefined;throw e})}
+export function loadManifest(){return manifestPromise??=json<Manifest & {terrainPalette:Record<string,string>;terrainTypes:string[];preview:{cellSize:number;terrain:number[][]};atlas:string}>('/world-v3-expansion/manifest.json').then(raw=>({...raw,palette:raw.terrainPalette,overview:raw.preview.terrain.map(row=>row.map(i=>raw.terrainTypes[i])),overviewStep:raw.preview.cellSize,atlasIndex:raw.atlas})).catch(e=>{manifestPromise=undefined;throw e})}
 function image(url:string,signal:AbortSignal){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();const clean=()=>{clearTimeout(timer);signal.removeEventListener('abort',abort);img.onload=null;img.onerror=null};const abort=()=>{clean();img.src='';reject(new DOMException('Aborted','AbortError'))};const timer=setTimeout(()=>{clean();img.src='';reject(new Error(`图集超时 ${url}`))},15000);signal.addEventListener('abort',abort,{once:true});img.onload=()=>{clean();resolve(img)};img.onerror=()=>{clean();reject(new Error(`图集加载失败 ${url}`))};if(signal.aborted)abort();else img.src=asset(url)})}
 export class WorldStream {
  world:StreamWorld

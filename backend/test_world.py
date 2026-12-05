@@ -32,9 +32,9 @@ def test_water_rules():
 
 def test_expanded_world_routes_and_sources():
     world=world_map()
-    assert (world["width"],world["height"],world["version"]) == (240,160,3)
+    assert (world["width"],world["height"],world["version"]) == (240,212,3)
     sources=[o for o in world["objects"].values() if o.get("sourceId")]
-    assert len(sources)==21 and all(o["interactTiles"] for o in sources)
+    assert len(sources)==28 and all(o["interactTiles"] for o in sources)
     routes=[("grassland:rest","oasis:drink",{"habitat":"草原"}),
             ("snow:rest","orchard:activity",{"habitat":"雪地"})]
     for start,end,animal in routes:
@@ -75,3 +75,21 @@ def test_fix2_bamboo_placement_and_landmark_labels():
             dx = max(min(t[0] for t in obj['tiles'])-.2-x, 0, x-max(t[0] for t in obj['tiles'])-1.2)
             dy = max(min(t[1] for t in obj['tiles'])-1.1-y, 0, y-max(t[1] for t in obj['tiles'])-1)
             assert math.hypot(dx, dy) >= 4
+
+
+def test_expansion_habitat_sources_and_resource_refill():
+    from app import workshop
+    from app.legacy import SOURCE_MAP
+    world = world_map()
+    scenarios = [('coast', 'coast-fish', '水池', 'pond'), ('snow-camp', 'camp-grass', '雪地', 'snow'),
+                 ('tea-house', 'tea-bamboo', '竹林', 'bamboo'), ('lake-island', 'island-fish', '水池', 'pond')]
+    for region, food, habitat, sector in scenarios:
+        assert habitat in SOURCE_MAP[food]['habitats']
+        start = tiles_of_address(f'{sector}:rest')[0]
+        assert find_path(start, interact_tiles(food), {'habitat': habitat})
+        point = next(r for r in workshop.resource_state(now=0) if r['id'].startswith(region+'-'))
+        assert point['stock'] == 5 and point['label']
+        assert find_path(start, [point['tile']], {'habitat': habitat})
+        point['stock'] = 2
+        for after, expected in [(179, 2), (180, 3), (1000, 5)]:
+            assert next(r for r in workshop.resource_state([point], now=after) if r['id'] == point['id'])['stock'] == expected

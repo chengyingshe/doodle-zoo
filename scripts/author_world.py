@@ -5,7 +5,9 @@ import argparse, hashlib, json, math
 from collections import deque
 from pathlib import Path
 
-W,H,TILE=240,160,32
+W,H,TILE=240,212,32
+WORLD_DIR="world-v3-expansion"
+ATLAS_DIR="atlases-v3-expansion"
 WORKSHOP_TILE=[88,76]
 ROOT=Path(__file__).resolve().parents[1]; REGION_DIR=Path(__file__).with_name("world")/"regions"; TILE_DIR=ROOT/"public"/"tiles"
 HABITATS={"grassland","bamboo","pond","snow","forest","rainforest"}
@@ -36,12 +38,12 @@ def load_regions():
   p=json.loads(path.read_text()); missing=required-p.keys()
   if missing: raise ValueError(f"{path.name}: missing {sorted(missing)}")
   packs.append(p)
- if len(packs)!=12 or len({p['id'] for p in packs})!=12: raise ValueError("expected 12 unique region packs")
+ if len(packs)!=16 or len({p['id'] for p in packs})!=16: raise ValueError("expected 16 unique region packs")
  return packs
 
 def build_world():
  packs=load_regions(); terrain,collision=matrix("grass"),matrix(0); sector,arena,obj_layer=matrix(""),matrix(""),matrix("")
- objects={}; decor=[]; lamps=[]; gates={}; ground={"grass","grass-flowers","grass-pebbles","dirt-path","worn-dirt"}; sprites=set()
+ objects={}; food_sources=[]; decor=[]; lamps=[]; gates={}; ground={"grass","grass-flowers","grass-pebbles","dirt-path","worn-dirt"}; sprites=set()
  for y in range(H):
   for x in range(W):
    r=unit("base",x,y); terrain[y][x]="grass-flowers" if r<.15 else "grass-pebbles" if r<.25 else "grass"
@@ -71,6 +73,7 @@ def build_world():
  regions=[]
  for p in packs:
   rid=p["id"]; ox,oy,rw,rh=p["rect"]; regions.append({"id":rid,"name":p["name"],"kind":p["kind"],"rect":p["rect"],"center":[ox+rw/2,oy+rh/2]})
+  if p.get("affinitySectors"): regions[-1]["affinitySectors"]=p["affinitySectors"]
   for yy in range(oy,oy+rh):
    for xx in range(ox,ox+rw): sector[yy][xx]=rid
   for op in p["terrain"]:
@@ -100,6 +103,8 @@ def build_world():
   for i,o in enumerate(p["objects"]):
    x,y=ox+o["x"],oy+o["y"]; oid=o.get("sourceId") or o.get("id") or f"{rid}-{o['type']}-{i}"
    add(oid,o["type"],x,y,o.get("w",1),o.get("h",1),o.get("sourceId"),o.get("name",""),o.get("blocking",True))
+   if o.get("food"):
+    food_sources.append(dict(id=o["sourceId"], label=o["name"], food=o["food"], emoji=o["emoji"], habitats=o["habitats"]))
    if o["type"]=="lamp-post": lamps.append([x,y])
   for rule in p["decor"]:
    eligible=[(x,y) for y in range(oy+1,oy+rh-1) for x in range(ox+1,ox+rw-1) if terrain[y][x] in rule["on"] and not obj_layer[y][x] and not collision[y][x] and arena[y][x] not in {"rest","activity","forage","drink","social"}]
@@ -146,7 +151,7 @@ def build_world():
  for obj in objects.values():
   if obj.get("sourceId"):
    x,y=obj["tiles"][0]; addresses.setdefault(f"{sector[y][x]}:forage:{obj['type']}",[]).extend(obj["interactTiles"])
- return {"version":3,"width":W,"height":H,"tileSize":TILE,"layers":{"terrain":terrain,"collision":collision,"sector":sector,"arena":arena,"object":obj_layer},"decor":decor,"objects":objects,"addressTiles":addresses,"regions":regions,"lamps":lamps,"sectorRects":{r['id']:r['rect'] for r in regions},"gates":gates,"assets":{"ground":sorted(ground),"objects":sorted(sprites)}}
+ return {"version":3,"width":W,"height":H,"tileSize":TILE,"layers":{"terrain":terrain,"collision":collision,"sector":sector,"arena":arena,"object":obj_layer},"decor":decor,"objects":objects,"addressTiles":addresses,"regions":regions,"lamps":lamps,"sectorRects":{r['id']:r['rect'] for r in regions},"gates":gates,"foodSources":food_sources,"assets":{"ground":sorted(ground),"objects":sorted(sprites)}}
 
 def reachable(world,start,aquatic=False):
  seen={start}; q=deque([start]); terrain=world["layers"]["terrain"]; collision=world["layers"]["collision"]
@@ -201,7 +206,7 @@ def export_chunks(world,output):
    chunks.append({k:chunk[k] for k in ('id','cx','cy','x','y','width','height')}|{'url':f'/{output.name}/{filename}','bytes':len(content),'sha256':hashlib.sha256(content).hexdigest()})
  preview_size=4
  preview=[[types.index(Counter(world['layers']['terrain'][yy][xx] for yy in range(y,min(y+preview_size,height)) for xx in range(x,min(x+preview_size,width))).most_common(1)[0][0]) for x in range(0,width,preview_size)] for y in range(0,height,preview_size)]
- manifest={'version':3,'width':width,'height':height,'tileSize':world['tileSize'],'chunkSize':CHUNK_SIZE,'chunks':chunks,'terrainTypes':types,'objectTypes':world['assets']['objects'],'sectorTypes':sorted({v for row in world['layers']['sector'] for v in row}),'arenaTypes':sorted({v for row in world['layers']['arena'] for v in row}),'terrainPalette':{t:TERRAIN_PALETTE.get(t,'#568453') for t in types},'preview':{'cellSize':preview_size,'width':math.ceil(width/preview_size),'height':math.ceil(height/preview_size),'terrain':preview},'regions':world['regions'],'lamps':world['lamps'],'gates':world['gates'],'sectorRects':world['sectorRects'],'sources':{o['sourceId']:{'objectId':oid,**{k:o[k] for k in ('type','name','tiles','interactTiles')},'chunkIds':object_chunks[oid]} for oid,o in world['objects'].items() if o.get('sourceId')},'atlas':'/atlases-v3/atlas-index.json'}
+ manifest={'version':3,'width':width,'height':height,'tileSize':world['tileSize'],'chunkSize':CHUNK_SIZE,'chunks':chunks,'terrainTypes':types,'objectTypes':world['assets']['objects'],'sectorTypes':sorted({v for row in world['layers']['sector'] for v in row}),'arenaTypes':sorted({v for row in world['layers']['arena'] for v in row}),'terrainPalette':{t:TERRAIN_PALETTE.get(t,'#568453') for t in types},'preview':{'cellSize':preview_size,'width':math.ceil(width/preview_size),'height':math.ceil(height/preview_size),'terrain':preview},'regions':world['regions'],'lamps':world['lamps'],'gates':world['gates'],'sectorRects':world['sectorRects'],'sources':{o['sourceId']:{'objectId':oid,**{k:o[k] for k in ('type','name','tiles','interactTiles')},'chunkIds':object_chunks[oid]} for oid,o in world['objects'].items() if o.get('sourceId')},'foodSources':world['foodSources'],'atlas':f'/{ATLAS_DIR}/atlas-index.json'}
  immutable_write(output/'manifest.json',json_bytes(manifest))
  print(f"CHUNKS: {len(chunks)}, manifest {len(json_bytes(manifest))} bytes")
 
@@ -223,6 +228,6 @@ def main():
     key=spec['item_key']; existing=workshop['items'].get(key,{})
     workshop['items'][key]={**existing,'label':existing.get('label',spec['label']),'tier':1,'edible':True,'satiety':spec['satiety']}
    workshop_path.write_text(json.dumps(workshop,ensure_ascii=False,indent=2)+'\n')
-  export_chunks(world,ROOT/'frontend/public/world-v3')
+  export_chunks(world,ROOT/'frontend/public'/WORLD_DIR)
   out=ROOT/args.output; out.write_text(json.dumps(world,ensure_ascii=False,separators=(",",":"))); print(f"WROTE {out}: {W}x{H}, version 3, {len(world['regions'])} regions, {sum(bool(o.get('sourceId')) for o in world['objects'].values())} food sources")
 if __name__=="__main__": main()

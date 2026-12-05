@@ -1,0 +1,172 @@
+{
+  "id": "lake-island",
+  "name": "湖心岛",
+  "rect": [
+    184,
+    159,
+    50,
+    46
+  ],
+  "kind": "scenic",
+  "affinitySectors": [
+    "pond"
+  ],
+  "terrain": [
+    {
+      "op": "fill",
+      "type": "grass",
+      "rect": [
+        0,
+        0,
+        50,
+        46
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "water",
+      "center": [
+        24,
+        24
+      ],
+      "radius": [
+        22,
+        19
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "sand",
+      "center": [
+        24,
+        24
+      ],
+      "radius": [
+        12,
+        9
+      ]
+    },
+    {
+      "op": "ellipse",
+      "type": "grass",
+      "center": [
+        24,
+        24
+      ],
+      "radius": [
+        10,
+        7
+      ]
+    },
+    {
+      "op": "path",
+      "type": "bridge",
+      "points": [
+        [
+          24,
+          3
+        ],
+        [
+          24,
+          24
+        ]
+      ],
+      "width": 3
+    }
+  ],
+  "objects": [
+    {
+      "type": "willow",
+      "x": 18,
+      "y": 21,
+      "w": 3,
+      "h": 3
+    },
+    {
+      "type": "reeds",
+      "x": 31,
+      "y": 25
+    },
+    {
+      "type": "reeds",
+      "x": 11,
+      "y": 13
+    },
+    {
+      "type": "reeds",
+      "x": 37,
+      "y": 30
+    },
+    {
+      "type": "fish",
+      "x": 28,
+      "y": 24,
+      "sourceId": "island-fish",
+      "name": "湖岛小鱼",
+      "food": "fish",
+      "emoji": "🐟",
+      "habitats": [
+        "水池"
+      ]
+    },
+    {
+      "type": "bug-log",
+      "x": 20,
+      "y": 26,
+      "sourceId": "island-bugs",
+      "name": "湖岛朽木虫窝",
+      "food": "bug",
+      "emoji": "🐛",
+      "habitats": [
+        "水池"
+      ]
+    },
+    {
+      "type": "reeds",
+      "x": 30,
+      "y": 20,
+      "sourceId": "island-watergrass",
+      "name": "岛岸水草",
+      "food": "watergrass",
+      "emoji": "🌿",
+      "habitats": [
+        "水池"
+      ]
+    }
+  ],
+  "arenas": [
+    {
+      "kind": "activity",
+      "ellipse": [
+        24,
+        24,
+        7,
+        5
+      ]
+    }
+  ],
+  "gates": [
+    {
+      "x": 25,
+      "y": 0
+    },
+    {
+      "x": 25,
+      "y": 45
+    }
+  ],
+  "decor": [],
+  "fence": false,
+  "resourcePoints": [
+    {
+      "id": "lake-island-wood",
+      "item": "wood",
+      "sector": "pond",
+      "tile": [
+        208,
+        184
+      ],
+      "label": "湖岛漂木"
+    }
+  ]
+}

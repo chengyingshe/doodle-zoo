@@ -76,7 +76,8 @@ def test_perimeter_gates_collision_and_versions():
     for file in old.glob('chunk-*.json'):
         chunk = json.loads(file.read_text())
         for dy,row in enumerate(chunk['layers']['collision']):
-            assert row == world['layers']['collision'][chunk['y']+dy][chunk['x']:chunk['x']+chunk['width']]
+            if chunk['y']+dy != 159:  # moved the old southern perimeter outward
+                assert row == world['layers']['collision'][chunk['y']+dy][chunk['x']:chunk['x']+chunk['width']]
 
 
 def test_destinations_safe_and_reachable():
@@ -96,14 +97,14 @@ def test_destinations_safe_and_reachable():
 
 
 def test_manifest_hashes_and_atlas_v3():
-    folder = ROOT/'frontend/public/world-v3'
+    folder = ROOT/'frontend/public/world-v3-expansion'
     manifest = json.loads((folder/'manifest.json').read_text())
-    assert manifest['atlas'] == '/atlases-v3/atlas-index.json'
+    assert manifest['atlas'] == '/atlases-v3-expansion/atlas-index.json'
     for chunk in manifest['chunks']:
         raw = (folder/Path(chunk['url']).name).read_bytes()
         assert hashlib.sha256(raw).hexdigest() == chunk['sha256']
         assert len(raw) == chunk['bytes']
-    atlas = json.loads((ROOT/'frontend/public/atlases-v3/atlas-index.json').read_text())
+    atlas = json.loads((ROOT/'frontend/public/atlases-v3-expansion/atlas-index.json').read_text())
     assert atlas['version'] == 3 and 'gate' in atlas['tiles']['objects']
 
 
