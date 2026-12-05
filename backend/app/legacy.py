@@ -83,6 +83,16 @@ TASKS = [
 ]
 
 
+def main_foods(animal):
+    return animal.get('custom_foods') or (DIET_FOODS.get(animal.get('diet'), [])
+        if animal.get('species') == 'custom' else DIETS.get(animal.get('species'), []))
+
+
+async def take_source_food(conn, source_id):
+    return await conn.fetchval("""UPDATE sources SET stock=stock-1,updated_at=$2
+        WHERE id=$1 AND stock>0 RETURNING stock""", source_id, int(datetime.now(timezone.utc).timestamp()*1000))
+
+
 def task_day() -> str:
     from .harness import game_date
     return game_date().isoformat()
@@ -353,7 +363,7 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
                         "feedEffect": "full", "feedFood": feed_food, "feedMessage": "它已经吃饱啦，晚点再来吧", "satietyGain": 0}
             inventory[feed_food] -= 1
             custom_foods = animal["custom_foods"]
-            mains = custom_foods if custom_foods else (DIET_FOODS.get(animal["diet"], []) if animal["species"] == "custom" else DIETS.get(animal["species"], []))
+            mains = main_foods(animal)
             feed_effect = "main" if feed_food in mains else ("supplement" if not custom_foods and animal["species"] in SUPPLEMENTS.get(feed_food, []) else "wrong")
             points = 5 if feed_effect == "main" else 3 if feed_effect == "supplement" else 2
             tasks = dict(dev["tasks"] or {})
@@ -477,8 +487,7 @@ async def collect_food(request: Request, body: dict[str, Any] = Body(...), user=
             raise HTTPException(409, f"这里的{FOOD_LABEL[source['food']]}采完啦，等一会儿再长出来")
         dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, str(device_id), lock=True)
         inventory = dict(dev["inventory"] or {}); inventory[source["food"]] = inventory.get(source["food"], 0) + 1
-        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-        await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, now_ms)
+        await take_source_food(conn, source_id)
         if user:
             await conn.execute("UPDATE users SET inventory=$2,pick_count=pick_count+1,updated_at=now() WHERE id=$1", user["id"], inventory)
         else:

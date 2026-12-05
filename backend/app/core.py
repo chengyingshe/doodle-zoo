@@ -189,6 +189,17 @@ ENVIRONMENT_RULES = {
     "call": ({"mood": 3, "vigilance": 3}, {}),
 }
 
+def apply_environment_state(state, kind, *, only=None):
+    changes = {}
+    for key, delta in ENVIRONMENT_RULES[kind][0].items():
+        if only is not None and key not in only:
+            continue
+        old = float(state.get(key, 50))
+        state[key] = clamp(old + delta, 0, 100)
+        changes[key] = {"from": old, "to": state[key], "reason": kind}
+    return changes
+
+
 PAIR_RULES = {
     "play": ({"energy": -10, "mood": 14}, {"energy": -8, "mood": 12}, {"affinity": .07}, {"traits": {"boldness": .1}}, {"traits": {"boldness": .1}}),
     "chase_caught": ({"mood": 10, "energy": -12}, {"vigilance": 20, "mood": -14, "energy": -10}, {"affinity": -.08}, {"attrs": {"ferocity": .1}}, {"traits": {"boldness": -.2}}),

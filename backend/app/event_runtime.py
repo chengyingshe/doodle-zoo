@@ -118,6 +118,8 @@ async def execute_calendar(harness, day, clock, world, animals, snapshot):
             participants=sorted(set(participants)&set(animals))
             if e['status']=='scheduled':
                 await conn.execute("UPDATE world_events_calendar SET status='active',payload=$2::jsonb WHERE id=$1",eid,payload)
+                await conn.execute("""INSERT INTO npc_director_jobs(game_day,kind,event_id,hhmm,label)
+                    VALUES($1,'comment',$2,$3,$4) ON CONFLICT DO NOTHING""", day, eid, clock['hhmm'], label)
                 announcements.append(dict(type='world_event',eventType=kind,phase='start',label=label,gameTime=clock))
                 for aid in participants:
                     importance=5 if kind=='anniversary' and aid in {x['animalId'] for x in payload.get('honorees',[payload])} else 3

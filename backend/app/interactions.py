@@ -6,6 +6,18 @@ import json
 log = logging.getLogger(__name__)
 RETENTION = 2000
 
+NPC_NAMES = {1: '园长', 2: '饲养员阿禾', 3: '兽医小白'}
+
+NPC_TEMPLATES = {
+    'director_briefing': ('{text}',), 'director_comment': ('{text}',),
+    'keeper_feed': ('阿禾给饿坏了的{target}端来一份{food}。',
+                    '阿禾给{target}放下一份{food}：慢慢吃，不着急。',
+                    '阿禾陪{target}吃了点{food}，叫它安心歇会儿。'),
+    'vet_comfort': ('小白轻声陪着有点低落的{target}。',
+                    '小白陪累了的{target}坐了一会儿。',
+                    '小白给{target}留了一个安静歇脚的角落。'),
+}
+
 TEMPLATES = {
     'visit': (
         '{actor}来串了个门{company}。',
@@ -78,7 +90,7 @@ def craft_observation(event, own):
                        recipe=recipe, tier=RECIPES[recipe]['tier'], golden_acorn=bool(event['byproduct']))
 
 
-async def persist(pool, clock, batch, *, details=False):
+async def persist(pool, clock, batch, *, details=False, strict=False):
     if not batch:
         return []
     batch = batch[-RETENTION:]
@@ -94,21 +106,24 @@ async def persist(pool, clock, batch, *, details=False):
             SELECT x.*, nextval(pg_get_serial_sequence('interaction_events', 'id')) AS id
             FROM ROWS FROM (jsonb_to_recordset($1::jsonb) AS (
               event_type text, actor_id bigint, target_id bigint, habitat text,
-              params jsonb, affinity_delta double precision
+              params jsonb, affinity_delta double precision, actor_type text, variant int
             )) WITH ORDINALITY AS x
             ORDER BY x.ordinality
           ), inserted AS (
           INSERT INTO interaction_events
             (id, game_day, game_hhmm, event_type, actor_id, target_id, habitat,
-             template_key, params, affinity_delta)
+             template_key, params, affinity_delta, actor_type)
           OVERRIDING SYSTEM VALUE
           SELECT id, $2::date, $3, event_type, actor_id, target_id, habitat,
-                 event_type || ':' || ((hashint8(id)::bigint & 2147483647) % 3), params, affinity_delta
+                 event_type || ':' || COALESCE(variant, ((hashint8(id)::bigint & 2147483647) % 3)),
+                 params, affinity_delta, COALESCE(actor_type,'animal')
           FROM incoming RETURNING *
           )
         ''' + (f'SELECT {DETAILS} FROM inserted e {PARTICIPANTS} ORDER BY e.id'
                if details else 'SELECT * FROM inserted ORDER BY id'), batch, date.fromisoformat(clock['day']), clock['hhmm'], RETENTION - len(batch))
     except Exception:
+        if strict:
+            raise
         # Observability failure must not block (or retry) a committed action.
         log.exception('Failed to persist interaction observation batch')
         return []
@@ -119,12 +134,13 @@ def render(row, actor, target=None):
     params = dict(row['params'])
     params.update(actor=actor, target=target or '伙伴', company=f'，见到了{target}' if target else '',
                   bonus='还收获了一颗金橡果！' if params.get('golden_acorn') else '')
-    return TEMPLATES[event_type][int(variant)].format(**params)
+    return (NPC_TEMPLATES.get(event_type) or TEMPLATES[event_type])[int(variant)].format(**params)
 
 
 PARTICIPANTS = '''
-    JOIN animals a ON e.actor_type='animal' AND e.actor_id=a.id AND a.birth_status='born'
+    LEFT JOIN animals a ON e.actor_type='animal' AND e.actor_id=a.id AND a.birth_status='born'
     LEFT JOIN animals b ON e.target_id=b.id AND b.birth_status='born'
+    JOIN LATERAL (SELECT 1 WHERE a.id IS NOT NULL OR e.actor_type='npc') visible ON true
 '''
 DETAILS = '''e.*, a.name actor_name, a.species actor_species,
     a.species_label actor_species_label, a.habitat actor_habitat,
@@ -140,14 +156,20 @@ def public_event(row):
         return {'id': row[f'{side}_id'], 'name': name, 'species': row[f'{side}_species'],
                 'species_label': row[f'{side}_species_label'], 'habitat': row[f'{side}_habitat']}
 
+    actor = (dict(id=row['actor_id'], name=NPC_NAMES[row['actor_id']], species='npc', habitat=row['habitat'])
+             if row['actor_type'] == 'npc' else animal('actor'))
     return {**{key: row[key] for key in ('id', 'created_at', 'game_day', 'game_hhmm', 'event_type',
                 'actor_type', 'actor_id', 'target_id', 'habitat', 'template_key', 'params', 'affinity_delta')},
-            'actor': animal('actor'), 'target': animal('target'),
-            'text': render(row, row['actor_name'], row['target_name'])}
+            'actor': actor, 'target': animal('target'),
+            'text': render(row, actor['name'], row['target_name'] or row['params'].get('target_name'))}
 
 
 async def flush(pool, redis, clock, batch):
     rows = await persist(pool, clock, batch, details=True)
+    await publish_rows(redis, rows)
+
+
+async def publish_rows(redis, rows):
     if not rows:
         return
     # Only one publication for the whole batch; the SSE bridge fans it out

@@ -15,13 +15,13 @@ from agentscope.formatter import OpenAIMultiAgentFormatter
 from agentscope.model import OpenAIChatModel
 from agentscope.state import AgentState
 
-from . import interactions
+from . import interactions, npc
 from .core import clamp, llm_json, render_prompt, state_default
 from .weather import weather_for_date, season_for_date
 from .behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .world_runtime import sync_weather, read_world, signature_tick
 from .event_runtime import execute_calendar
-from .legacy import DIETS, DIET_FOODS, FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources
+from .legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
 from .world import (HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
                     spawn_state, start_path, tiles_of_address, world_map, safe_destination, is_walkable)
@@ -238,6 +238,7 @@ class AnimalHarness:
             inventory(own)
         world = await read_world(self.pool, self.redis)
         raw = await self.redis.get('world:resources')
+        world['npcs'] = npc.markers(game_time()['hhmm']) if 'npc' in globals() else []
         world.update(resources={p['id']: p for p in resource_state(json.loads(raw) if raw else [])}, workshop=CONFIG['workshop'])
         return {"animals": animals, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time(),
                 "world": world}
@@ -514,8 +515,7 @@ class AnimalHarness:
         if new_sources:
             new_ids = {f['id'] for f in new_sources}
             candidates = [pair for pair in candidates if pair[0] not in new_ids]
-        custom_foods = animal.get("custom_foods") or []
-        mains = list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"), []) if animal.get("species") == "custom" else DIETS.get(animal.get("species"), []))
+        mains = main_foods(animal) if 'main_foods' in globals() else (animal.get('custom_foods') or (DIET_FOODS.get(animal.get('diet'), []) if animal.get('species') == 'custom' else DIETS.get(animal.get('species'), [])))
         preferred = [item for item in candidates if stocks.get(item[0],0) >= 1 and SOURCE_MAP.get(item[0],{}).get("food") in mains]
         available = [item for item in candidates if stocks.get(item[0],0) >= 1]
         # The old source choice is untouched when no reachable mature crop exists.
@@ -576,7 +576,7 @@ class AnimalHarness:
                     own['phaseLabel'] = '😋 吃了背包里的食物'
                     return
             before=float(state.get("satiety",75)); food = source["food"] if source else ""
-            custom_foods=animal.get("custom_foods") or []; mains=list(custom_foods) if custom_foods else (DIET_FOODS.get(animal.get("diet"),[]) if animal.get("species")=="custom" else DIETS.get(animal.get("species"),[]))
+            mains = main_foods(animal) if 'main_foods' in globals() else (animal.get('custom_foods') or (DIET_FOODS.get(animal.get('diet'), []) if animal.get('species') == 'custom' else DIETS.get(animal.get('species'), [])))
             gain=20 if ate and food in mains else 12 if ate else 5; state["satiety"]=clamp(before+gain,0,100); event_action="self_forage"
             source_label = source["label"] if source else "采集点"; food_label=FOOD_LABEL.get(food,"食物")
             memory = f"在{source_label}吃到了{food_label}，肚子舒服多了" if ate else f"去了{source_label}，但没找到什么吃的"
@@ -949,13 +949,23 @@ class AnimalHarness:
                 print(f"world tick animal {aid} failed:", flush=True)
                 traceback.print_exc()
         await self.process_encounters(snapshot, batch)
+        npc_rows = await npc.patrol(self, clock, snapshot, animals)
         for own in snapshot.values(): own.pop('_migrationTick', None)
         await self.save_snapshot(snapshot)
         await self.redis.set('world:resources', json.dumps(resources))
         for event in self._workshop_events:
             await self.publish(event)
         await self.snapshot_daily(snapshot)
+        await interactions.publish_rows(self.redis, npc_rows)
         await interactions.flush(self.pool, self.redis, clock, batch)
+        # Director I/O is budgeted and deliberately outside the snapshot lock.
+        # A job claim makes retries restart-safe; it never blocks animal ticks.
+        try:
+            if os.getenv('ZOO_SIMULATION') != '1':
+                from .director import run_jobs
+                asyncio.create_task(run_jobs(self))
+        except Exception:
+            traceback.print_exc()
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
         keys = [int(k) for k in snapshot if str(k).isdigit()]
