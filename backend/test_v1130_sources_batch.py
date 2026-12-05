@@ -74,7 +74,7 @@ async def seed_partial(db, legacy):
     now_ms = int(FIXED.timestamp() * 1000)
     ids = list(legacy.SOURCE_MAP)
     # Half the sources exist with stale stock; trees partially present.
-    for sid in ids[:3]:
+    for sid in [x for x in ids if x != 'apple-tree'][:3]:
         await db.execute("INSERT INTO sources(id,stock,updated_at) VALUES($1,2,$2)", sid, now_ms - 180000)
     await db.execute("INSERT INTO sources(id,stock,updated_at) VALUES('apple-tree',1,$1)", now_ms - 60000)
     await db.execute("INSERT INTO trees(id,apples,updated_at) VALUES($1,3,$2)", list(legacy.TREE_IDS)[0], now_ms)
@@ -111,19 +111,24 @@ def test_sources_batch_crash_converges(monkeypatch, point):
                         await legacy_ensure(conn, legacy.SOURCE_MAP, legacy.TREE_IDS, now_ms, crash_after=2)
             else:
                 # Crash between the two batched inserts: wrap conn.execute.
-                async with pool.acquire() as conn:
-                    real_execute = conn.execute
-                    calls = {'n': 0}
+                class FlakyConn:
+                    def __init__(self, real):
+                        self._real = real
+                        self.calls = 0
 
-                    async def flaky(*args, **kwargs):
-                        calls['n'] += 1
-                        if calls['n'] == 2:
+                    def __getattr__(self, name):
+                        return getattr(self._real, name)
+
+                    async def execute(self, *args, **kwargs):
+                        self.calls += 1
+                        if self.calls == 2:
                             raise RuntimeError('injected crash')
-                        return await real_execute(*args, **kwargs)
-                    conn.execute = flaky
+                        return await self._real.execute(*args, **kwargs)
+                async with pool.acquire() as conn:
+                    flaky = FlakyConn(conn)
                     with pytest.raises(RuntimeError):
                         async with conn.transaction():
-                            await legacy._ensure_and_refresh_sources(conn)
+                            await legacy._ensure_and_refresh_sources(flaky)
             # Transaction rolled back; the next call must converge to the
             # no-crash final state.
             async with pool.acquire() as conn, conn.transaction():

@@ -67,10 +67,17 @@ class Store:
 
     async def fetch(self, sql, *args):
         if 'FROM animal_inventory_version' in sql:
-            return copy.deepcopy(list(self.versions.values()))
+            rows = copy.deepcopy(list(self.versions.values()))
+            if args and isinstance(args[0], (list, tuple, set)):
+                rows = [r for r in rows if r['animal_id'] in args[0]]
+            return rows
         if 'FROM animal_inventory' in sql:
+            def keep(aid):
+                if not args:
+                    return True
+                return aid in args[0] if isinstance(args[0], (list, tuple, set)) else aid == args[0]
             return [dict(animal_id=aid, item_key=k, qty=q, location=loc)
-                    for (aid, k, loc), q in self.items.items() if not args or aid == args[0]]
+                    for (aid, k, loc), q in self.items.items() if keep(aid)]
         raise AssertionError(sql)
 
     async def execute(self, sql, *args):

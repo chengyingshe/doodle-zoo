@@ -29,7 +29,10 @@ async def database():
             await root.execute(
                 "INSERT INTO personas(animal_id,traits_now,attrs_now) VALUES($1,$2::jsonb,$3::jsonb)",
                 aid, json.dumps({'curiosity': aid}), json.dumps({'energy': aid * 10}))
-        pool = await asyncpg.create_pool(dsn, min_size=1, max_size=3, server_settings={'search_path': schema})
+        async def init_conn(conn):
+            await conn.set_type_codec("json", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+            await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
+        pool = await asyncpg.create_pool(dsn, min_size=1, max_size=3, server_settings={'search_path': schema}, init=init_conn)
         yield root, pool
     finally:
         if pool:
@@ -107,7 +110,6 @@ def test_attr_batch_crash_converges_next_tick(point):
                 class Boom:
                     async def fetch(self, *a, **k):
                         raise RuntimeError('injected crash')
-                real_acquire = pool.acquire
 
                 class Ctx:
                     async def __aenter__(self):
@@ -115,10 +117,12 @@ def test_attr_batch_crash_converges_next_tick(point):
 
                     async def __aexit__(self, *a):
                         return False
-                pool.acquire = lambda: Ctx()
+
+                class StubPool:
+                    def acquire(self):
+                        return Ctx()
                 with pytest.raises(RuntimeError):
-                    await h.snapshot_daily(SNAPSHOT)
-                pool.acquire = real_acquire
+                    await make_harness(StubPool()).snapshot_daily(SNAPSHOT)
                 assert await observe(db) == []
             else:  # batch_after: statement committed, crash before tick ends
                 await h.snapshot_daily(SNAPSHOT)

@@ -36,7 +36,8 @@ CREATE INDEX IF NOT EXISTS animal_inventory_cover_idx
 -- The per-tick exp_events prune partitions by animal; keep it index-driven
 -- as events accumulate.
 DO $$ BEGIN
- IF to_regclass('exp_events') IS NOT NULL THEN
+ IF EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid='exp_events'::regclass
+            AND attname='id' AND NOT attisdropped) THEN
  CREATE INDEX IF NOT EXISTS exp_events_animal_id_idx ON exp_events(animal_id,id DESC);
  END IF;
 END $$;

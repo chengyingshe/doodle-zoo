@@ -84,7 +84,7 @@ def test_registry_gap_id_birth_detected():
             await born(db, 4)  # id 3 allocated but not yet committed
             await h._refresh_registry()
             assert h.added == [4]
-            assert h._gap_watch == {3: 0}
+            assert h._gap_watch == {3: 1}  # created, then probed once
             await born(db, 3)  # late commit lands below the high-water mark
             await h._refresh_registry()
             assert h.added == [4, 3]
