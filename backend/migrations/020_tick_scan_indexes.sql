@@ -10,7 +10,7 @@ DO $$ DECLARE r record; BEGIN
    FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid
    JOIN pg_namespace n ON n.oid=c.relnamespace
    WHERE x.indisprimary AND n.nspname=current_schema()
-     AND c.relname IN ('animals','animal_inventory_version','animal_inventory','attr_snapshots')
+     AND c.relname IN ('animals','animal_inventory_version','animal_inventory','attr_snapshots','sources','trees')
  LOOP
    IF r.reloptions IS NULL OR NOT (r.reloptions @> ARRAY['fillfactor=70']) THEN
      EXECUTE format('ALTER TABLE %I SET (fillfactor=70)', r.tbl);
@@ -27,10 +27,17 @@ DO $$ BEGIN
    WHERE birth_status='born';
  END IF;
 END $$;
--- Reconcile reads both inventory tables in full every tick; covering indexes
--- keep those reads index-only as mirror writes churn the heaps.
-CREATE INDEX IF NOT EXISTS animal_inventory_version_cover_idx
-  ON animal_inventory_version(animal_id) INCLUDE (version,crafting,pity,mood_day);
+-- Reconcile reads the inventory table every tick; inventory rows are
+-- insert/delete only, so a covering index stays index-only. The version
+-- table is read through its primary key instead: version is rewritten by
+-- every mirror, and covering it would force non-HOT updates.
 CREATE INDEX IF NOT EXISTS animal_inventory_cover_idx
   ON animal_inventory(animal_id,item_key,location) INCLUDE (qty);
+-- The per-tick exp_events prune partitions by animal; keep it index-driven
+-- as events accumulate.
+DO $$ BEGIN
+ IF to_regclass('exp_events') IS NOT NULL THEN
+ CREATE INDEX IF NOT EXISTS exp_events_animal_id_idx ON exp_events(animal_id,id DESC);
+ END IF;
+END $$;
 COMMIT;

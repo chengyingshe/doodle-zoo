@@ -633,9 +633,11 @@ class AnimalHarness:
 
     async def _refresh_registry(self):
         candidates: list[int] = []
-        # New rows above the high-water mark (births register here first).
+        # New born rows above the high-water mark, via the born-id partial
+        # index. Still-queued ids below the top become gap-watch entries;
+        # queued ids above it are caught here when they flip to born.
         new_rows = await self.pool.fetch(
-            "SELECT id,birth_status FROM animals WHERE id>$1 ORDER BY id", self._max_animal_id)
+            "SELECT id FROM animals WHERE birth_status='born' AND id>$1 ORDER BY id", self._max_animal_id)
         if new_rows:
             seen = {r["id"] for r in new_rows}
             top = max(seen)
@@ -643,11 +645,7 @@ class AnimalHarness:
                 if gap_id not in seen:
                     self._gap_watch[gap_id] = 0
             self._max_animal_id = top
-            for r in new_rows:
-                if r["birth_status"] == "born":
-                    candidates.append(r["id"])
-                else:
-                    self._pending_ids.add(r["id"])
+            candidates.extend(sorted(seen))
         # Ids allocated but still uncommitted when the mark passed them.
         if self._gap_watch:
             found = {r["id"]: r["birth_status"] for r in await self.pool.fetch(

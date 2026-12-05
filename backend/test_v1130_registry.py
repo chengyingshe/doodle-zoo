@@ -103,7 +103,9 @@ def test_registry_pending_flip():
             await db.execute("INSERT INTO animals(id,birth_status) VALUES(5,'analyzing')")
             await h._refresh_registry()
             assert h.added == []
-            assert h._pending_ids == {5}
+            # Queued ids above the born high-water mark are caught by the
+            # born scan when they flip; below it the gap watch tracks them.
+            assert h._pending_ids == set()
             await db.execute("UPDATE animals SET birth_status='born' WHERE id=5")
             await db.execute("INSERT INTO personas(animal_id) VALUES(5)")
             await h._refresh_registry()
