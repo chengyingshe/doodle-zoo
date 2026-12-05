@@ -17,7 +17,6 @@ export function useTheater() {
     const controller = new AbortController()
     const merge = (items:Interaction[])=>{
       if (!items.length || controller.signal.aborted) return
-      newest.current = Math.max(newest.current,...items.map(x=>x.id))
       setEvents(old=>[...new Map([...old,...items].map(e=>[e.id,e])).values()].sort((a,b)=>b.id-a.id).slice(0,2000))
     }
     let generation = 0
@@ -30,7 +29,10 @@ export function useTheater() {
         items.push(...page.events.filter(e=>e.id>floor))
         before = floor && page.events.every(e=>e.id>floor) ? page.next_before_id : null
       } while(before && current===generation)
-      if(current===generation) merge(items)
+      if(current===generation) {
+        newest.current = Math.max(floor,...items.map(e=>e.id))
+        merge(items)
+      }
     }
     const retry = ()=>void catchUp().catch(()=>{})
     const timers = new Set<number>()

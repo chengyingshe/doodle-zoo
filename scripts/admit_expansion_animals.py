@@ -8,6 +8,7 @@ import sys
 import time
 
 import httpx
+from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'backend'))
 from app.expansion_animals import ROSTER
@@ -18,6 +19,10 @@ def main():
     parser.add_argument('--url', required=True)
     parser.add_argument('--art', type=Path, required=True)
     args = parser.parse_args()
+    # Check the entire delivery before creating the first birth job.
+    for _, _, _, _, filename in ROSTER.values():
+        with Image.open(args.art / filename) as artwork:
+            artwork.load()
     with httpx.Client(base_url=args.url, headers={'Authorization': 'Bearer ' + os.environ['ZOO_ADMIN_TOKEN']}, timeout=60) as client:
         graph = client.get('/api/world/graph'); graph.raise_for_status()
         known = {a['name']: a for a in graph.json()['nodes']}
