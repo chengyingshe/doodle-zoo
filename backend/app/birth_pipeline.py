@@ -88,7 +88,7 @@ def alive_step(fn):
 
 @alive_step
 async def analysis_step(pool, harness: AnimalHarness, aid: int):
-    row = await pool.fetchrow("""SELECT a.id,a.name,a.image_key,a.birth_status,a.species,a.species_label,a.habitat,a.custom_species_id,b.analysis_status
+    row = await pool.fetchrow("""SELECT a.id,a.name,a.image_key,a.birth_status,a.species,a.species_label,a.habitat,a.custom_species_id,b.analysis_status,b.usage
       FROM animals a JOIN birth_jobs b ON b.animal_id=a.id WHERE a.id=$1""", aid)
     if not row:
         return False
@@ -107,6 +107,10 @@ async def analysis_step(pool, harness: AnimalHarness, aid: int):
             "default_habitat": row["habitat"] or "林地",
         }
     result, usage = await analyze_image(image, "image/png", row["name"], chosen_species)
+    if (roster_key := row['usage'].get('expansion_roster')):
+        from .expansion_animals import ROSTER
+        _, habitat, diet, _, _ = ROSTER[roster_key]
+        result.update(habitat=habitat, diet=diet)
     prompt = render_prompt(row["name"], {"traits_base": result["traits"], "attrs_base": result["attrs"], **result})
     async with pool.acquire() as conn, conn.transaction():
         locked = await conn.fetchrow("SELECT analysis_status FROM birth_jobs WHERE animal_id=$1 FOR UPDATE", aid)

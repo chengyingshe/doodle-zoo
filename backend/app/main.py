@@ -287,7 +287,7 @@ async def legacy_frames(body: dict[str, Any]):
 
 
 @app.post("/api/animals/analyze")
-async def analyze(image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), speciesMode: str = Form(...), speciesKey: str | None = Form(None), customSpecies: str | None = Form(None), user=Depends(get_current_user_optional)):
+async def analyze(image: UploadFile = File(...), name: str | None = Form(None), randomName: bool = Form(False), deviceId: str = Form(...), artistName: str = Form("访客"), guestSessionId: str | None = Form(None), speciesMode: str = Form(...), speciesKey: str | None = Form(None), customSpecies: str | None = Form(None), expansionRoster: str | None = Form(None), user=Depends(get_current_user_optional)):
     user_id = user["id"] if user else None
     if speciesMode not in {"preset", "custom", "ai"}:
         raise HTTPException(400, "speciesMode 须为 preset / custom / ai")
@@ -310,6 +310,15 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
             custom_label = custom_norm = None
         else:
             selected_species, selected_label, selected_habitat = "custom", custom_label, "林地"
+    roster = None
+    if isinstance(expansionRoster, str):
+        from .expansion_animals import ROSTER
+        if not user or user.get('role') != 'admin' or user.get('email') != os.getenv('ADMIN_EMAIL', '').strip().lower():
+            raise HTTPException(403, '仅指定园长可提交扩园名册')
+        roster = ROSTER.get(expansionRoster)
+        if not roster or randomName or name != expansionRoster or selected_label != roster[0]:
+            raise HTTPException(400, '名字和物种须与扩园名册一致')
+        selected_habitat = roster[1]
     if user and (not artistName or artistName == "访客"):
         artistName = user.get("nickname") or "访客"
     if not user:
@@ -332,6 +341,10 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
               WHERE devices.guest_created=false RETURNING device_id""", deviceId)
             if not reserved:
                 raise HTTPException(403, "游客只能添加一只动物，登录后可以保存更多")
+        if roster:
+            await conn.execute('SELECT pg_advisory_xact_lock(1140012)')
+            if await conn.fetchval('SELECT 1 FROM animals WHERE name=$1', chosen):
+                raise HTTPException(409, '扩园名单中已有同名动物')
         custom_species_id = None
         if custom_norm:
             row = await conn.fetchrow("""INSERT INTO custom_species(label,label_norm,created_by_device,created_by_user,usage_count)
@@ -344,11 +357,13 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
         await asyncio.to_thread(put_object, key, data, "image/png")
         await asyncio.to_thread(generate_thumbnails_safe, key, data)
         animal_id = await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
-        await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status,custom_species_id,is_custom)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'出生中',$9,75,now(),$10,$11,$12,CASE WHEN $11 THEN now() ELSE NULL END,'queued',$13,$14)""",
-          animal_id, chosen, selected_species, selected_label, selected_habitat, public_url(key), artistName, deviceId, key, user_id, not bool(user), guestSessionId, custom_species_id, bool(custom_species_id))
+        await conn.execute("""INSERT INTO animals(id,name,species,species_label,habitat,image_url,artist_name,device_id,verdict,image_key,satiety,satiety_updated_at,owner_user_id,guest_created,guest_session_id,last_heartbeat_at,birth_status,custom_species_id,is_custom,custom_foods)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'出生中',$9,75,now(),$10,$11,$12,CASE WHEN $11 THEN now() ELSE NULL END,'queued',$13,$14,$15::text[])""",
+          animal_id, chosen, selected_species, selected_label, selected_habitat, public_url(key), artistName, deviceId, key, user_id, not bool(user), guestSessionId, custom_species_id, bool(custom_species_id), roster[3] if roster else None)
         await conn.execute("""INSERT INTO birth_jobs(animal_id,analysis_status,frames_status,relationships_status,queued_at)
           VALUES($1,'queued','pending','pending',now())""", animal_id)
+        if roster:
+            await conn.execute("UPDATE birth_jobs SET usage=usage||$2::jsonb WHERE animal_id=$1", animal_id, {'expansion_roster': expansionRoster})
     try:
         task = birth_pipeline.delay(animal_id)
         await app.state.pool.execute("UPDATE birth_jobs SET celery_task_id=$2 WHERE animal_id=$1", animal_id, task.id)

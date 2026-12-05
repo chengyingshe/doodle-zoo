@@ -523,6 +523,9 @@ class AnimalHarness:
         gardens = [g for g in gardens if g['food'] in mains and g['interactTiles']
                    and find_path(own.get('tile', [0, 0]), g['interactTiles'], animal)]
         ordinary = preferred or available or candidates
+        if sector == 'oasis' and not ordinary:
+            ordinary = [(sid, obj) for sid, obj in world_map()['objects'].items()
+                        if obj.get('sourceId') and SOURCE_MAP[sid]['food'] in mains and stocks.get(sid, 0) > 0]
         if expansion:
             origin = own.get('pos') or own['tile']
             def distance(sid):

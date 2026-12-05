@@ -19,6 +19,8 @@ def world_map() -> dict[str, Any]:
 
 def animal_sector(animal: dict[str, Any] | None) -> str:
     animal = animal or {}
+    if animal.get("habitat") == "绿洲":
+        return "oasis"
     return HABITAT_SECTOR.get(str(animal.get("habitat", "")), str(animal.get("sector", "")))
 
 def safe_destination(tile: Iterable[float]) -> bool:
@@ -34,6 +36,7 @@ def is_walkable(x: int, y: int, animal: dict[str, Any] | None = None) -> bool:
     return world["layers"]["terrain"][y][x] != "water" or animal_sector(animal) == "pond"
 
 def tiles_of_address(address: str) -> list[list[int]]:
+    address = {"oasis:rest":"oasis:social", "oasis:activity":"oasis:social"}.get(address, address)
     return world_map()["addressTiles"].get(address, [])
 
 def interact_tiles(object_id: str) -> list[list[int]]:
