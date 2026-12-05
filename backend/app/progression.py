@@ -15,6 +15,11 @@ async def interaction(conn, user, device_id, animal_id, action, day):
 async def announce(harness, animal_id, growth, own=None):
     if not growth:
         return
+    # Publish to the harness exp cache before the Redis patch so a tick save
+    # interleaved at any point converges on the awarded exp.
+    exp_cache = getattr(harness, '_exp', None)
+    if exp_cache is not None:
+        exp_cache[int(animal_id)] = int(growth['exp'])
     fields = growth_fields(growth['exp'])
     if own is not None:
         own.update(fields)

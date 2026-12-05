@@ -130,6 +130,10 @@ class AnimalHarness:
         # by the birth transaction), so the tick tracks births incrementally
         # instead of rescanning the update-bloated animals heap every tick.
         self._meta: dict[int, dict[str, Any]] = {}
+        # Exp is monotonic and every DB writer also publishes to the snapshot
+        # (tick awards via changed->own, API awards via announce), so the
+        # snapshot merge can trust max(entry, cache) instead of rescanning.
+        self._exp: dict[int, int] = {}
         self._pending_ids: set[int] = set()
         self._max_animal_id = 0
         self._gap_watch: dict[int, int] = {}
@@ -234,11 +238,13 @@ class AnimalHarness:
 
     async def save_snapshot(self, snapshot: dict[str, Any]):
         from .growth import growth_fields
-        exp_ids = [int(k) for k in snapshot if str(k).isdigit()]
-        for row in await self.pool.fetch(
-                "SELECT id,exp FROM animals WHERE birth_status='born' AND id=ANY($1::bigint[])", exp_ids):
-            if str(row['id']) in snapshot:
-                snapshot[str(row['id'])].update(growth_fields(row['exp']))
+        for key, entry in snapshot.items():
+            if not str(key).isdigit():
+                continue
+            aid = int(key)
+            exp = max(int(entry.get('exp') or 0), self._exp.get(aid, 0))
+            entry.update(growth_fields(exp))
+            self._exp[aid] = exp
         # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
         # a deleted animal by saving an older copy of the snapshot.
         await self.redis.eval("""
@@ -621,6 +627,8 @@ class AnimalHarness:
         self._pending_ids = {r["id"] for r in registry if r["birth_status"] != "born"}
         self._meta = {r["id"]: dict(r) for r in await self.pool.fetch(
             "SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE birth_status='born'")}
+        self._exp = {r["id"]: int(r["exp"]) for r in await self.pool.fetch(
+            "SELECT id,exp FROM animals WHERE birth_status='born'")}
         self._registry_ready = True
 
     async def _refresh_registry(self):
@@ -668,6 +676,7 @@ class AnimalHarness:
         if deleted:
             for aid in deleted:
                 self._meta.pop(aid, None)
+                self._exp.pop(aid, None)
                 self._pending_ids.discard(aid)
                 self._gap_watch.pop(aid, None)
             candidates = [c for c in candidates if c not in deleted]
@@ -681,8 +690,10 @@ class AnimalHarness:
             # Born but persona not visible yet: retry on the next tick.
             self._pending_ids.update(c for c in fresh if c not in joined)
             for r in await self.pool.fetch(
-                    "SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE id=ANY($1::bigint[])", fresh):
-                self._meta[r["id"]] = dict(r)
+                    "SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at,exp FROM animals WHERE id=ANY($1::bigint[])", fresh):
+                meta = dict(r)
+                self._exp[r["id"]] = int(meta.pop("exp"))
+                self._meta[r["id"]] = meta
 
     async def tick(self):
         lock = self.redis.lock("lock:world:snapshot", timeout=max(20, self.interval * 2), blocking_timeout=20)
