@@ -363,7 +363,7 @@ async def _reward(conn, aid, changed, clock, source, item, quantity=1):
     return result.get('levelup')
 
 
-async def _complete(harness, aid, own, clock, now):
+async def _complete(harness, aid, own, clock, now, *, observations=None):
     changed = _copy_for_mutation(own)
     job = changed['crafting']
     recipe = job['recipe']
@@ -409,6 +409,9 @@ async def _complete(harness, aid, own, clock, now):
     own.update(changed)
     if event:
         harness._workshop_events.append(event)
+        if observations is not None:
+            from .interactions import craft_observation
+            observations.append(craft_observation(event, own))
         if levelup:
             harness._workshop_events.append(levelup)
     return True
@@ -427,16 +430,16 @@ def _queue_ready_tier3(harness, aid, own, now):
         own.pop('workshopArrival', None)
 
 
-async def recover(harness, snapshot, clock, now=None):
+async def recover(harness, snapshot, clock, now=None, *, observations=None):
     """Complete committed in-flight jobs once during locked startup recovery."""
     now = time.time()*1000 if now is None else now
     for aid, own in _animals(snapshot).items():
         job = own.get('crafting')
         if job and (job.get('progress', 0) >= 1 or job.get('endsAt', float('inf')) <= now):
-            await _complete(harness, int(aid), own, clock, now)
+            await _complete(harness, int(aid), own, clock, now, observations=observations)
 
 
-async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
+async def tick(harness, aid, own, animal, activity, clock, resources, now=None, *, observations=None):
     now = time.time()*1000 if now is None else now
     inventory(own)
     state = own['state']
@@ -453,7 +456,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
         own['phaseLabel'] = '暂停加工 · 去吃饭休息啦'
     if job and (job.get('progress', 0) >= 1 or
                 (job.get('recovering') and job.get('endsAt', float('inf')) <= now)):
-        return await _complete(harness, aid, own, clock, now)
+        return await _complete(harness, aid, own, clock, now, observations=observations)
     if job and (state['satiety'] < 30 or state['energy'] < 20):
         changed = _copy_for_mutation(own)
         changed['crafting'].update(state='paused', station=None, checkedAt=now)
@@ -586,7 +589,7 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None):
     job['progress'] += elapsed*efficiency(state, own.get('level', 1))/RECIPES[recipe]['minutes']
     changed['actionAnim'] = 'sparkle'
     await _save(harness, aid, own, changed)
-    if job['progress'] >= 1 and await _complete(harness, aid, own, clock, now):
+    if job['progress'] >= 1 and await _complete(harness, aid, own, clock, now, observations=observations):
         if RECIPES[recipe]['tier'] == 2 and not own.get('crafting'):
             # The animal is already at the workshop. Claim only an available
             # FIFO position; do not count the same tick toward two jobs.

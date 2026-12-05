@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from .auth import get_current_user_optional
 from .garden_routes import identity
-from . import workshop
+from . import interactions, workshop
 
 router = APIRouter(prefix='/api/animals')
 
@@ -61,7 +61,7 @@ async def get_inventory(request: Request, animal_id: int, deviceId: str | None =
 @router.post('/{animal_id}/help-gather')
 async def help_gather(request: Request, animal_id: int, body: dict = Body(default={}), user=Depends(get_current_user_optional)):
     from .affinity import award_affinity
-    from .harness import game_date
+    from .harness import game_date, game_time
     key = identity(user, body.get('deviceId'))
     harness = request.app.state.harness
     # The DB-first affinity/inventory transaction can exceed 30s on a loaded
@@ -91,6 +91,8 @@ async def help_gather(request: Request, animal_id: int, body: dict = Body(defaul
             await workshop.mirror(conn, animal_id, own)
             status = await help_status(conn, key, animal_id, day, bag, item)
         await harness.save_snapshot(snapshot)
+        await interactions.persist(request.app.state.pool, game_time(), [
+            interactions.observation('help_gather', animal_id, own, item=workshop.ITEMS[item]['label'], item_key=item)])
     return {**payload(animal_id, own), 'item': item, 'amount': 1, 'affinity': affinity,
             'helpedToday': True, 'helpGather': status}
 

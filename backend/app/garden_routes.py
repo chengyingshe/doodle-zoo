@@ -3,7 +3,7 @@ from copy import deepcopy
 from contextlib import asynccontextmanager
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from .auth import get_current_user_optional
-from . import planting
+from . import interactions, planting
 
 router = APIRouter(prefix='/api')
 
@@ -76,7 +76,7 @@ async def mutation_snapshot(request, action):
 
 
 async def mutate(request, plot_id, body, user, action):
-    from .harness import game_date
+    from .harness import game_date, game_time
     from .legacy import _device, _user_state
     device = body.get('deviceId')
     key = identity(user, device)
@@ -100,6 +100,11 @@ async def mutate(request, plot_id, body, user, action):
                     ARRAY[$2::text],to_jsonb(COALESCE((tasks->>$2)::int,0)+1)) WHERE {column}=$1''', value, action)
             if action == 'harvest':
                 await request.app.state.harness.save_snapshot(snapshot)
+                aid = result['recipient_animal_id']
+                await interactions.persist(request.app.state.pool, game_time(), [
+                    interactions.observation('harvest_gift', aid, snapshot[str(aid)],
+                        food=planting.CROPS[result['food']]['label'], crop=result['food'],
+                        amount=result['amount'], plot_id=plot_id)])
     except planting.PlantingError as exc:
         raise HTTPException(exc.status_code, exc.detail)
     event = result.pop('event', None)

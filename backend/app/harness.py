@@ -15,6 +15,7 @@ from agentscope.formatter import OpenAIMultiAgentFormatter
 from agentscope.model import OpenAIChatModel
 from agentscope.state import AgentState
 
+from . import interactions
 from .core import clamp, llm_json, render_prompt, state_default
 from .weather import weather_for_date, season_for_date
 from .behavior_overlay import overlay_plan, default_activity, shelter_tiles
@@ -170,8 +171,11 @@ class AnimalHarness:
         self._workshop_snapshot = snapshot
         async with self.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
-        await workshop.recover(self, snapshot, game_time())
+        clock = game_time()
+        batch = []
+        await workshop.recover(self, snapshot, clock, observations=batch)
         await self.save_snapshot(snapshot)
+        await interactions.persist(self.pool, clock, batch)
 
     async def reconcile_habitat(self, aid: int, own: dict, animal: dict):
         """Repair movement before replacing habitat; never touch needs or relationships."""
@@ -520,7 +524,7 @@ class AnimalHarness:
         source_id, _obj = random.choice(ordinary)
         return interact_tiles(source_id), source_id
 
-    async def complete_activity(self, aid: int, own: dict[str, Any], activity: str, animal: dict[str, Any]):
+    async def complete_activity(self, aid: int, own: dict[str, Any], activity: str, animal: dict[str, Any], observations=None):
         state=own.setdefault("state",{}); event_action=activity; delta: dict[str, Any] = {"source":"autonomous"}
         if activity=="forage":
             source_id = own.get("forageTarget"); source = SOURCE_MAP.get(source_id or ""); ate = False
@@ -533,6 +537,10 @@ class AnimalHarness:
                         source = {'food': eaten['food'], 'label': CROPS[eaten['food']]['label']}
                         await conn.execute('INSERT INTO animal_memories(animal_id,importance,content,metadata) VALUES($1,3,$2,$3::jsonb)',
                                            aid, eaten['memory']['text'], {'gardenPlot': int(source_id.split(':')[1])})
+                if eaten and observations is not None:
+                    from .interactions import observation
+                    observations.append(observation('steal_crop', aid, own, food=source['label'],
+                                                    plot_id=int(source_id.split(':')[1])))
             elif source:
                 async with self.pool.acquire() as conn, conn.transaction():
                     await _ensure_and_refresh_sources(conn)
@@ -576,6 +584,7 @@ class AnimalHarness:
                 moving_ids,
             )}
             settled = 0
+            batch = []
             for aid in moving_ids:
                 own, animal = snapshot.get(str(aid)), animals.get(aid)
                 if not own or not animal or not advance_movement(own):
@@ -586,16 +595,20 @@ class AnimalHarness:
                 own["phaseLabel"] = ("🍎 吃饭中" if activity == "forage" else "💧 喝水中" if activity == "drink"
                                      else "💤 休息中" if activity in {"rest", "sleep"} else ACTIVITY_LABELS.get(activity, activity))
                 if activity in {"forage", "drink", "rest", "sleep"}:
-                    await self.complete_activity(aid, own, activity, animal)
+                    await self.complete_activity(aid, own, activity, animal, batch)
                     last = own.get("completedIntentAt") or {}
                     last[activity] = datetime.now(timezone.utc).timestamp()
                     own["completedIntentAt"] = last
                     settled += 1
+                elif activity in {"visit", "friend", "social", "groom"}:
+                    interactions.arrived(batch, aid, own, activity, snapshot)
                 own["updated_at"] = datetime.now(timezone.utc).isoformat()
             await self.save_snapshot(snapshot)
+            if batch:
+                await interactions.persist(self.pool, game_time(), batch)
             return settled
 
-    async def process_encounters(self, snapshot: dict[str, Any]):
+    async def process_encounters(self, snapshot: dict[str, Any], observations=None):
         ids=sorted(int(k) for k in snapshot if str(k).isdigit())
         for i,aid in enumerate(ids):
             for bid in ids[i+1:]:
@@ -618,6 +631,10 @@ class AnimalHarness:
                     wa["intent"] = "walk"; wa["path"] = []
                 updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
                 await self.write_event(aid,interaction,bid,delta={"distance": math.dist(pa, pb), "relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
+                if observations is not None and interaction in {'encounter_play', 'encounter_confront'}:
+                    observations.append(interactions.observation(
+                        interaction.removeprefix('encounter_'), aid, wa, target=bid,
+                        delta=float(updated['affinity']) - affinity))
 
     async def _ensure_registry(self):
         if self._registry_ready:
@@ -713,6 +730,7 @@ class AnimalHarness:
         await self._ensure_registry()
         await self._refresh_registry()
         snapshot=await self.get_snapshot(); clock=game_time()
+        batch = []
         from . import workshop
         raw_resources = await self.redis.get('world:resources')
         resources = workshop.resource_state(json.loads(raw_resources) if raw_resources else [])
@@ -814,7 +832,7 @@ class AnimalHarness:
                         own['path'] = []
                         own.setdefault('completedIntentAt', {})['forage'] = time.time()
                         continue
-                if await workshop.tick(self, aid, own, animal, activity, clock, resources):
+                if await workshop.tick(self, aid, own, animal, activity, clock, resources, observations=batch):
                     own['updated_at'] = datetime.now(timezone.utc).isoformat()
                     from .schedule_progress import mark_completed
                     if mark_completed(own, clock, plans.get(aid, [])):
@@ -824,7 +842,11 @@ class AnimalHarness:
                 state = own['state']  # Production commits replace the copied own/state.
                 if activity in {'gather', 'craft'}:
                     activity = 'social'
+                was_moving = bool(own.get("path"))
                 arrived = advance_movement(own)
+                prior_intent = own.get("intent")
+                if was_moving and arrived and prior_intent in {"visit", "friend", "social", "groom"}:
+                    interactions.arrived(batch, aid, own, prior_intent, snapshot)
                 needs_route = changed_slot or activity == "friend" or own.get("intent") != activity or (arrived and own.get("phase") != "acting") or (activity == "forage" and not own.get("forageTarget"))
                 if needs_route:
                     if activity == "forage": goals,source_id=await self.forage_destination(own,animal); target=None; own["forageTarget"]=source_id
@@ -840,6 +862,9 @@ class AnimalHarness:
                     route=start_path(own,goals,animal)
                     own.update({"intent":activity,"intentLabel":item["label"] if activity == item["activity"] else ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"targetId":target,"phase":"moving" if route else "acting"})
                     arrived = not route
+                    if (arrived and not was_moving and (changed_slot or prior_intent != activity)
+                            and activity in {"visit", "friend", "social", "groom"} and own["tile"] in goals):
+                        interactions.arrived(batch, aid, own, activity, snapshot)
                 if not arrived:
                     own["action"]="move"; own["phase"]="moving"
                     own["phaseLabel"]="🍎 去觅食" if activity=="forage" else "💧 去喝水" if activity=="drink" else ACTIVITY_LABELS[activity]
@@ -847,7 +872,7 @@ class AnimalHarness:
                     own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
                     own["phaseLabel"]="🍎 吃饭中" if activity=="forage" else "💧 喝水中" if activity=="drink" else "💤 休息中" if activity in {"rest","sleep"} else ACTIVITY_LABELS[activity]
                     last=own.get("completedIntentAt") or {}; now_ts=datetime.now(timezone.utc).timestamp()
-                    if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity,animal); last[activity]=now_ts; own["completedIntentAt"]=last
+                    if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity,animal,batch); last[activity]=now_ts; own["completedIntentAt"]=last
                 contexts = {'any', world['weather']}
                 if aid in fed_ids:
                     contexts.add('fed')
@@ -883,13 +908,14 @@ class AnimalHarness:
             except Exception:
                 print(f"world tick animal {aid} failed:", flush=True)
                 traceback.print_exc()
-        await self.process_encounters(snapshot)
+        await self.process_encounters(snapshot, batch)
         for own in snapshot.values(): own.pop('_migrationTick', None)
         await self.save_snapshot(snapshot)
         await self.redis.set('world:resources', json.dumps(resources))
         for event in self._workshop_events:
             await self.publish(event)
         await self.snapshot_daily(snapshot)
+        await interactions.persist(self.pool, clock, batch)
 
     async def snapshot_daily(self, snapshot: dict[str, Any]):
         keys = [int(k) for k in snapshot if str(k).isdigit()]

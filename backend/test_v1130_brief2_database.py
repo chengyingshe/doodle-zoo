@@ -90,6 +90,7 @@ def test_craft_id_replay_and_pity_survive_restart(monkeypatch):
             harness = SimpleNamespace(pool=pool, _workshop_events=[])
             snapshot = {'1': own()}
             snapshot['1']['craftPity'] = 14
+            observations = []
             for index in range(2):
                 animal = snapshot['1']
                 job = {'craft_id': str(uuid.uuid4()), 'recipe': 'star_candy', 'progress': 1,
@@ -99,9 +100,9 @@ def test_craft_id_replay_and_pity_survive_restart(monkeypatch):
                 async with pool.acquire() as conn, conn.transaction():
                     await workshop.mirror(conn, 1, animal)
                 stale = deepcopy(snapshot)
-                await workshop.recover(harness, snapshot, {'day': DAY.isoformat()}, now=2000)
+                await workshop.recover(harness, snapshot, {'day': DAY.isoformat()}, now=2000, observations=observations)
                 version = snapshot['1']['inventory']['version']
-                await workshop.recover(harness, stale, {'day': DAY.isoformat()}, now=2000)
+                await workshop.recover(harness, stale, {'day': DAY.isoformat()}, now=2000, observations=observations)
                 assert stale['1']['inventory'] == snapshot['1']['inventory']
                 assert stale['1']['crafting'] is None
                 assert await db.fetchval('SELECT count(*) FROM craft_log WHERE craft_id=$1', job['craft_id']) == 1
@@ -118,6 +119,8 @@ def test_craft_id_replay_and_pity_survive_restart(monkeypatch):
             assert await db.fetchval('SELECT sum(crafted_t3) FROM gather_stats_daily') == 2
             assert await db.fetchval('SELECT count(*) FROM animal_memories') == 2
             assert len(harness._workshop_events) == 2
+            assert [(row['event_type'], row['params']['tier'], row['params']['golden_acorn'])
+                    for row in observations] == [('craft_done', 3, False), ('craft_done', 3, True)]
     asyncio.run(run())
 
 
