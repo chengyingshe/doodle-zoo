@@ -670,7 +670,18 @@ class AnimalHarness:
             self._pending_ids -= set(flipped)
             candidates.extend(flipped)
         # Deletions are tombstoned under the same world lock as the tick.
+        # The tombstone lands only after MinIO cleanup, so also prune ids
+        # whose deletion transaction already committed an outbox row: the
+        # outbox insert shares the delete transaction (and its world lock),
+        # which closes the window where a tick could process a deleted
+        # animal. Table presence is cached; disposable schemas may omit it.
         deleted = {int(x) for x in await self.redis.smembers("world:deleted")}
+        if getattr(self, "_deletions_table", None) is None:
+            self._deletions_table = bool(await self.pool.fetchval(
+                "SELECT to_regclass('animal_deletions') IS NOT NULL"))
+        if self._deletions_table:
+            deleted |= {int(r["animal_id"]) for r in await self.pool.fetch(
+                "SELECT animal_id FROM animal_deletions")}
         if deleted:
             for aid in deleted:
                 self._meta.pop(aid, None)

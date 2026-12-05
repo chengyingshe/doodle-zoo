@@ -162,3 +162,76 @@ def test_registry_metadata_contract_immutable_after_birth():
             await h._refresh_registry()
             assert h._meta[8]['name'] == '动物'
     asyncio.run(run())
+
+
+def test_registry_outbox_prunes_before_tombstone():
+    """Deletion committed (outbox row) but world:deleted not yet written:
+    the registry must still prune the animal on the next refresh."""
+    async def run():
+        async with database() as (db, pool):
+            await db.execute(
+                "CREATE TABLE animal_deletions(animal_id bigint PRIMARY KEY,"
+                " object_keys jsonb DEFAULT '[]', event jsonb DEFAULT '{}',"
+                " created_at timestamptz DEFAULT now())")
+            redis = FakeRedis()
+            h = make_harness(pool, redis)
+            await born(db, 1)
+            await born(db, 2)
+            await h._ensure_registry()
+            h.agents = {1: None, 2: None}
+            # Delete transaction commits: animal row gone, outbox row present,
+            # tombstone SADD has not landed yet (MinIO cleanup in flight).
+            await db.execute("DELETE FROM animals WHERE id=2")
+            await db.execute("INSERT INTO animal_deletions(animal_id) VALUES(2)")
+            assert redis.deleted == set()
+            await h._refresh_registry()
+            assert 2 not in h._meta
+            assert 2 not in h._exp
+            assert set(h._meta) == {1}
+            # Outbox row consumed by finish: pruning stays stable.
+            await db.execute("DELETE FROM animal_deletions WHERE animal_id=2")
+            redis.deleted = {'2'}
+            await h._refresh_registry()
+            assert set(h._meta) == {1}
+    asyncio.run(run())
+
+
+def test_announce_inversion_never_regresses_exp():
+    """Two concurrent awards commit in DB order but announce inverted:
+    the stale announce must not regress cache, snapshot fields, or re-fire
+    the level-up bubble."""
+    async def run():
+        from app import progression
+        from app.growth import growth_fields
+
+        class FakeHarness:
+            def __init__(self):
+                self._exp = {}
+                self.published = []
+                self.eval_calls = []
+
+                class _Redis:
+                    async def eval(_self, *a, **k):
+                        self.eval_calls.append(a)
+                        return 1
+                self.redis = _Redis()
+
+            async def publish(self, event):
+                self.published.append(event)
+
+        h = FakeHarness()
+        newer = dict(exp=120, level=growth_fields(120)['level'], levelup={'type': 'levelup', 'level': 2})
+        older = dict(exp=90, level=growth_fields(90)['level'], levelup={'type': 'levelup', 'level': 2})
+        own = {}
+        await progression.announce(h, 7, newer, own)
+        assert h._exp[7] == 120
+        assert own['exp'] == 120
+        assert len(h.published) == 1
+        # Inverted stale announce arrives after the newer one.
+        own2 = {}
+        await progression.announce(h, 7, older, own2)
+        assert h._exp[7] == 120
+        assert own2['exp'] == 120
+        assert own2.get('levelupBubble') is None
+        assert len(h.published) == 1
+    asyncio.run(run())
