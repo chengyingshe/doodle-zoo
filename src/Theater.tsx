@@ -96,11 +96,33 @@ export function TheaterStage({events,live,focused,point,root}:{events:Interactio
     if(!a||!b||[a,b].every(p=>p.x<0||p.x>width||p.y<0||p.y>height))return []
     return [{e,a,b}]
   })
+  // Reserve visible workshop bubbles before placing the dialogue lanes. Their DOM
+  // bounds include the workshop's own scale and fan-out offsets.
+  const viewport = root.current!.getBoundingClientRect()
+  const workshop = Array.from(root.current!.querySelectorAll('.craft-progress-bubble, .craft-done-bubble')).flatMap(el=>{
+    const b=el.getBoundingClientRect(),x=b.left-viewport.left-root.current!.clientLeft,y=b.top-viewport.top-root.current!.clientTop
+    return b.width&&b.height&&x<width&&y<height&&x+b.width>0&&y+b.height>0?[{x,y,w:b.width,h:b.height}]:[]
+  })
+  const floorY=22, laneGap=29, ceilingY=height-20-Math.max(0,pairs.length-1)*laneGap
+  const desiredY=Math.min(...pairs.flatMap(({a,b})=>[a.y-a.height,b.y-b.height]))-(pairs.length>1?62:35)
+  const centers=pairs.map(({a,b})=>clamp((a.x+b.x)/2,Math.min(99,(width-28)/2)+10,width-Math.min(99,(width-28)/2)-10))
+  const w=Math.min(99,(width-28)/2), initialY=clamp(desiredY,floorY,ceilingY)
+  let baseY=initialY
+  if(workshop.length&&pairs.length){
+    const clear=(base:number)=>centers.every((x,lane)=>{
+      const y=base+lane*laneGap
+      return workshop.every(b=>x+w+8<=b.x||x-w-8>=b.x+b.w||y+15<=b.y||y-15>=b.y+b.h)
+    })
+    // Try the closest free row first, preferring upwards at equal distance.
+    for(let delta=0;delta<=height;delta+=4){
+      const candidate=[initialY-delta,initialY+delta].find(y=>y>=floorY&&y<=ceilingY&&clear(y))
+      if(candidate!==undefined){baseY=candidate;break}
+    }
+  }
   return <svg className="theater-staging" aria-hidden="true" viewBox={`0 0 ${width} ${height}`}>
     {focused.map(id=>{const p=point(id);return p&&<ellipse key={id} className="theater-halo" cx={p.x} cy={p.y-p.height/2} rx={Math.max(16,p.height*.65)} ry={Math.max(12,p.height*.6)}/>})}
     {pairs.map(({e,a,b},lane)=>{
-      const w=Math.min(99,(width-28)/2), center=clamp((a.x+b.x)/2,w+10,width-w-10)
-      const y=clamp(pairs.length>1?Math.min(...pairs.flatMap(p=>[p.a.y-p.a.height,p.b.y-p.b.height]))-62+lane*29:Math.min(a.y-a.height,b.y-b.height)-35,22+lane*29,height-20-(pairs.length-1-lane)*29)
+      const center=centers[lane],y=baseY+lane*laneGap
       const speakers=a.x<=b.x?[[e.actor,a],[e.target!,b]] as const:[[e.target!,b],[e.actor,a]] as const
       return <g key={e.id} className="theater-pair">
         <line className="theater-stage-line" x1={a.x} y1={a.y-a.height/2} x2={b.x} y2={b.y-b.height/2}/>
