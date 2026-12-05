@@ -154,7 +154,8 @@ def test_stale_workshop_arrival_does_not_take_station_or_queue_capacity(monkeypa
         now = s.now * 1000
         for station, aid in enumerate((1, 2)):
             s.animal_at(aid)['crafting'] = dict(job(progress=0), station=station)
-        stale = s.animal_at(119, intent='visit', workshopArrival=now - 4)
+        stale = s.animal_at(119, workshopArrival=now - 4)
+        stale['intent'] = 'visit'
         for offset, aid in enumerate((78, 81, 112)):
             s.animal_at(aid, workshopArrival=now - 3 + offset)
 
