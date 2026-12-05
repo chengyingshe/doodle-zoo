@@ -6,7 +6,16 @@ set -euo pipefail
 
 # 全机部署互斥锁：2026-12-02 两次并行构建压垮 3.6GB 服务器后定，与 homepage 共用同一把锁，部署排队执行
 exec 9>/tmp/maxime-deploy.lock
-flock -w 1800 9
+# 等锁心跳：静默等待会让部署 SSH 连接被中间链路断开（2026-12-04 homepage v1.3.0 实发：
+# 等锁约 15 分钟无输出，连接被断，构建撞断连中止、step 2h14m 后才以 255 失败），每 20 秒输出一行保活
+waited=0
+until flock -n 9; do
+  echo "[deploy] waiting for deploy lock... ${waited}s"
+  sleep 20
+  waited=$((waited + 20))
+  if [ "$waited" -ge 1800 ]; then echo "ERROR: deploy lock wait timeout after 1800s" >&2; exit 1; fi
+done
+echo "[deploy] deploy lock acquired (waited ${waited}s)"
 
 REPO=/home/ubuntu/zoo
 ENV_FILE=/home/ubuntu/zoo/.env
