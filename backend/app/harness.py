@@ -234,7 +234,9 @@ class AnimalHarness:
 
     async def save_snapshot(self, snapshot: dict[str, Any]):
         from .growth import growth_fields
-        for row in await self.pool.fetch("SELECT id,exp FROM animals WHERE birth_status='born'"):
+        exp_ids = [int(k) for k in snapshot if str(k).isdigit()]
+        for row in await self.pool.fetch(
+                "SELECT id,exp FROM animals WHERE birth_status='born' AND id=ANY($1::bigint[])", exp_ids):
             if str(row['id']) in snapshot:
                 snapshot[str(row['id'])].update(growth_fields(row['exp']))
         # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
