@@ -12,6 +12,8 @@ from datetime import date, datetime, timezone, timedelta
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
+from world_harness.rng import RngService
+from app.harness_clock import GAME_EPOCH, game_date, game_time
 from app.behavior_overlay import overlay_plan, shelter_tiles
 from app.weather import weather_for_date, season_for_date
 from app.world_runtime import read_world
@@ -21,8 +23,8 @@ from app.world import (world_map, animal_sector, HABITAT_SECTOR, safe_destinatio
 ROOT = Path(__file__).resolve().parents[1]
 # Load the actual pure functions/methods without requiring the LLM SDK, DB or keys.
 source = ast.parse((ROOT / 'backend/app/harness.py').read_text())
-names = {'GAME_EPOCH', 'GAME_DAY_ZERO', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}
-functions = {'game_time', 'game_date', 'fallback_plan'}
+names = {'PLAN_RNG', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}
+functions = {'fallback_plan'}
 methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event', 'process_encounters'}
 nodes = []
 for node in source.body:

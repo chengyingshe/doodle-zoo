@@ -1,6 +1,9 @@
 """Persistent rule calendar execution. The caller owns the snapshot lock."""
 import json
 import math
+
+from world_harness.rng import RngService
+from world_harness.tick import window_status
 from .world_calendar import events_for_date, LABELS, roll
 from .world import tiles_of_address, spawn_state
 from .species_behavior import species_key
@@ -13,10 +16,12 @@ async def event_memory(conn, aid, event_id, text, importance=3):
         AND metadata->>'calendarEvent'=$4::text)''', aid, importance, text, event_id)
 
 
+_EVENT_RNG = RngService(lambda domain, key: f'{key[0]}:{key[1]}')
+
+
 def visitor_state(payload, eid, minute):
-    import random
     from .world import animal_sector, world_map, is_walkable, start_path, advance_movement
-    rng=random.Random(f'{eid}:{minute//10}')
+    rng=_EVENT_RNG.stream('visitor', (eid, minute//10))
     own=spawn_state(payload,rng)
     sector=animal_sector(payload)
     region=next(r for r in world_map()['regions'] if r['id']==sector)
@@ -54,7 +59,8 @@ async def execute_calendar(harness, day, clock, world, animals, snapshot):
                 payload['cancelled']='rain'
                 await conn.execute("UPDATE world_events_calendar SET status='done',payload=$2::jsonb WHERE id=$1",eid,payload)
                 continue
-            if e['game_date']<day or (e['game_date']==day and minute>=e['end_game_min']):
+            status = window_status(day, minute, e['game_date'], e['start_game_min'], e['end_game_min'])
+            if status == 'ended':
                 await conn.execute("UPDATE world_events_calendar SET status='done' WHERE id=$1",eid)
                 if e['status']=='active' and kind=='turtle_race' and payload.get('entrants'):
                     for entrant in payload['entrants']:
@@ -66,7 +72,7 @@ async def execute_calendar(harness, day, clock, world, animals, snapshot):
                 if e['status']=='active':
                     announcements.append(dict(type='world_event',eventType=kind,phase='end',label=label,gameTime=clock))
                 continue
-            if e['game_date']!=day or minute<e['start_game_min']: continue
+            if status != 'open': continue
             goals=tiles_of_address('town:social'); participants=[]
             if kind=='plaza_party':
                 participants=[aid for aid,a in animals.items() if not (a.get('nocturnal') and snapshot.get(str(aid),{}).get('intent')=='sleep')]

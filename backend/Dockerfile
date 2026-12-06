@@ -1,4 +1,4 @@
-FROM python:3.11-slim
+FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
@@ -11,6 +11,9 @@ ENV PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
     UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 COPY requirements.txt .
 RUN pip install --no-cache-dir uv && uv pip install --system --no-cache -r requirements.txt
+COPY wheels/ ./wheels/
+COPY world_harness-wheel.sha256 .
+RUN sha256sum -c world_harness-wheel.sha256 && uv pip install --system --no-index --no-deps ./wheels/world_harness-0.1.0a1-py3-none-any.whl
 COPY app ./app
 COPY migrations ./migrations
 EXPOSE 8000

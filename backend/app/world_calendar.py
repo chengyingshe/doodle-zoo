@@ -1,6 +1,8 @@
 """Deterministic calendar generation; no IO, wall clock or model calls."""
-from datetime import date, datetime, timedelta
-from hashlib import sha256
+from datetime import date, datetime
+from world_harness.clock import date_at_timestamp
+from world_harness.rng import RngService
+from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH
 from .species_behavior import species_key, SPECIES_LABELS
 
 LABELS = {'plaza_party':'🎉 广场派对', 'morning_chorus':'🎵 清晨合唱',
@@ -9,12 +11,15 @@ LABELS = {'plaza_party':'🎉 广场派对', 'morning_chorus':'🎵 清晨合唱
           'hummingbird_tour':'🌸 蜂鸟开始采蜜啦'}
 
 
+_CALENDAR_RNG = RngService(lambda domain, key: f'{key[0]}:{key[1]}:1110')
+
+
 def roll(day: date, key: str) -> int:
-    return int(sha256(f'{day}:{key}:1110'.encode()).hexdigest()[:8], 16)
+    return _CALENDAR_RNG.roll('calendar', (day, key))
 
 
 def arrival_game_date(created_at: datetime) -> date:
-    return date(2026, 1, 1) + timedelta(days=int((created_at.timestamp()-1767225600)*12//86400))
+    return date_at_timestamp(created_at.timestamp(), GAME_EPOCH, GAME_DAY_ZERO, 12)
 
 
 def events_for_date(day: date, weather: str, animals: list[dict]) -> list[dict]:
