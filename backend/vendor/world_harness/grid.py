@@ -113,7 +113,16 @@ class WorldGrid:
             gx, gy = goal_list[0]
             def h(p): return abs(p[0]-gx)+abs(p[1]-gy)
         else:
-            def h(p): return min(abs(p[0]-g[0])+abs(p[1]-g[1]) for g in goal_list)
+            def h(p):
+                x, y = p
+                gx, gy = goal_list[0]
+                best = abs(x - gx) + abs(y - gy)
+                for gx, gy in other_goals:
+                    distance = abs(x - gx) + abs(y - gy)
+                    if distance < best:
+                        best = distance
+                return best
+            other_goals = goal_list[1:]
         world = self.world_map()
         width, height = world['width'], world['height']
         collision, terrain = world['layers']['collision'], world['layers']['terrain']
