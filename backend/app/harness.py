@@ -23,6 +23,7 @@ from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
 
 from . import interactions, npc
+from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from .core import clamp, llm_json, render_prompt, state_default
 from .weather import weather_for_date, season_for_date
@@ -775,13 +776,14 @@ class AnimalHarness:
             if aid not in born_ids:
                 self.agents.pop(aid, None); self.locks.pop(aid, None)
         directives = await execute_calendar(self, game_date(clock), clock, world, animals, snapshot)
-        ctx.snapshot, ctx.clock, ctx.events = snapshot, clock, batch
+        ctx.snapshot, ctx.clock, ctx.events = kernel_snapshot(snapshot), clock, batch
         ctx.data.update(resources=resources, world=world, plans=plans, animals=animals,
                         friends_by_id=friends_by_id, fed_ids=fed_ids, directives=directives)
 
     async def _decide_tick(self, ctx: TickContext) -> None:
         from . import workshop
-        snapshot, clock, batch = ctx.snapshot, ctx.clock, ctx.events
+        snapshot = zoo_snapshot(ctx.snapshot, self._workshop_snapshot)
+        clock, batch = ctx.clock, ctx.events
         resources, world, plans, animals, friends_by_id, fed_ids, directives = (
             ctx.data[key] for key in ('resources', 'world', 'plans', 'animals',
                                      'friends_by_id', 'fed_ids', 'directives'))
@@ -918,8 +920,11 @@ class AnimalHarness:
             except Exception:
                 print(f"world tick animal {aid} failed:", flush=True)
                 traceback.print_exc()
+        ctx.snapshot = kernel_snapshot(snapshot)
+
     async def _commit_tick(self, ctx: TickContext) -> None:
-        snapshot, clock, batch = ctx.snapshot, ctx.clock, ctx.events
+        snapshot = zoo_snapshot(ctx.snapshot, self._workshop_snapshot)
+        clock, batch = ctx.clock, ctx.events
         animals, resources = ctx.data['animals'], ctx.data['resources']
         await self.process_encounters(snapshot, batch)
         npc_rows = await npc.patrol(self, clock, snapshot, animals)
