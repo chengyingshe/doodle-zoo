@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 from app import workshop as w
-from app import growth
+from app.domain import growth
 
 DAY = {'day': '2040-01-01'}
 
