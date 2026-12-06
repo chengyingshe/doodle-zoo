@@ -2,8 +2,8 @@
 from datetime import date, datetime
 from world_harness.clock import date_at_timestamp
 from world_harness.rng import RngService
-from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH
-from .species_behavior import species_key, SPECIES_LABELS
+from app.harness_clock import GAME_DAY_ZERO, GAME_EPOCH
+from app.species_behavior import species_key, SPECIES_LABELS
 
 LABELS = {'plaza_party':'🎉 广场派对', 'morning_chorus':'🎵 清晨合唱',
           'anniversary':'🎂 入园纪念日', 'wild_visitor':'🌿 野外来客',
