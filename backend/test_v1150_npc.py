@@ -121,6 +121,42 @@ def test_budgets_fallback_and_audit(monkeypatch):
     asyncio.run(run())
 
 
+def test_admin_overview_returns_director_usage(monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    from app.auth import create_token
+    from app.main import app
+
+    path = '/api/v1/admin/overview'
+    monkeypatch.setenv('JWT_SECRET', 'test-only-admin-overview-signing-key')
+
+    async def run():
+        async with database() as (db, pool), db.transaction():
+            await db.execute('''CREATE TABLE users(id bigint PRIMARY KEY, role text, is_active boolean,
+                    created_at timestamptz DEFAULT now());
+                ALTER TABLE animals ADD COLUMN guest_created boolean, ADD COLUMN owner_user_id bigint;
+                INSERT INTO users(id, role, is_active) VALUES (1, 'admin', true), (2, 'user', true);
+                INSERT INTO animals(id, guest_created, owner_user_id) VALUES
+                    (1, true, NULL), (2, true, 2), (3, false, NULL);
+                INSERT INTO npc_ai_audit(started_at, kind, attempted, prompt_tokens, completion_tokens, fallback, reason)
+                VALUES (now(), 'briefing', true, 10, 5, false, 'ok'),
+                       (now(), 'briefing', false, NULL, NULL, true, 'budget');''')
+            monkeypatch.setattr(app.state, 'pool', pool, raising=False)
+            headers = {'Authorization': f"Bearer {create_token({'id': 1, 'role': 'admin'})}"}
+            async with AsyncClient(transport=ASGITransport(app=app), base_url='http://test') as client:
+                response = await client.get(path, headers=headers)
+                assert (await client.get(path)).status_code == 401
+            assert response.status_code == 200, response.text
+            payload = response.json()
+            print(f'GET {path}: status={response.status_code}; body={response.text}')
+            assert payload['director_usage'] == [dict(kind='briefing', calls=1, fallbacks=1,
+                prompt_tokens=10, completion_tokens=5, usage_unknown=0)]
+            assert {key: payload[key] for key in ('users_total', 'animals_total', 'today_new_users',
+                'unclaimed_guest_animals')} == dict(users_total=2, animals_total=3,
+                today_new_users=2, unclaimed_guest_animals=1)
+
+    asyncio.run(run())
+
+
 def test_summary_public_only_and_marker_route():
     async def run():
         @asynccontextmanager
