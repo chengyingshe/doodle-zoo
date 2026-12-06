@@ -15,9 +15,11 @@ from agentscope.formatter import OpenAIMultiAgentFormatter
 from agentscope.model import OpenAIChatModel
 from agentscope.state import AgentState
 
+from world_harness import registry as registry_engine
 from world_harness.events import EventBus
+from world_harness.grid import arrived_routes
 from world_harness.snapshot import RedisSnapshotStore
-from world_harness.tick import TickEngine
+from world_harness.tick import TickContext, TickEngine
 
 from . import interactions, npc
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
@@ -30,6 +32,10 @@ from .legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_fo
 from .world import (HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
                     spawn_state, start_path, tiles_of_address, world_map, safe_destination, is_walkable)
+
+def is_active(status):
+    return status == "born"
+
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
@@ -586,10 +592,7 @@ class AnimalHarness:
             batch = []
             craft_arrivals = []
             arrival_ms = time.time() * 1000
-            for aid in moving_ids:
-                own, animal = snapshot.get(str(aid)), animals.get(aid)
-                if not own or not animal or not advance_movement(own):
-                    continue
+            for aid, own, animal in arrived_routes(snapshot, animals, moving_ids, advance_movement):
                 activity = str(own.get("intent") or "")
                 own["phase"] = "acting"
                 own["action"] = "sleep" if activity == "sleep" else ("eat" if activity == "forage" else "rest")
@@ -654,8 +657,7 @@ class AnimalHarness:
         if self._registry_ready:
             return
         registry = await self.pool.fetch("SELECT id,birth_status FROM animals")
-        self._max_animal_id = max((r["id"] for r in registry), default=0)
-        self._pending_ids = {r["id"] for r in registry if r["birth_status"] != "born"}
+        registry_engine.initialize(self, registry, is_active, "birth_status")
         self._meta = {r["id"]: dict(r) for r in await self.pool.fetch(
             "SELECT id,name,species,species_label,diet,custom_foods,habitat,nocturnal,created_at FROM animals WHERE birth_status='born'")}
         self._exp = {r["id"]: int(r["exp"]) for r in await self.pool.fetch(
@@ -669,37 +671,18 @@ class AnimalHarness:
         # queued ids above it are caught here when they flip to born.
         new_rows = await self.pool.fetch(
             "SELECT id FROM animals WHERE birth_status='born' AND id>$1 ORDER BY id", self._max_animal_id)
-        if new_rows:
-            seen = {r["id"] for r in new_rows}
-            top = max(seen)
-            for gap_id in range(self._max_animal_id + 1, top):
-                if gap_id not in seen:
-                    self._gap_watch[gap_id] = 0
-            self._max_animal_id = top
-            candidates.extend(sorted(seen))
+        registry_engine.track_new(self, candidates, new_rows)
         # Ids allocated but still uncommitted when the mark passed them.
         if self._gap_watch:
             found = {r["id"]: r["birth_status"] for r in await self.pool.fetch(
                 "SELECT id,birth_status FROM animals WHERE id=ANY($1::bigint[])", list(self._gap_watch))}
-            for gap_id in list(self._gap_watch):
-                status = found.get(gap_id)
-                if status is None:
-                    self._gap_watch[gap_id] += 1
-                    if self._gap_watch[gap_id] > 100:
-                        del self._gap_watch[gap_id]
-                else:
-                    del self._gap_watch[gap_id]
-                    if status == "born":
-                        candidates.append(gap_id)
-                    else:
-                        self._pending_ids.add(gap_id)
+            registry_engine.resolve_gaps(self, candidates, found, is_active)
         # Pending births that finished since the previous tick.
         if self._pending_ids:
             flipped = [r["id"] for r in await self.pool.fetch(
                 "SELECT id FROM animals WHERE id=ANY($1::bigint[]) AND birth_status='born'",
                 list(self._pending_ids))]
-            self._pending_ids -= set(flipped)
-            candidates.extend(flipped)
+            registry_engine.resolve_pending(self, candidates, flipped)
         # Deletions are tombstoned under the same world lock as the tick.
         # The tombstone lands only after MinIO cleanup, so also prune ids
         # whose deletion transaction already committed an outbox row: the
@@ -713,14 +696,7 @@ class AnimalHarness:
         if self._deletions_table:
             deleted |= {int(r["animal_id"]) for r in await self.pool.fetch(
                 "SELECT animal_id FROM animal_deletions")}
-        if deleted:
-            for aid in deleted:
-                self._meta.pop(aid, None)
-                self._exp.pop(aid, None)
-                self._pending_ids.discard(aid)
-                self._gap_watch.pop(aid, None)
-            candidates = [c for c in candidates if c not in deleted]
-        fresh = [c for c in dict.fromkeys(candidates) if c not in self.agents]
+        fresh = registry_engine.filter_candidates(self, candidates, deleted)
         if fresh:
             rows = await self.pool.fetch("""SELECT a.id,a.name,p.rendered_prompt,p.traits_base,p.attrs_base,p.backstory,p.voice
               FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=ANY($1::bigint[])""", fresh)
@@ -739,6 +715,10 @@ class AnimalHarness:
         await self._tick_engine.run(self.interval, self._tick_locked)
 
     async def _tick_locked(self):
+        await self._tick_engine.pipeline(
+            TickContext(), (self._prepare_tick, self._decide_tick, self._commit_tick))
+
+    async def _prepare_tick(self, ctx: TickContext) -> None:
         await self._ensure_registry()
         await self._refresh_registry()
         snapshot=await self.get_snapshot(); clock=game_time()
@@ -789,6 +769,16 @@ class AnimalHarness:
             if aid not in born_ids:
                 self.agents.pop(aid, None); self.locks.pop(aid, None)
         directives = await execute_calendar(self, game_date(clock), clock, world, animals, snapshot)
+        ctx.snapshot, ctx.clock, ctx.events = snapshot, clock, batch
+        ctx.data.update(resources=resources, world=world, plans=plans, animals=animals,
+                        friends_by_id=friends_by_id, fed_ids=fed_ids, directives=directives)
+
+    async def _decide_tick(self, ctx: TickContext) -> None:
+        from . import workshop
+        snapshot, clock, batch = ctx.snapshot, ctx.clock, ctx.events
+        resources, world, plans, animals, friends_by_id, fed_ids, directives = (
+            ctx.data[key] for key in ('resources', 'world', 'plans', 'animals',
+                                     'friends_by_id', 'fed_ids', 'directives'))
         for aid in list(self.agents):
             try:
                 own=snapshot.get(str(aid)); animal=animals.get(aid)
@@ -922,6 +912,9 @@ class AnimalHarness:
             except Exception:
                 print(f"world tick animal {aid} failed:", flush=True)
                 traceback.print_exc()
+    async def _commit_tick(self, ctx: TickContext) -> None:
+        snapshot, clock, batch = ctx.snapshot, ctx.clock, ctx.events
+        animals, resources = ctx.data['animals'], ctx.data['resources']
         await self.process_encounters(snapshot, batch)
         npc_rows = await npc.patrol(self, clock, snapshot, animals)
         for own in snapshot.values(): own.pop('_migrationTick', None)
