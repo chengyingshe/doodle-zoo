@@ -13,3 +13,20 @@ def game_time(epoch: float | None, *, game_epoch: float, day_zero: date, phase_f
 
 def game_date(clock: dict[str, str] | None, current_time) -> date:
     return date.fromisoformat((clock or current_time())["day"])
+
+
+
+def season_by_month(day: date, seasons):
+    return seasons[(day.month % 12) // 3]
+
+
+def date_at_timestamp(timestamp, epoch, day_zero, rate):
+    return day_zero + timedelta(days=int((timestamp - epoch) * rate // 86400))
+
+
+def weighted_pick(pick, choices, weights, *, error='weights must sum to 100'):
+    for choice, weight in zip(choices, weights):
+        if pick < weight:
+            return choice
+        pick -= weight
+    raise AssertionError(error)

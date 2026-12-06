@@ -1,8 +1,10 @@
 """Pure game-calendar weather rules. No wall clock, network or LLM calls."""
 from datetime import date
-from hashlib import sha256
+from world_harness.clock import season_by_month, weighted_pick
+from world_harness.rng import RngService
 
 WEATHER_SALT = 1110
+_WEATHER_RNG = RngService(lambda domain, day: f'{day.isoformat()}:{WEATHER_SALT}')
 WEATHERS = ('sunny', 'cloudy', 'rain', 'snow', 'fog')
 WEIGHTS = {
     'spring': (45, 25, 25, 0, 5), 'summer': (55, 20, 20, 0, 5),
@@ -11,20 +13,16 @@ WEIGHTS = {
 
 
 def season_for_date(day: date) -> str:
-    return ('winter', 'spring', 'summer', 'autumn')[(day.month % 12) // 3]
+    return season_by_month(day, ('winter', 'spring', 'summer', 'autumn'))
 
 
 def weather_seed(day: date) -> int:
-    return int(sha256(f'{day.isoformat()}:{WEATHER_SALT}'.encode()).hexdigest()[:8], 16)
+    return _WEATHER_RNG.roll('weather', day)
 
 
 def weather_for_date(day: date) -> str:
     pick = weather_seed(day) % 100
-    for weather, weight in zip(WEATHERS, WEIGHTS[season_for_date(day)]):
-        if pick < weight:
-            return weather
-        pick -= weight
-    raise AssertionError('weather weights must sum to 100')
+    return weighted_pick(pick, WEATHERS, WEIGHTS[season_for_date(day)], error='weather weights must sum to 100')
 
 
 def weather_state(day: date) -> dict:
