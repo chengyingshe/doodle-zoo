@@ -1,7 +1,6 @@
 """Grid routing and arrival mechanics independent of host policies."""
 from __future__ import annotations
 
-from array import array
 import heapq
 import math
 import random
@@ -59,7 +58,7 @@ class WorldGrid:
         self.reset_on_migration = reset_on_migration
         self._route_map = None
         self._cached_route = lru_cache(maxsize=4096)(self._cached_route)
-        self._heuristic_cells = lru_cache(maxsize=32)(self._heuristic_cells)
+        self._components = lru_cache(maxsize=2)(self._components)
 
     def safe_destination(self, tile: Iterable[float]) -> bool:
         x, y = tile
@@ -102,52 +101,53 @@ class WorldGrid:
         world = self.world_map()
         if world is not self._route_map:
             self._cached_route.cache_clear()
-            self._heuristic_cells.cache_clear()
+            self._components.cache_clear()
             self._route_map = world
         route = self._cached_route(origin, frozenset(goals), self.water_allowed(animal))
         return [list(tile) for tile in route]
 
 
-    @staticmethod
-    def _heuristic_cells(goals, width, height):
-        """Exact 2-D L1 transform, ignoring obstacles as A* requires."""
-        cells = array('I', [width + height]) * (width * height)
-        for x, y in goals:
-            cells[y * width + x] = 0
-        # Separable forward/back passes give exactly min(|x-gx| + |y-gy|).
-        for y in range(height):
-            a = y * width
-            b = a + width
-            for i in range(a + 1, b):
-                d = cells[i - 1] + 1
-                if d < cells[i]: cells[i] = d
-            for i in range(b - 2, a - 1, -1):
-                d = cells[i + 1] + 1
-                if d < cells[i]: cells[i] = d
-        for i in range(width, len(cells)):
-            d = cells[i - width] + 1
-            if d < cells[i]: cells[i] = d
-        for i in range(len(cells) - width - 1, -1, -1):
-            d = cells[i + width] + 1
-            if d < cells[i]: cells[i] = d
-        return cells
+    def _components(self, water_allowed):
+        """Label four-direction walkable components for one terrain policy."""
+        world = self.world_map()
+        width, height = world['width'], world['height']
+        collision, terrain = world['layers']['collision'], world['layers']['terrain']
+        labels = [0] * (width * height)
+        walkable = [not collision[y][x] and (water_allowed or terrain[y][x] != 'water')
+                    for y in range(height) for x in range(width)]
+        component = 0
+        for start, allowed in enumerate(walkable):
+            if not allowed or labels[start]:
+                continue
+            component += 1
+            labels[start] = component
+            pending = [start]
+            while pending:
+                i = pending.pop()
+                x, y = i % width, i // width
+                for j in (i - 1 if x else i, i + 1 if x + 1 < width else i,
+                          i - width if y else i, i + width if y + 1 < height else i):
+                    if walkable[j] and not labels[j]:
+                        labels[j] = component
+                        pending.append(j)
+        return labels
 
     def _cached_route(self, origin, goals, water_allowed):
         # Goal iteration only feeds min(Manhattan distance); heap ties are
         # still resolved by the original (f, cost, (x, y)) tuple.
         world = self.world_map()
         width, height = world['width'], world['height']
+        if 0 < width * height <= 65536:
+            labels = self._components(water_allowed)
+            component = labels[origin[1] * width + origin[0]]
+            if component and not any(labels[y * width + x] == component for x, y in goals):
+                return ()
         goal_list = tuple(goals)
         if len(goal_list) == 1:
             gx, gy = goal_list[0]
             def h(p): return abs(p[0]-gx)+abs(p[1]-gy)
-        elif width * height <= 65536 and width + height < 65536:
-            cells = self._heuristic_cells(goals, width, height)
-            def h(p): return cells[p[1] * width + p[0]]
         else:
-            def h(p):
-                x, y = p
-                return min(abs(x - gx) + abs(y - gy) for gx, gy in goal_list)
+            def h(p): return min(abs(p[0]-g[0])+abs(p[1]-g[1]) for g in goal_list)
         collision, terrain = world['layers']['collision'], world['layers']['terrain']
         queue=[(h(origin),0,origin)]; came={}; costs={origin:0}; reached=None
         while queue:
