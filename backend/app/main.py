@@ -16,6 +16,8 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
+from world_harness.host import schedule_movement, start_decisions
+
 from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
@@ -59,12 +61,12 @@ async def lifespan(app: FastAPI):
     app.state.legacy_admit_handler = legacy_admit
     app.state.legacy_frames_handler = legacy_frames
     await app.state.harness.restore()
-    task = asyncio.create_task(app.state.harness.loop())
+    task = start_decisions(app.state.harness.loop)
     scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
     scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
     scheduler.add_job(app.state.harness.run_daily_cognition, "cron", hour=5, minute=0, id="daily-animal-cognition", max_instances=1, coalesce=True)
     scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
-    scheduler.add_job(app.state.harness.advance_paths, "interval", seconds=20, id="world-movement-advance", max_instances=1, coalesce=True)
+    schedule_movement(scheduler, app.state.harness.advance_paths, seconds=20, job_id="world-movement-advance")
     scheduler.add_job(retry_animal_deletions, "interval", seconds=30, args=[app], id="animal-deletion-cleanup", max_instances=1)
     from .director import run_jobs
     scheduler.add_job(run_jobs, "interval", seconds=15, args=[app.state.harness], id="npc-director", max_instances=1, coalesce=True)
