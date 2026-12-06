@@ -51,7 +51,7 @@ class WorldGrid:
     def __init__(self, world_map, sector_of, water_allowed, *, address_aliases,
                  default_sector, reset_on_migration=()):
         self.world_map = world_map
-        self.animal_sector = sector_of
+        self.sector_of = sector_of
         self.water_allowed = water_allowed
         self.address_aliases = address_aliases
         self.default_sector = default_sector
@@ -67,11 +67,11 @@ class WorldGrid:
         return 2 <= x < world["width"] - 2 and 2 <= y < world["height"] - 2
 
 
-    def is_walkable(self, x: int, y: int, animal: dict[str, Any] | None = None) -> bool:
+    def is_walkable(self, x: int, y: int, agent: dict[str, Any] | None = None) -> bool:
         world = self.world_map()
         if not (0 <= x < world["width"] and 0 <= y < world["height"]): return False
         if world["layers"]["collision"][y][x]: return False
-        return world["layers"]["terrain"][y][x] != "water" or self.water_allowed(animal)
+        return world["layers"]["terrain"][y][x] != "water" or self.water_allowed(agent)
 
     def tiles_of_address(self, address: str) -> list[list[int]]:
         address = self.address_aliases.get(address, address)
@@ -80,23 +80,23 @@ class WorldGrid:
     def interact_tiles(self, object_id: str) -> list[list[int]]:
         return self.world_map()["objects"].get(object_id, {}).get("interactTiles", [])
 
-    def nearest_walkable(self, tile: Iterable[float], animal: dict[str, Any] | None = None) -> tuple[int,int] | None:
+    def nearest_walkable(self, tile: Iterable[float], agent: dict[str, Any] | None = None) -> tuple[int,int] | None:
         x,y=(int(round(float(v))) for v in tile)
-        if self.is_walkable(x,y,animal): return x,y
+        if self.is_walkable(x,y,agent): return x,y
         for radius in range(1, 121):
             for dx in range(-radius, radius+1):
                 for p in ((x+dx,y-radius),(x+dx,y+radius)):
-                    if self.is_walkable(*p,animal): return p
+                    if self.is_walkable(*p,agent): return p
             for dy in range(-radius+1,radius):
                 for p in ((x-radius,y+dy),(x+radius,y+dy)):
-                    if self.is_walkable(*p,animal): return p
+                    if self.is_walkable(*p,agent): return p
         return None
 
-    def find_path(self, start: Iterable[float], goal_tiles: Iterable[Iterable[int]], animal: dict[str, Any] | None = None) -> list[list[int]]:
+    def find_path(self, start: Iterable[float], goal_tiles: Iterable[Iterable[int]], agent: dict[str, Any] | None = None) -> list[list[int]]:
         """Return four-direction A* route excluding start and including reached goal."""
-        origin = self.nearest_walkable(start, animal)
+        origin = self.nearest_walkable(start, agent)
         goals = {tuple(map(int,g)) for g in goal_tiles if len(g) >= 2}
-        goals = {g for g in goals if self.safe_destination(g) and self.is_walkable(*g,animal)}
+        goals = {g for g in goals if self.safe_destination(g) and self.is_walkable(*g,agent)}
         if origin is None or not goals: return []
         if origin in goals: return []
         world = self.world_map()
@@ -105,7 +105,7 @@ class WorldGrid:
             self._components.cache_clear()
             self._neighbors.cache_clear()
             self._route_map = world
-        route = self._cached_route(origin, frozenset(goals), self.water_allowed(animal))
+        route = self._cached_route(origin, frozenset(goals), self.water_allowed(agent))
         return [list(tile) for tile in route]
 
 
@@ -228,27 +228,27 @@ class WorldGrid:
         while reached != origin: result.append(reached); reached=came[reached]
         result.reverse(); return tuple(result)
 
-    def random_tile_in_arena(self, sector: str, arena: str, animal: dict[str, Any] | None = None, rng: random.Random | None = None) -> list[int] | None:
-        choices=[t for t in self.tiles_of_address(f"{sector}:{arena}") if self.safe_destination(t) and self.is_walkable(t[0],t[1],animal)]
+    def random_tile_in_arena(self, sector: str, arena: str, agent: dict[str, Any] | None = None, rng: random.Random | None = None) -> list[int] | None:
+        choices=[t for t in self.tiles_of_address(f"{sector}:{arena}") if self.safe_destination(t) and self.is_walkable(t[0],t[1],agent)]
         return list((rng or random).choice(choices)) if choices else None
 
-    def start_path(self, state: dict[str, Any], goals: Iterable[Iterable[int]], animal: dict[str, Any], now_ms: float | None = None) -> list[list[int]]:
+    def start_path(self, state: dict[str, Any], goals: Iterable[Iterable[int]], agent: dict[str, Any], now_ms: float | None = None) -> list[list[int]]:
         advance_movement(state,now_ms)
         start=state.get("pos") or state.get("tile") or [0,0]
-        anchor=self.nearest_walkable(start,animal)
-        route=self.find_path(anchor or start,goals,animal)
+        anchor=self.nearest_walkable(start,agent)
+        route=self.find_path(anchor or start,goals,agent)
         state["tile"]=list(anchor or start); state["pos"]=[float(v) for v in state["tile"]]; state["path"]=route
         state["pathStartedAt"]=now_ms if now_ms is not None else time.time()*1000; state.setdefault("speed",2.5)
         if route: state["facing"]="right" if route[0][0]>=state["tile"][0] else "left"
         return route
 
-    def spawn_state(self, animal: dict[str, Any], rng: random.Random | None = None) -> dict[str, Any]:
-        sector=self.animal_sector(animal) or self.default_sector
-        tile=self.random_tile_in_arena(sector,"rest",animal,rng) or list(self.nearest_walkable([2,2], animal) or [2,2])
+    def spawn_state(self, agent: dict[str, Any], rng: random.Random | None = None) -> dict[str, Any]:
+        sector=self.sector_of(agent) or self.default_sector
+        tile=self.random_tile_in_arena(sector,"rest",agent,rng) or list(self.nearest_walkable([2,2], agent) or [2,2])
         return {"worldVersion": self.world_map()["version"], "tile":tile,"path":[],"pathStartedAt":int(time.time()*1000),"speed":2.5,"facing":"right","pos":[float(tile[0]),float(tile[1])]}
 
 
-    def snapshot_needs_migration(self, state: dict[str, Any], animal: dict[str, Any]) -> bool:
+    def snapshot_needs_migration(self, state: dict[str, Any], agent: dict[str, Any]) -> bool:
         """A map-version change respawns movement only; agent state remains intact."""
         if state.get("worldVersion") != self.world_map()["version"]:
             return True
@@ -259,11 +259,11 @@ class WorldGrid:
             return True
 
 
-    def migrate_snapshot_state(self, state: dict[str, Any], animal: dict[str, Any], rng: random.Random | None = None) -> bool:
-        if not self.snapshot_needs_migration(state, animal):
+    def migrate_snapshot_state(self, state: dict[str, Any], agent: dict[str, Any], rng: random.Random | None = None) -> bool:
+        if not self.snapshot_needs_migration(state, agent):
             return False
         preserved = state.get("state")
-        movement = self.spawn_state(animal, rng)
+        movement = self.spawn_state(agent, rng)
         state.update(movement)
         if preserved is not None:
             state["state"] = preserved

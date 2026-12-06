@@ -17,7 +17,7 @@ class RedisSnapshotStore:
 
     async def save(self, snapshot: dict[str, Any]):
         # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
-        # a deleted animal by saving an older copy of the snapshot.
+        # a deleted agent by saving an older copy of the snapshot.
         await self.redis.eval("""
           local snap = cjson.decode(ARGV[1])
           for _, aid in ipairs(redis.call('SMEMBERS', KEYS[2])) do

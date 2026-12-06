@@ -2,7 +2,7 @@
 
 
 def initialize(state, rows, is_active, status_key):
-    state._max_animal_id = max((r["id"] for r in rows), default=0)
+    state._max_agent_id = max((r["id"] for r in rows), default=0)
     state._pending_ids = {r["id"] for r in rows if not is_active(r[status_key])}
 
 
@@ -10,10 +10,10 @@ def track_new(state, candidates, rows):
     if rows:
         seen = {r["id"] for r in rows}
         top = max(seen)
-        for gap_id in range(state._max_animal_id + 1, top):
+        for gap_id in range(state._max_agent_id + 1, top):
             if gap_id not in seen:
                 state._gap_watch[gap_id] = 0
-        state._max_animal_id = top
+        state._max_agent_id = top
         candidates.extend(sorted(seen))
 
 

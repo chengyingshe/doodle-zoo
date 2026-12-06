@@ -138,7 +138,7 @@ class AnimalHarness:
         # snapshot merge can trust max(entry, cache) instead of rescanning.
         self._exp: dict[int, int] = {}
         self._pending_ids: set[int] = set()
-        self._max_animal_id = 0
+        self._max_agent_id = 0
         self._gap_watch: dict[int, int] = {}
         self._registry_ready = False
         self.stop = asyncio.Event()
@@ -677,7 +677,7 @@ class AnimalHarness:
         # index. Still-queued ids below the top become gap-watch entries;
         # queued ids above it are caught here when they flip to born.
         new_rows = await self.pool.fetch(
-            "SELECT id FROM animals WHERE birth_status='born' AND id>$1 ORDER BY id", self._max_animal_id)
+            "SELECT id FROM animals WHERE birth_status='born' AND id>$1 ORDER BY id", self._max_agent_id)
         registry_engine.track_new(self, candidates, new_rows)
         # Ids allocated but still uncommitted when the mark passed them.
         if self._gap_watch:
