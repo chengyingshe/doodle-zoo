@@ -132,17 +132,6 @@ async def public_visit_stats():
     return await _public_visit_stats()
 
 
-@app.get("/api/v1/admin/overview")
-async def admin_overview(admin=Depends(get_current_admin)):
-    row = await app.state.pool.fetchrow("""SELECT
-      (SELECT count(*) FROM users) users_total,
-      (SELECT count(*) FROM animals) animals_total,
-      (SELECT count(*) FROM users WHERE created_at>=current_date) today_new_users,
-      (SELECT count(*) FROM animals WHERE guest_created=true AND owner_user_id IS NULL) unclaimed_guest_animals""")
-    from .director import usage_today
-    return {**dict(row), "director_usage": await usage_today(app.state.pool)}
-
-
 @app.get("/api/species")
 async def species_catalog():
     rows = await app.state.pool.fetch("""SELECT id,label,usage_count FROM custom_species

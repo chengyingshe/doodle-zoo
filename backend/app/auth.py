@@ -392,8 +392,11 @@ async def unlink(provider: str, request: Request, user: Annotated[dict, Depends(
 
 @router.get("/admin/overview")
 async def admin_overview(request: Request, _admin: Annotated[dict, Depends(get_current_admin)]):
-    row=await request.app.state.pool.fetchrow("SELECT (SELECT count(*) FROM users) users_total,(SELECT count(*) FROM animals) animals_total,(SELECT count(*) FROM users WHERE created_at>=date_trunc('day',now())) today_new_users,(SELECT count(*) FROM animals WHERE guest_created AND owner_user_id IS NULL) unclaimed_guest_animals")
-    return dict(row)
+    from .director import usage_today
+
+    pool = request.app.state.pool
+    row = await pool.fetchrow("SELECT (SELECT count(*) FROM users) users_total,(SELECT count(*) FROM animals) animals_total,(SELECT count(*) FROM users WHERE created_at>=date_trunc('day',now())) today_new_users,(SELECT count(*) FROM animals WHERE guest_created AND owner_user_id IS NULL) unclaimed_guest_animals")
+    return {**dict(row), "director_usage": await usage_today(pool)}
 
 
 @router.get("/admin/users")
