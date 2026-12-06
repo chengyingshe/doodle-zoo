@@ -25,7 +25,8 @@ except ImportError:
 
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
-from app import lifecycle, birth_pipeline, main
+from app import birth_pipeline, main
+from app.domain import lifecycle
 from app.auth import get_current_user_optional
 
 

@@ -25,7 +25,7 @@ from .harness import AnimalHarness
 from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
 from .tasks import birth_pipeline
-from .lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal, retry_animal_deletions
+from .domain.lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal, retry_animal_deletions
 from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
                    get_current_user_optional, router as auth_router, seed_admin)
 

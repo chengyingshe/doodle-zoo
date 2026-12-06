@@ -15,7 +15,7 @@ import asyncpg
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
 
 from .auth import get_current_user_optional, user_public
-from .lifecycle import release_guest_animal
+from .domain.lifecycle import release_guest_animal
 
 router = APIRouter(prefix="/api", tags=["legacy"])
 

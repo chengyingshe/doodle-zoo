@@ -9,8 +9,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from .core import POSES, minio_client
-from .thumbnails import remove_derivatives
+from app.core import POSES, minio_client
+from app.thumbnails import remove_derivatives
 
 log = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ async def delete_animal(app: Any, animal_id: int, *, release=False, user=None,
         await conn.execute("DELETE FROM world_events WHERE actor_id=$1 OR target_id=$1", animal_id)
         for table in ("daily_plans", "agent_states", "attr_snapshots", "birth_jobs", "personas"):
             await conn.execute(f"DELETE FROM {table} WHERE animal_id=$1", animal_id)
-        from . import workshop
+        from app import workshop
         snapshot = await app.state.harness.get_snapshot()
         own = snapshot.get(str(animal_id), {})
         await workshop.reconcile(conn, {str(animal_id): own})
