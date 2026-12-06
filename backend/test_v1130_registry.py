@@ -201,7 +201,7 @@ def test_announce_inversion_never_regresses_exp():
     the stale announce must not regress cache, snapshot fields, or re-fire
     the level-up bubble."""
     async def run():
-        from app import progression
+        from app.domain import progression
         from app.domain.growth import growth_fields
 
         class FakeHarness:

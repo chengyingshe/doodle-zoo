@@ -270,7 +270,7 @@ class AnimalHarness:
         row = await self.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING *", actor_id, action, target_id, speech, delta or {})
         event = dict(row); event["ts"] = event["ts"].isoformat()
         await self.publish(event)
-        from .progression import award
+        from .domain.progression import award
         if action == 'self_forage' and (delta or {}).get('found'):
             await award(self, actor_id, 'forage', game_date())
         elif action == 'encounter_play':
@@ -294,7 +294,7 @@ class AnimalHarness:
             if not inserted: return
             from .event_runtime import event_memory
             await event_memory(conn,aid,inserted,'学着伙伴说了两句俏皮话')
-        from .progression import award
+        from .domain.progression import award
         await award(self, aid, 'event', day)
         await self.publish({'type':'parrot_echo','actor_id':aid,'speech':'你好呀！你好呀！','bubbles':['你好呀！你好呀！','今天也要开心哦！']})
 
@@ -848,7 +848,7 @@ class AnimalHarness:
                     own['updated_at'] = datetime.now(timezone.utc).isoformat()
                     from .schedule_progress import mark_completed
                     if mark_completed(own, clock, plans.get(aid, [])):
-                        from .progression import award
+                        from .domain.progression import award
                         await award(self, aid, 'schedule', game_date(clock), own)
                     continue
                 state = own['state']  # Production commits replace the copied own/state.
@@ -907,7 +907,7 @@ class AnimalHarness:
                             own.update(signatureAction=song.id, phaseLabel=song.label, actionAnim='note')
                 else:
                     await signature_tick(self.pool, aid, animal, own, contexts, clock['day'])
-                from .progression import award
+                from .domain.progression import award
                 from .schedule_progress import mark_completed
                 if own.get('signatureAction'):
                     await award(self, aid, 'signature', game_date(clock), own)

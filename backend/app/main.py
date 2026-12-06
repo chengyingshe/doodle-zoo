@@ -619,13 +619,13 @@ async def enqueue(body:EventIn, request:Request, user=Depends(get_current_user_o
             raise HTTPException(404, '找不到这只动物')
         progress = await record_visitor_action(conn, user, body.deviceId, action, body.animalId)
         if action in {'pet', 'soothe'}:
-            from .progression import interaction
+            from .domain.progression import interaction
             from .harness import game_date
             progress.update(await interaction(conn, user, body.deviceId, body.animalId, action, game_date()))
         delta={"queued":True,"deviceId":body.deviceId,"nickname":visitor_name(user,dict(animal))}
         row=await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES(NULL,$1,$2,$3,$4::jsonb) RETURNING *","visitor_"+action,body.animalId,delta["nickname"],delta)
     event=dict(row); event["ts"]=event["ts"].isoformat(); await app.state.harness.publish(event)
-    from .progression import announce, note_visitor
+    from .domain.progression import announce, note_visitor
     await announce(app.state.harness, body.animalId, progress.get('growth'))
     await note_visitor(app.state.harness, user, body.deviceId, body.animalId, delta['nickname'])
     await settle_environment(body.animalId, "pet" if action == "soothe" else action, event["id"])

@@ -392,7 +392,7 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
         progression = None
         affinity_action = ('feed_' + feed_effect) if action == 'feed' and feed_effect in {'main', 'supplement'} else 'soothe' if action == 'soothe' else None
         if dev and affinity_action:
-            from .progression import interaction
+            from .domain.progression import interaction
             progression = await interaction(conn, user, device_id, int(animal_id), affinity_action, task_day())
         if dev and points:
             await _add_board(conn, nickname, points)
@@ -404,7 +404,7 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
         inventory = (await conn.fetchval("SELECT inventory FROM users WHERE id=$1", user["id"])) if user else ((await conn.fetchval("SELECT inventory FROM devices WHERE device_id=$1", device_id)) if device_id else None)
     payload = dict(event); payload["ts"] = payload["ts"].isoformat()
     await request.app.state.harness.publish(payload)
-    from .progression import announce, note_visitor
+    from .domain.progression import announce, note_visitor
     if progression:
         await announce(request.app.state.harness, int(animal_id), progression['growth'])
     await note_visitor(request.app.state.harness, user, device_id, int(animal_id), nickname)
@@ -458,7 +458,7 @@ async def rate_animal(request: Request, body: dict[str, Any] = Body(...), user=D
         avg = round(sum(values) / len(values), 1)
         await conn.execute("UPDATE animals SET ratings=$2,rating_count=$3,rating_avg=$4 WHERE id=$1", animal_id, ratings, len(values), avg)
         dev = await _user_state(conn, user["id"], lock=True) if user else await _device(conn, device_id, lock=True)
-        from .progression import interaction
+        from .domain.progression import interaction
         progression = await interaction(conn, user, device_id, animal_id, 'rate', task_day())
         tasks = dict(dev["tasks"] or {}); tasks["rate"] = tasks.get("rate", 0) + 1
         if user:
