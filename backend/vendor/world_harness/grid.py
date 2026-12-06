@@ -110,7 +110,27 @@ class WorldGrid:
 
     @staticmethod
     def _heuristic_cells(goals, width, height):
-        return array('I', [0]) * (width * height)
+        """Exact 2-D L1 transform, ignoring obstacles as A* requires."""
+        cells = array('I', [width + height]) * (width * height)
+        for x, y in goals:
+            cells[y * width + x] = 0
+        # Separable forward/back passes give exactly min(|x-gx| + |y-gy|).
+        for y in range(height):
+            a = y * width
+            b = a + width
+            for i in range(a + 1, b):
+                d = cells[i - 1] + 1
+                if d < cells[i]: cells[i] = d
+            for i in range(b - 2, a - 1, -1):
+                d = cells[i + 1] + 1
+                if d < cells[i]: cells[i] = d
+        for i in range(width, len(cells)):
+            d = cells[i - width] + 1
+            if d < cells[i]: cells[i] = d
+        for i in range(len(cells) - width - 1, -1, -1):
+            d = cells[i + width] + 1
+            if d < cells[i]: cells[i] = d
+        return cells
 
     def _cached_route(self, origin, goals, water_allowed):
         # Goal iteration only feeds min(Manhattan distance); heap ties are
@@ -123,19 +143,7 @@ class WorldGrid:
             def h(p): return abs(p[0]-gx)+abs(p[1]-gy)
         elif width * height <= 65536 and width + height < 65536:
             cells = self._heuristic_cells(goals, width, height)
-            def h(p):
-                x, y = p
-                index = y * width + x
-                value = cells[index]
-                if value:
-                    return value - 1
-                best = width + height
-                for gx, gy in goal_list:
-                    distance = abs(x - gx) + abs(y - gy)
-                    if distance < best:
-                        best = distance
-                cells[index] = best + 1
-                return best
+            def h(p): return cells[p[1] * width + p[0]]
         else:
             def h(p):
                 x, y = p
