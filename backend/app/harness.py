@@ -5,7 +5,7 @@ import os
 import random
 import traceback
 import time
-from datetime import date, datetime, timezone, timedelta
+from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -16,6 +16,7 @@ from agentscope.model import OpenAIChatModel
 from agentscope.state import AgentState
 
 from . import interactions, npc
+from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from .core import clamp, llm_json, render_prompt, state_default
 from .weather import weather_for_date, season_for_date
 from .behavior_overlay import overlay_plan, default_activity, shelter_tiles
@@ -41,26 +42,6 @@ SCENIC_VISIT_ARENAS = [
 
 def local_now() -> datetime:
     return datetime.now(SHANGHAI)
-
-
-# Stable UTC anchor: 2026-01-01 00:00 UTC is game day 2026-01-01 00:00.
-# Epoch-derived (12x), never advanced by ticks, restarts or browser clocks.
-GAME_EPOCH = 1767225600
-GAME_DAY_ZERO = date(2026, 1, 1)
-
-
-def game_time(epoch: float | None = None) -> dict[str, str]:
-    minutes = int(((time.time() if epoch is None else epoch) - GAME_EPOCH) * 12 // 60)
-    days, minute = divmod(minutes, 1440)
-    hour = minute // 60
-    phase = ("夜晚" if hour < 6 or hour >= 22 else "清晨" if hour < 9 else
-             "上午" if hour < 12 else "中午" if hour < 14 else "下午" if hour < 18 else "傍晚")
-    return {"day": (GAME_DAY_ZERO + timedelta(days=days)).isoformat(),
-            "hhmm": f"{hour:02d}:{minute % 60:02d}", "phase": phase}
-
-
-def game_date(clock: dict[str, str] | None = None) -> date:
-    return date.fromisoformat((clock or game_time())["day"])
 
 
 def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None = None,
