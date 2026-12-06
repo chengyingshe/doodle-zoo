@@ -575,7 +575,7 @@ async def merge_device_progress(conn, user_id: int, device_id: str) -> None:
     # login must not restore food already spent on the account.
     account = await _user_state(conn, user_id, lock=True)
     device = await _device(conn, device_id, lock=True)
-    from .affinity import merge_device_affinity
+    from .domain.affinity import merge_device_affinity
     await merge_device_affinity(conn, user_id, device_id)
     merged = merge_progress(account, device, task_day())
     keys = list(merged)

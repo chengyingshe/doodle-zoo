@@ -60,7 +60,7 @@ async def get_inventory(request: Request, animal_id: int, deviceId: str | None =
 
 @router.post('/{animal_id}/help-gather')
 async def help_gather(request: Request, animal_id: int, body: dict = Body(default={}), user=Depends(get_current_user_optional)):
-    from .affinity import award_affinity
+    from .domain.affinity import award_affinity
     from .harness import game_date, game_time
     key = identity(user, body.get('deviceId'))
     harness = request.app.state.harness

@@ -89,7 +89,7 @@ def test_actual_craft_completion_and_pause(monkeypatch):
 
 
 def test_help_affinity_uses_existing_cap():
-    from app.affinity import affinity_gain
+    from app.domain.affinity import affinity_gain
     assert affinity_gain('help_gather', 1, 0) == 1
     assert affinity_gain('help_gather', 3, 5) == 1
     assert affinity_gain('help_gather', 10, 6) == 0

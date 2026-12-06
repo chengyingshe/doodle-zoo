@@ -575,7 +575,7 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
     snap=await app.state.harness.get_snapshot()
     current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
     from app.domain.growth import growth_fields, growth_history
-    from .affinity import visitor_key, read_affinity, affinity_fields
+    from .domain.affinity import visitor_key, read_affinity, affinity_fields
     from .harness import game_date
     pub['growth'] = growth_fields(rating_row['exp'])
     async with app.state.pool.acquire() as conn:

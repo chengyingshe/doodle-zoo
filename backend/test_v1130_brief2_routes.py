@@ -94,7 +94,7 @@ def test_help_quota_full_bag_natural_days_commit_order(monkeypatch):
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(harness=h,
         pool=SimpleNamespace(acquire=acquire), redis=SimpleNamespace(lock=lambda *a, **k: lock))))
     affinity = AsyncMock(return_value={'awarded': 1})
-    monkeypatch.setattr('app.affinity.award_affinity', affinity)
+    monkeypatch.setattr('app.domain.affinity.award_affinity', affinity)
     monkeypatch.setattr(workshop, 'mirror', AsyncMock())
     monkeypatch.setattr(workshop, 'reconcile', AsyncMock())
     monkeypatch.setattr(routes, 'business_date', lambda: day)

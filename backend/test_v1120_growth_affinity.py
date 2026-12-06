@@ -11,7 +11,7 @@ import uuid
 
 import pytest
 from app.domain.growth import RULES, growth_fields, award_exp, prune_exp_events
-from app.affinity import (affinity_fields, affinity_gain, next_streak, visitor_key,
+from app.domain.affinity import (affinity_fields, affinity_gain, next_streak, visitor_key,
                           award_affinity, merge_device_affinity, read_affinity)
 
 DAY = date(2037, 1, 10)
@@ -59,7 +59,7 @@ def test_identity():
 
 
 def test_guest_identity_never_resolves_to_account():
-    from app.affinity import _identity
+    from app.domain.affinity import _identity
     class Connection:
         async def execute(self, sql, key):
             assert 'pg_advisory_xact_lock' in sql

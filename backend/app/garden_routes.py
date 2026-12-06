@@ -17,7 +17,7 @@ def identity(user, device):
 
 @router.get('/affinity')
 async def affinities(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
-    from .affinity import affinity_fields
+    from .domain.affinity import affinity_fields
     from .harness import game_date
     from .visitor_presence import heartbeat
     key = identity(user, deviceId)
