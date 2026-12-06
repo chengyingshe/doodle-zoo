@@ -12,7 +12,7 @@ from .interactions import persist, publish_rows
 from .npc import note
 from .planting import CROPS
 from app.domain.weather import weather_state
-from .world_calendar import arrival_game_date
+from app.domain.calendar import arrival_game_date
 from .workshop import ITEMS
 
 log = logging.getLogger(__name__)
@@ -38,7 +38,7 @@ async def summary(pool, snapshot, day, hhmm, world):
         events = await conn.fetch('SELECT event_type,start_game_min,status FROM world_events_calendar WHERE game_date=$1 ORDER BY start_game_min LIMIT 20', day)
         crafts = await conn.fetch('SELECT recipe_key,count(*) AS count FROM craft_log WHERE finished_at>=now()-interval \'2 hours\' GROUP BY recipe_key ORDER BY count DESC,recipe_key LIMIT 10')
         crops = await conn.fetch("SELECT state,crop,count(*) AS count FROM garden_plots WHERE state<>'empty' GROUP BY state,crop ORDER BY state,crop")
-    from .world_calendar import LABELS
+    from app.domain.calendar import LABELS
     return {
         'day': day.isoformat(), 'time': hhmm, 'weather': WEATHER.get(world.get('weather'), '未知'),
         'season': SEASONS.get(world.get('season'), '未知'),

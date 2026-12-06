@@ -4,7 +4,7 @@ import math
 
 from world_harness.rng import RngService
 from world_harness.tick import window_status
-from .world_calendar import events_for_date, LABELS, roll
+from app.domain.calendar import events_for_date, LABELS, roll
 from .world import tiles_of_address, spawn_state
 from .species_behavior import species_key
 

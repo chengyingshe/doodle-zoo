@@ -280,7 +280,7 @@ class AnimalHarness:
 
     async def parrot_echo(self, aid, source_event):
         from .species_behavior import species_key
-        from .world_calendar import roll
+        from app.domain.calendar import roll
         if not aid: return
         animal = await self.pool.fetchrow('SELECT species,species_label FROM animals WHERE id=$1', aid)
         day = game_date()
