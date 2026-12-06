@@ -21,7 +21,7 @@ def game_time():
     return {'day':(date(2026,1,1)+timedelta(days=days)).isoformat(),'hhmm':f'{minute//60:02d}:{minute%60:02d}'}
 from .interactions import DETAILS, PARTICIPANTS, public_event
 from .npc import ROLE_IDS
-from .weather import weather_state
+from app.domain.weather import weather_state
 
 router = APIRouter(prefix='/api')
 

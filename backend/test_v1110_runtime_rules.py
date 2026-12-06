@@ -3,7 +3,7 @@ import pytest
 from datetime import date,timedelta
 from app.world import world_map,tiles_of_address,animal_sector,spawn_state
 from app.behavior_overlay import overlay_plan,shelter_tiles
-from app.weather import weather_for_date
+from app.domain.weather import weather_for_date
 from test_uxfix_world_clock import fallback_plan,HarnessRules
 
 @pytest.mark.parametrize('address',['meadow:social','orchard:activity','mushroom-forest:social','town:social','snow:activity'])

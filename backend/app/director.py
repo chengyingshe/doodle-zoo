@@ -11,7 +11,7 @@ import httpx
 from .interactions import persist, publish_rows
 from .npc import note
 from .planting import CROPS
-from .weather import weather_state
+from app.domain.weather import weather_state
 from .world_calendar import arrival_game_date
 from .workshop import ITEMS
 

@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from app.weather import WEATHERS, WEIGHTS, season_for_date, weather_for_date, weather_state
+from app.domain.weather import WEATHERS, WEIGHTS, season_for_date, weather_for_date, weather_state
 from app.species_behavior import SIGNATURE_POOLS, behavior_fields, eligible_actions
 
 

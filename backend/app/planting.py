@@ -12,7 +12,7 @@ import math
 from datetime import date, timedelta
 from typing import Callable
 
-from .weather import weather_for_date
+from app.domain.weather import weather_for_date
 from .world import is_walkable, world_map
 
 CROPS = {

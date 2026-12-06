@@ -3,7 +3,7 @@ import random
 
 from world_harness.snapshot import read_state, sync_state
 from world_harness.tick import serialized_update
-from .weather import weather_state
+from app.domain.weather import weather_state
 from .species_behavior import eligible_actions
 
 

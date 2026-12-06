@@ -26,7 +26,7 @@ from . import interactions, npc
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from .core import clamp, llm_json, render_prompt, state_default
-from .weather import weather_for_date, season_for_date
+from app.domain.weather import weather_for_date, season_for_date
 from .behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .world_runtime import sync_weather, read_world, signature_tick
 from .event_runtime import execute_calendar
