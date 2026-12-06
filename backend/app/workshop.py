@@ -350,7 +350,7 @@ async def cancel(conn, aid, own):
 
 
 async def _reward(conn, aid, changed, clock, source, item, quantity=1):
-    from .growth import award_exp, as_day
+    from app.domain.growth import award_exp, as_day
     result = await award_exp(conn, aid, source, clock['day'])
     changed.update({k: result[k] for k in ('exp', 'level', 'expToNext', 'growthTitle')})
     await conn.execute('''INSERT INTO gather_stats_daily(game_date,animal_id,item_key,gathered,crafted_t2,crafted_t3)

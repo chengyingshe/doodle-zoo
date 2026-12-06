@@ -1,5 +1,5 @@
 """Post-commit presentation bridge for persisted progression."""
-from .growth import award_exp, growth_fields
+from app.domain.growth import award_exp, growth_fields
 from .affinity import award_affinity, visitor_key, read_affinity
 from .visitor_presence import remember_location
 

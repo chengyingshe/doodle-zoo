@@ -435,7 +435,7 @@ async def get_world_map():
 @app.get("/api/world/snapshot")
 async def world_snapshot():
     payload = await app.state.harness.snapshot_payload()
-    from .growth import growth_fields
+    from app.domain.growth import growth_fields
     for row in await app.state.pool.fetch("SELECT id,exp FROM animals WHERE birth_status='born'"):
         if str(row['id']) in payload['animals']:
             payload['animals'][str(row['id'])].update(growth_fields(row['exp']))
@@ -574,7 +574,7 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
     pub["signatureAction"] = pub["animal"]["signatureAction"] = rating_row["signature_action"]
     snap=await app.state.harness.get_snapshot()
     current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
-    from .growth import growth_fields, growth_history
+    from app.domain.growth import growth_fields, growth_history
     from .affinity import visitor_key, read_affinity, affinity_fields
     from .harness import game_date
     pub['growth'] = growth_fields(rating_row['exp'])

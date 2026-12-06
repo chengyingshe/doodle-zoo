@@ -202,7 +202,7 @@ def test_announce_inversion_never_regresses_exp():
     the level-up bubble."""
     async def run():
         from app import progression
-        from app.growth import growth_fields
+        from app.domain.growth import growth_fields
 
         class FakeHarness:
             def __init__(self):

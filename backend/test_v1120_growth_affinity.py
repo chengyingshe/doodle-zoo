@@ -10,7 +10,7 @@ from pathlib import Path
 import uuid
 
 import pytest
-from app.growth import RULES, growth_fields, award_exp, prune_exp_events
+from app.domain.growth import RULES, growth_fields, award_exp, prune_exp_events
 from app.affinity import (affinity_fields, affinity_gain, next_streak, visitor_key,
                           award_affinity, merge_device_affinity, read_affinity)
 

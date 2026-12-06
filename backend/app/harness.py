@@ -242,7 +242,7 @@ class AnimalHarness:
                 "world": world}
 
     async def save_snapshot(self, snapshot: dict[str, Any]):
-        from .growth import growth_fields
+        from app.domain.growth import growth_fields
         for key, entry in snapshot.items():
             if not str(key).isdigit():
                 continue
@@ -743,7 +743,7 @@ class AnimalHarness:
         async with self.pool.acquire() as conn:
             await advance_growth(conn, game_date(clock))
             if await self.redis.get('growth:pruned-day') != clock['day']:
-                from .growth import prune_exp_events
+                from app.domain.growth import prune_exp_events
                 await prune_exp_events(conn)
                 await self.redis.set('growth:pruned-day', clock['day'])
         aids = list(self.agents)

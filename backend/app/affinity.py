@@ -4,7 +4,7 @@ All mutation uses real SQL transactions and identity advisory locks. Dates come
 from snapshot.gameTime. Daily caps apply AFTER the streak multiplier.
 """
 from datetime import timedelta
-from .growth import as_day
+from app.domain.growth import as_day
 
 POINTS = {'feed_main': 3, 'feed_supplement': 1, 'pet': 1, 'soothe': 2, 'rate': 1, 'help_gather': 1}
 
