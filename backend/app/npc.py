@@ -22,8 +22,10 @@ def markers(hhmm):
     section = 0 if hour < 6 or hour >= 21 else 1 if hour < 11 else 2 if hour < 16 else 3
     def spread_tile(address, role_id):
         tiles = tiles_of_address(address) or tiles_of_address('town:social')
-        index = min(len(tiles) - 1, (role_id - 1) * max(1, len(tiles) // 3))
-        return tiles[index]
+        chosen = [tiles[0]]
+        while len(chosen) < 3:
+            chosen.append(max(tiles, key=lambda t: min(max(abs(t[0] - c[0]), abs(t[1] - c[1])) for c in chosen)))
+        return chosen[role_id - 1]
     return [dict(id=ROLE_IDS[role], role=role, name=NPC_NAMES[ROLE_IDS[role]], icon=ICONS[role],
                  tile=spread_tile(route[section], ROLE_IDS[role]))
             for role, route in ROUTES.items()]
