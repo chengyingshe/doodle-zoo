@@ -140,6 +140,9 @@ def test_summary_public_only_and_marker_route():
     for hhmm in ('07:00', '12:00', '17:00', '22:00'):
         tiles = [tuple(m['tile']) for m in npc.markers(hhmm)]
         assert len(tiles) == len(set(tiles)) == 3
+        for i in range(3):
+            for j in range(i + 1, 3):
+                assert max(abs(tiles[i][0] - tiles[j][0]), abs(tiles[i][1] - tiles[j][1])) >= 8
     assert all(a['tile']!=b['tile'] for a,b in zip(npc.markers('08:00'),npc.markers('17:00')))
 
 
