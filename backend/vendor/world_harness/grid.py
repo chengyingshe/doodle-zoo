@@ -59,6 +59,7 @@ class WorldGrid:
         self._route_map = None
         self._cached_route = lru_cache(maxsize=4096)(self._cached_route)
         self._components = lru_cache(maxsize=2)(self._components)
+        self._neighbors = lru_cache(maxsize=2)(self._neighbors)
 
     def safe_destination(self, tile: Iterable[float]) -> bool:
         x, y = tile
@@ -102,6 +103,7 @@ class WorldGrid:
         if world is not self._route_map:
             self._cached_route.cache_clear()
             self._components.cache_clear()
+            self._neighbors.cache_clear()
             self._route_map = world
         route = self._cached_route(origin, frozenset(goals), self.water_allowed(animal))
         return [list(tile) for tile in route]
@@ -132,6 +134,64 @@ class WorldGrid:
                         pending.append(j)
         return labels
 
+    def _neighbors(self, water_allowed):
+        world = self.world_map()
+        width, height = world['width'], world['height']
+        collision, terrain = world['layers']['collision'], world['layers']['terrain']
+        allowed = bytes(not collision[y][x] and (water_allowed or terrain[y][x] != 'water')
+                        for x in range(width) for y in range(height))
+        result = []
+        for i in range(len(allowed)):
+            x, y = divmod(i, height)
+            neighbors = []
+            if x and allowed[i - height]: neighbors.append(i - height)
+            if x + 1 < width and allowed[i + height]: neighbors.append(i + height)
+            if y and allowed[i - 1]: neighbors.append(i - 1)
+            if y + 1 < height and allowed[i + 1]: neighbors.append(i + 1)
+            result.append(tuple(neighbors))
+        return tuple(result)
+
+    def _indexed_route(self, origin, goals, water_allowed, height):
+        # x-major ids have exactly the same ordering as (x, y) tuples.
+        start = origin[0] * height + origin[1]
+        goal_ids = {x * height + y for x, y in goals}
+        neighbors = self._neighbors(water_allowed)
+        if len(goals) == 1:
+            (gx, gy), = goals
+            def h(i):
+                x, y = divmod(i, height)
+                return abs(x - gx) + abs(y - gy)
+        else:
+            goal_list = tuple(goals)
+            def h(i):
+                x, y = divmod(i, height)
+                best = 10**9
+                for gx, gy in goal_list:
+                    d = abs(x - gx) + abs(y - gy)
+                    if d < best:
+                        best = d
+                return best
+        costs = {start: 0}
+        previous = {}
+        queue = [(h(start), 0, start)]
+        while queue:
+            _, cost, current = heapq.heappop(queue)
+            if cost != costs.get(current):
+                continue
+            if current in goal_ids:
+                path = []
+                while current != start:
+                    path.append(divmod(current, height))
+                    current = previous[current]
+                return tuple(reversed(path))
+            nc = cost + 1
+            for nxt in neighbors[current]:
+                if nc < costs.get(nxt, 10**9):
+                    costs[nxt] = nc
+                    previous[nxt] = current
+                    heapq.heappush(queue, (nc + h(nxt), nc, nxt))
+        return ()
+
     def _cached_route(self, origin, goals, water_allowed):
         # Goal iteration only feeds min(Manhattan distance); heap ties are
         # still resolved by the original (f, cost, (x, y)) tuple.
@@ -142,6 +202,7 @@ class WorldGrid:
             component = labels[origin[1] * width + origin[0]]
             if component and not any(labels[y * width + x] == component for x, y in goals):
                 return ()
+            return self._indexed_route(origin, goals, water_allowed, height)
         goal_list = tuple(goals)
         if len(goal_list) == 1:
             gx, gy = goal_list[0]
