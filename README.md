@@ -6,6 +6,16 @@
 
 **在线体验：[zoo.maxime-she.site](https://zoo.maxime-she.site)**
 
+## 截图
+
+| 动物园大地图 | 工坊与中央小镇 |
+|---|---|
+| ![大地图](docs/assets/map-1440.png) | ![工坊](docs/assets/workshop-1440.png) |
+
+| 动物档案 | 手机端 |
+|---|---|
+| ![动物档案](docs/assets/animal-panel-1440.png) | ![手机端](docs/assets/map-390.png) |
+
 ## 玩法
 
 - **画动物入园**：在画布上画出你的动物并起名，大模型识别物种、评估画面并生成性格与习性，动物随即入园生活。游客每台设备可加 1 只，登录后可认领与管理。
