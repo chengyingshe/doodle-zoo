@@ -8,7 +8,8 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
-from app import planting, workshop as w
+from app import workshop as w
+from app.domain import planting
 from test_v1130_brief2_database import DAY, database, own, pytestmark
 
 

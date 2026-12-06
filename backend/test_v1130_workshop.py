@@ -96,6 +96,6 @@ def test_help_affinity_uses_existing_cap():
 
 
 def test_crop_resource_catalog_preserves_harvest_varieties():
-    from app.planting import CROPS
+    from app.domain.planting import CROPS
     assert set(CROPS) <= set(w.ITEMS)
     assert all(w.ITEMS[k]['tier'] == 1 for k in CROPS)

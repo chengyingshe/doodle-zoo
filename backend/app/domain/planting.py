@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from typing import Callable
 
 from app.domain.weather import weather_for_date
-from .world import is_walkable, world_map
+from app.world import is_walkable, world_map
 
 CROPS = {
     'apple': {'satiety': 12, 'item_key': 'apple', 'label': '苹果树苗', 'days': 2, 'yield': 3},
@@ -162,8 +162,8 @@ async def _clear(conn, plot_id, version):
 
 
 def harvest_recipient(snapshot, row, item, amount):
-    from . import workshop
-    from .world import animal_sector
+    from app import workshop
+    from app.world import animal_sector
     sector = 'grassland' if row['region'] == 'meadow' else 'forest'
     tile = plot_binding(row['region'], row['plot_index'])['tile']
     candidates = []
@@ -187,7 +187,7 @@ async def harvest(conn, plot_id: int, key: str, nickname: str = '游客', *,
     Caller holds the world lock, commits the DB transaction, then publishes snapshot.
     Both harvest and animal_eat compare the version observed before mutation.
     """
-    from . import workshop
+    from app import workshop
     async with conn.transaction():
         row = await conn.fetchrow('SELECT * FROM garden_plots WHERE id=$1', plot_id)
         if not row:

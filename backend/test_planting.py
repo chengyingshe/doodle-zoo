@@ -8,7 +8,7 @@ import uuid
 
 import pytest
 
-from app.planting import (CROPS, MEADOW_TILES, PlantingError, advance_growth, animal_eat,
+from app.domain.planting import (CROPS, MEADOW_TILES, PlantingError, advance_growth, animal_eat,
                           forage_sources, growth_progress, harvest, plant, plot_binding, visitor_key)
 from app.world import world_map, is_walkable
 

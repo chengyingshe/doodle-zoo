@@ -10,7 +10,7 @@ import httpx
 
 from .interactions import persist, publish_rows
 from .npc import note
-from .planting import CROPS
+from .domain.planting import CROPS
 from app.domain.weather import weather_state
 from app.domain.calendar import arrival_game_date
 from .workshop import ITEMS

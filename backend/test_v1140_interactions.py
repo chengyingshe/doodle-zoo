@@ -125,7 +125,8 @@ def test_migration_replay_retention_and_id_hash():
 @pytest.mark.skipif(not os.getenv('WORKSHOP_TEST_DSN'), reason='requires isolated Postgres')
 def test_real_crop_theft_then_harvest_gift(monkeypatch):
     from contextlib import asynccontextmanager
-    from app import garden_routes, legacy, planting
+    from app import garden_routes, legacy
+    from app.domain import planting
     from test_v1130_brief2_database import database, own
 
     async def run():

@@ -9,7 +9,8 @@ import sys
 
 import pytest
 from fastapi import HTTPException
-from app import planting, workshop, workshop_routes as routes
+from app import workshop, workshop_routes as routes
+from app.domain import planting
 
 
 def test_business_day_is_shanghai_not_game_clock():

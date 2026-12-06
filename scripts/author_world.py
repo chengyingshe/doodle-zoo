@@ -221,7 +221,7 @@ def main():
    workshop.setdefault('workshop',{})['tile']=WORKSHOP_TILE
    # Read the existing planting catalogue without importing backend dependencies.
    import ast
-   tree=ast.parse((ROOT/'backend/app/planting.py').read_text())
+   tree=ast.parse((ROOT/'backend/app/domain/planting.py').read_text())
    crops=next(ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=='CROPS' for t in node.targets))
    workshop['crops']=crops
    for crop,spec in crops.items():

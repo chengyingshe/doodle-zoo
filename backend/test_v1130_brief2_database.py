@@ -9,7 +9,8 @@ from types import SimpleNamespace
 import uuid
 
 import pytest
-from app import planting, workshop
+from app import workshop
+from app.domain import planting
 
 pytestmark = pytest.mark.skipif(not os.getenv('WORKSHOP_TEST_DSN'), reason='requires isolated WORKSHOP_TEST_DSN')
 DAY = date(2040, 1, 1)

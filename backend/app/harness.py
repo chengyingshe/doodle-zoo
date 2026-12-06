@@ -508,7 +508,7 @@ class AnimalHarness:
         preferred = [item for item in candidates if stocks.get(item[0],0) >= 1 and SOURCE_MAP.get(item[0],{}).get("food") in mains]
         available = [item for item in candidates if stocks.get(item[0],0) >= 1]
         # The old source choice is untouched when no reachable mature crop exists.
-        from .planting import forage_sources
+        from .domain.planting import forage_sources
         async with self.pool.acquire() as conn:
             gardens = await forage_sources(conn, animal)
         gardens = [g for g in gardens if g['food'] in mains and g['interactTiles']
@@ -541,7 +541,7 @@ class AnimalHarness:
         if activity=="forage":
             source_id = own.get("forageTarget"); source = SOURCE_MAP.get(source_id or ""); ate = False
             if source_id and source_id.startswith('garden:'):
-                from .planting import animal_eat, CROPS
+                from .domain.planting import animal_eat, CROPS
                 async with self.pool.acquire() as conn, conn.transaction():
                     eaten = await animal_eat(conn, int(source_id.split(':')[1]), aid)
                     if eaten:
@@ -739,7 +739,7 @@ class AnimalHarness:
         async with self.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
         world = await sync_weather(self.pool, self.redis, game_date(clock), self.publish)
-        from .planting import advance_growth
+        from .domain.planting import advance_growth
         async with self.pool.acquire() as conn:
             await advance_growth(conn, game_date(clock))
             if await self.redis.get('growth:pruned-day') != clock['day']:
