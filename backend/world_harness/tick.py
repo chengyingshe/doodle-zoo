@@ -30,3 +30,12 @@ async def serialized_update(pool, key, update):
     async with pool.acquire() as conn, conn.transaction():
         await conn.execute('SELECT pg_advisory_xact_lock($1::bigint)', key)
         return await update(conn)
+
+
+
+def window_status(day, minute, window_day, start, end):
+    if window_day < day or (window_day == day and minute >= end):
+        return 'ended'
+    if window_day != day or minute < start:
+        return 'pending'
+    return 'open'
