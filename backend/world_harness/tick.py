@@ -24,3 +24,9 @@ class TickEngine:
     async def pipeline(ctx: TickContext, handlers):
         for handler in handlers:
             await handler(ctx)
+
+
+async def serialized_update(pool, key, update):
+    async with pool.acquire() as conn, conn.transaction():
+        await conn.execute('SELECT pg_advisory_xact_lock($1::bigint)', key)
+        return await update(conn)
