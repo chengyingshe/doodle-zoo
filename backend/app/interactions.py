@@ -1,7 +1,6 @@
 """Theater observation records. Never feed these rows back into the simulation."""
-from datetime import date
 import logging
-import json
+from world_harness.events import EventBus, persist_batch, publish_batch
 
 log = logging.getLogger(__name__)
 RETENTION = 2000
@@ -90,43 +89,35 @@ def craft_observation(event, own):
                        recipe=recipe, tier=RECIPES[recipe]['tier'], golden_acorn=bool(event['byproduct']))
 
 
+_INSERT_BATCH = '''
+WITH cutoff AS (
+  SELECT id FROM interaction_events ORDER BY id DESC OFFSET $4 LIMIT 1
+), prune AS (
+  DELETE FROM interaction_events WHERE id <= (SELECT id FROM cutoff)
+), incoming AS (
+  SELECT x.*, nextval(pg_get_serial_sequence('interaction_events', 'id')) AS id
+  FROM ROWS FROM (jsonb_to_recordset($1::jsonb) AS (
+    event_type text, actor_id bigint, target_id bigint, habitat text,
+    params jsonb, affinity_delta double precision, actor_type text, variant int
+  )) WITH ORDINALITY AS x
+  ORDER BY x.ordinality
+), inserted AS (
+INSERT INTO interaction_events
+  (id, game_day, game_hhmm, event_type, actor_id, target_id, habitat,
+   template_key, params, affinity_delta, actor_type)
+OVERRIDING SYSTEM VALUE
+SELECT id, $2::date, $3, event_type, actor_id, target_id, habitat,
+       event_type || ':' || COALESCE(variant, ((hashint8(id)::bigint & 2147483647) % 3)),
+       params, affinity_delta, COALESCE(actor_type,'animal')
+FROM incoming RETURNING *
+)
+'''
+
+
 async def persist(pool, clock, batch, *, details=False, strict=False):
-    if not batch:
-        return []
-    batch = batch[-RETENTION:]
-    # All live producers flush under the existing world snapshot lock; the
-    # cutoff refers to the pre-insert snapshot of this one SQL statement.
-    try:
-        return await pool.fetch('''
-          WITH cutoff AS (
-            SELECT id FROM interaction_events ORDER BY id DESC OFFSET $4 LIMIT 1
-          ), prune AS (
-            DELETE FROM interaction_events WHERE id <= (SELECT id FROM cutoff)
-          ), incoming AS (
-            SELECT x.*, nextval(pg_get_serial_sequence('interaction_events', 'id')) AS id
-            FROM ROWS FROM (jsonb_to_recordset($1::jsonb) AS (
-              event_type text, actor_id bigint, target_id bigint, habitat text,
-              params jsonb, affinity_delta double precision, actor_type text, variant int
-            )) WITH ORDINALITY AS x
-            ORDER BY x.ordinality
-          ), inserted AS (
-          INSERT INTO interaction_events
-            (id, game_day, game_hhmm, event_type, actor_id, target_id, habitat,
-             template_key, params, affinity_delta, actor_type)
-          OVERRIDING SYSTEM VALUE
-          SELECT id, $2::date, $3, event_type, actor_id, target_id, habitat,
-                 event_type || ':' || COALESCE(variant, ((hashint8(id)::bigint & 2147483647) % 3)),
-                 params, affinity_delta, COALESCE(actor_type,'animal')
-          FROM incoming RETURNING *
-          )
-        ''' + (f'SELECT {DETAILS} FROM inserted e {PARTICIPANTS} ORDER BY e.id'
-               if details else 'SELECT * FROM inserted ORDER BY id'), batch, date.fromisoformat(clock['day']), clock['hhmm'], RETENTION - len(batch))
-    except Exception:
-        if strict:
-            raise
-        # Observability failure must not block (or retry) a committed action.
-        log.exception('Failed to persist interaction observation batch')
-        return []
+    query = _INSERT_BATCH + (f'SELECT {DETAILS} FROM inserted e {PARTICIPANTS} ORDER BY e.id'
+                             if details else 'SELECT * FROM inserted ORDER BY id')
+    return await persist_batch(pool, clock, batch, query, RETENTION, strict=strict, log=log)
 
 
 def render(row, actor, target=None):
@@ -170,12 +161,5 @@ async def flush(pool, redis, clock, batch):
 
 
 async def publish_rows(redis, rows):
-    if not rows:
-        return
-    # Only one publication for the whole batch; the SSE bridge fans it out
-    # as individually named frames on the existing subscriber connection.
-    try:
-        await redis.publish('world:events', json.dumps({'type': 'interaction_batch',
-            'events': [public_event(row) for row in rows]}, ensure_ascii=False, default=str))
-    except Exception:
-        log.exception('Failed to publish interaction observations; REST can recover them')
+    await publish_batch(EventBus(redis, 'world:events'), rows, public_event,
+                        envelope='interaction_batch', log=log)
