@@ -1,6 +1,7 @@
 """Grid routing and arrival mechanics independent of host policies."""
 from __future__ import annotations
 
+from array import array
 import heapq
 import math
 import random
@@ -58,6 +59,7 @@ class WorldGrid:
         self.reset_on_migration = reset_on_migration
         self._route_map = None
         self._cached_route = lru_cache(maxsize=4096)(self._cached_route)
+        self._heuristic_cells = lru_cache(maxsize=32)(self._heuristic_cells)
 
     def safe_destination(self, tile: Iterable[float]) -> bool:
         x, y = tile
@@ -100,31 +102,44 @@ class WorldGrid:
         world = self.world_map()
         if world is not self._route_map:
             self._cached_route.cache_clear()
+            self._heuristic_cells.cache_clear()
             self._route_map = world
         route = self._cached_route(origin, frozenset(goals), self.water_allowed(animal))
         return [list(tile) for tile in route]
 
 
+    @staticmethod
+    def _heuristic_cells(goals, width, height):
+        return array('I', [0]) * (width * height)
+
     def _cached_route(self, origin, goals, water_allowed):
         # Goal iteration only feeds min(Manhattan distance); heap ties are
         # still resolved by the original (f, cost, (x, y)) tuple.
+        world = self.world_map()
+        width, height = world['width'], world['height']
         goal_list = tuple(goals)
         if len(goal_list) == 1:
             gx, gy = goal_list[0]
             def h(p): return abs(p[0]-gx)+abs(p[1]-gy)
-        else:
+        elif width * height <= 65536 and width + height < 65536:
+            cells = self._heuristic_cells(goals, width, height)
             def h(p):
                 x, y = p
-                gx, gy = goal_list[0]
-                best = abs(x - gx) + abs(y - gy)
-                for gx, gy in other_goals:
+                index = y * width + x
+                value = cells[index]
+                if value:
+                    return value - 1
+                best = width + height
+                for gx, gy in goal_list:
                     distance = abs(x - gx) + abs(y - gy)
                     if distance < best:
                         best = distance
+                cells[index] = best + 1
                 return best
-            other_goals = goal_list[1:]
-        world = self.world_map()
-        width, height = world['width'], world['height']
+        else:
+            def h(p):
+                x, y = p
+                return min(abs(x - gx) + abs(y - gy) for gx, gy in goal_list)
         collision, terrain = world['layers']['collision'], world['layers']['terrain']
         queue=[(h(origin),0,origin)]; came={}; costs={origin:0}; reached=None
         while queue:
