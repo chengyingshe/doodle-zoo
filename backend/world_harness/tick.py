@@ -1,13 +1,17 @@
 """Serialized ticks; the host provides the body of the decision tick."""
 
 from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable
+from .rng import RngService
+from .types import Event, Snapshot
 
 
 @dataclass
 class TickContext:
-    snapshot: dict = field(default_factory=dict)
+    snapshot: Snapshot = field(default_factory=dict)
     clock: dict = field(default_factory=dict)
-    events: list = field(default_factory=list)
+    events: list[Event] = field(default_factory=list)
+    rng: RngService | None = None
     data: dict = field(default_factory=dict)
 
 
@@ -21,7 +25,7 @@ class TickEngine:
             await tick_locked()
 
     @staticmethod
-    async def pipeline(ctx: TickContext, handlers):
+    async def pipeline(ctx: TickContext, handlers: tuple[Callable[[TickContext], Awaitable[None]], ...]) -> None:
         for handler in handlers:
             await handler(ctx)
 

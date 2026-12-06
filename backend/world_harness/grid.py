@@ -46,6 +46,8 @@ def advance_movement(state: dict[str, Any], now_ms: float | None = None) -> bool
     return not state.get("path")
 
 class WorldGrid:
+    advance_movement = staticmethod(advance_movement)
+
     def __init__(self, world_map, sector_of, water_allowed, *, address_aliases,
                  default_sector, reset_on_migration=()):
         self.world_map = world_map

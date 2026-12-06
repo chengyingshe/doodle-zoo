@@ -18,6 +18,7 @@ from agentscope.state import AgentState
 from world_harness import registry as registry_engine
 from world_harness.events import EventBus
 from world_harness.grid import arrived_routes
+from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
 
@@ -29,7 +30,7 @@ from .behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .world_runtime import sync_weather, read_world, signature_tick
 from .event_runtime import execute_calendar
 from .legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
-from .world import (HABITAT_SECTOR, advance_movement, animal_sector, find_path,
+from .world import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
                     spawn_state, start_path, tiles_of_address, world_map, safe_destination, is_walkable)
 
@@ -54,10 +55,13 @@ def local_now() -> datetime:
     return datetime.now(SHANGHAI)
 
 
+PLAN_RNG = RngService(lambda domain, key: f'{key[0]}:{key[1]}')
+
+
 def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None = None,
-                  friends: list[dict] | None = None, day: str | None = None, aid: int = 0) -> list[dict[str, Any]]:
+                  friends: list[dict] | None = None, day: str | None = None, aid: int = 0, rng_service=None) -> list[dict[str, Any]]:
     traits, animal, friends = traits or {}, animal or {}, friends or []
-    rng = random.Random(f"{day or game_time()['day']}:{aid}")
+    rng = (rng_service or PLAN_RNG).stream("plan", (day or game_time()['day'], aid))
     def trait(name):
         value = traits.get(name, 5)
         return float(value.get("value", 5) if isinstance(value, dict) else value)
@@ -114,12 +118,14 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
 
 
 class AnimalHarness:
-    def __init__(self, pool, redis, *, snapshot_store=None, event_bus=None, tick_engine=None):
+    def __init__(self, pool, redis, *, snapshot_store=None, event_bus=None, tick_engine=None, rng_service=None, world_grid=None):
         self.pool, self.redis = pool, redis
         self._snapshot_store = snapshot_store if snapshot_store is not None else RedisSnapshotStore(
             redis, "world:snapshot", "world:deleted")
         self._event_bus = event_bus if event_bus is not None else EventBus(redis, "world:events")
         self._tick_engine = tick_engine if tick_engine is not None else TickEngine(redis, "lock:world:snapshot")
+        self._rng = rng_service if rng_service is not None else PLAN_RNG
+        self._grid = world_grid if world_grid is not None else _grid
         self.agents: dict[int, Agent] = {}
         self.locks: dict[int, asyncio.Lock] = {}
         # Born-animal registry: metadata is immutable once born (written only
@@ -350,7 +356,7 @@ class AnimalHarness:
           ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END
           WHERE (r.a_id=$1 OR r.b_id=$1) AND a.birth_status='born' AND r.affinity>0
           ORDER BY r.affinity DESC,a.id LIMIT 2""", aid)
-        plan = fallback_plan(dict(row["traits_now"]), animal=dict(row), friends=[dict(f) for f in friends], day=today.isoformat(), aid=aid)
+        plan = fallback_plan(dict(row["traits_now"]), animal=dict(row), friends=[dict(f) for f in friends], day=today.isoformat(), aid=aid, rng_service=getattr(self, "_rng", PLAN_RNG))
         await self.pool.execute("""INSERT INTO daily_plans(animal_id,plan_date,plan,source,usage) VALUES($1,$2,$3::jsonb,'rules','{"rulesVersion":"1.11.0"}'::jsonb)
           ON CONFLICT(animal_id,plan_date) DO UPDATE SET plan=EXCLUDED.plan,source='rules',usage=EXCLUDED.usage,updated_at=now()""", aid, today, plan)
         return {"plan": plan, "source": "rules"}
@@ -592,7 +598,7 @@ class AnimalHarness:
             batch = []
             craft_arrivals = []
             arrival_ms = time.time() * 1000
-            for aid, own, animal in arrived_routes(snapshot, animals, moving_ids, advance_movement):
+            for aid, own, animal in arrived_routes(snapshot, animals, moving_ids, getattr(self, "_grid", _grid).advance_movement):
                 activity = str(own.get("intent") or "")
                 own["phase"] = "acting"
                 own["action"] = "sleep" if activity == "sleep" else ("eat" if activity == "forage" else "rest")
@@ -716,7 +722,7 @@ class AnimalHarness:
 
     async def _tick_locked(self):
         await self._tick_engine.pipeline(
-            TickContext(), (self._prepare_tick, self._decide_tick, self._commit_tick))
+            TickContext(rng=self._rng), (self._prepare_tick, self._decide_tick, self._commit_tick))
 
     async def _prepare_tick(self, ctx: TickContext) -> None:
         await self._ensure_registry()
@@ -847,7 +853,7 @@ class AnimalHarness:
                 if activity in {'gather', 'craft'}:
                     activity = 'social'
                 was_moving = bool(own.get("path"))
-                arrived = advance_movement(own)
+                arrived = self._grid.advance_movement(own)
                 prior_intent = own.get("intent")
                 if was_moving and arrived and prior_intent in {"visit", "friend", "social", "groom"}:
                     interactions.arrived(batch, aid, own, prior_intent, snapshot)
@@ -863,7 +869,7 @@ class AnimalHarness:
                         nearby = await approach_goal(self.pool, self.redis, aid, animal, own, random)
                         if nearby:
                             goals = nearby
-                    route=start_path(own,goals,animal)
+                    route=self._grid.start_path(own,goals,animal)
                     own.update({"intent":activity,"intentLabel":item["label"] if activity == item["activity"] else ACTIVITY_LABELS[activity],"intentIcon":INTENT_ICONS[activity],"targetId":target,"phase":"moving" if route else "acting"})
                     arrived = not route
                     if (arrived and not was_moving and (changed_slot or prior_intent != activity)

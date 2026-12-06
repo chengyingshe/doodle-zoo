@@ -14,8 +14,11 @@ def phase_for_hour(hour):
              "上午" if hour < 12 else "中午" if hour < 14 else "下午" if hour < 18 else "傍晚")
 
 
+CLOCK = engine.WorldClock(GAME_EPOCH, GAME_DAY_ZERO, phase_for_hour)
+
+
 def game_time(epoch: float | None = None) -> dict[str, str]:
-    return engine.game_time(epoch, game_epoch=GAME_EPOCH, day_zero=GAME_DAY_ZERO, phase_for_hour=phase_for_hour)
+    return CLOCK.time(epoch)
 
 
 def game_date(clock: dict[str, str] | None = None) -> date:

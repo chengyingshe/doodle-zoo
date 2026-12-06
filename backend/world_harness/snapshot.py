@@ -1,6 +1,7 @@
 """Snapshot storage independent of the contents of individual records."""
 import json
-from typing import Any
+from typing import Any, Protocol
+from .types import Snapshot
 
 
 class RedisSnapshotStore:
@@ -43,3 +44,45 @@ async def read_state(redis, key, read_persisted):
     result = await read_persisted()
     await redis.set(key, json.dumps(result, ensure_ascii=False))
     return result
+
+
+class SnapshotStore(Protocol):
+    async def get(self) -> Snapshot: ...
+    async def save(self, snapshot: Snapshot) -> None: ...
+
+
+class MemorySnapshotStore:
+    def __init__(self):
+        self._raw = '{}'
+        self.tombstones: set[str] = set()
+
+    async def get(self) -> Snapshot:
+        return json.loads(self._raw)
+
+    async def save(self, snapshot: Snapshot) -> None:
+        self._raw = json.dumps({str(key): value for key, value in snapshot.items()
+                                if str(key) not in self.tombstones}, ensure_ascii=False)
+
+
+class RedisPostgresSnapshotStore:
+    """DB first, cache second; reconcile via the loader after failed cache publication.
+
+    The host supplies its transaction-local writer, authoritative loader and
+    world lock. A failed save invalidates Redis so a restarted reader reloads SQL.
+    """
+    def __init__(self, pool, cache: RedisSnapshotStore, load, write):
+        self.pool, self.cache, self.load, self.write = pool, cache, load, write
+
+    async def get(self) -> Snapshot:
+        raw = await self.cache.redis.get(self.cache.key)
+        if raw is not None:
+            return await self.cache.get()
+        return await self.load(self.pool)
+
+    async def save(self, snapshot: Snapshot) -> None:
+        # Invalidate before DB commit. Failure at any subsequent point leaves
+        # readers with SQL as the source of truth, not a stale cache.
+        await self.cache.redis.delete(self.cache.key)
+        async with self.pool.acquire() as conn, conn.transaction():
+            await self.write(conn, snapshot)
+        await self.cache.save(snapshot)

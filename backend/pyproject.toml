@@ -1,0 +1,6 @@
+# Source pin for the existing Python 3.11 deployment compatibility bridge.
+# Exact upstream commit: world_harness.commit; copied files: world_harness/.
+[tool.zoo.dependencies.world-harness]
+version = "0.1.0a1"
+source-path = "world_harness"
+commit-file = "world_harness.commit"
