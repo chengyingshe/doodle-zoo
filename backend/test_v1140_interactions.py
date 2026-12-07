@@ -28,6 +28,18 @@ def test_templates_are_complete_and_stable(key, options):
             assert '金橡果' in first
 
 
+@pytest.mark.parametrize('byproduct', [False, True])
+def test_craft_done_observation_matches_workshop_result(byproduct):
+    event = {'type': 'craft_done', 'animalId': 110, 'recipe': 'jam',
+             'tier': 2, 'byproduct': byproduct}
+    assert interactions.craft_observation(event, {'habitat': '草原'}) == {
+        'event_type': 'craft_done', 'actor_id': 110, 'target_id': None,
+        'habitat': '草原', 'affinity_delta': None,
+        'params': {'item': '果酱', 'recipe': 'jam', 'tier': 2,
+                   'golden_acorn': byproduct},
+    }
+
+
 def bare_harness(**attrs):
     from app.harness import AnimalHarness
     h = AnimalHarness.__new__(AnimalHarness)
