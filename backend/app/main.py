@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import asyncpg
 import redis.asyncio as redis
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
@@ -22,6 +21,7 @@ from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
+from .infra.db import create_pool
 from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
 from .tasks import birth_pipeline
@@ -33,17 +33,11 @@ REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL",
 RELATIONSHIP_MAJOR_EVENTS = {"chase_caught", "chase_escape", "conflict", "befriend", "predation", "捕食", "结交", "冲突"}
 
 
-def dsn(): return os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://", 1)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     missing = [x for x in REQUIRED_ENV if not os.getenv(x)]
     if missing: raise RuntimeError("Missing required environment variables: " + ", ".join(missing))
-    async def init_conn(conn):
-        await conn.set_type_codec("json", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
-        await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
-    app.state.pool = await asyncpg.create_pool(dsn(), min_size=1, max_size=8, init=init_conn)
+    app.state.pool = await create_pool(max_size=8)
     migrations = os.path.join(os.path.dirname(__file__), "..", "migrations")
     if os.path.isdir(migrations):
         async with app.state.pool.acquire() as conn:

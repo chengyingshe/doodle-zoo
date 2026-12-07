@@ -6,31 +6,22 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Any
 
-import asyncpg
 import redis.asyncio as redis
 
 from app.core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
                    get_object, llm_json, now_values, public_url, put_object,
                    render_prompt, state_default)
 from app.harness import AnimalHarness
+from app.infra.db import create_pool
 from app.world import spawn_state
 from .species_behavior import behavior_fields
 from app.imaging import ensure_transparent_png
 from app.thumbnails import generate_thumbnails_safe
 
 
-def dsn() -> str:
-    return os.environ["DATABASE_URL"].replace("postgresql+asyncpg://", "postgresql://", 1)
-
-
-async def init_conn(conn):
-    await conn.set_type_codec("json", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
-    await conn.set_type_codec("jsonb", encoder=json.dumps, decoder=json.loads, schema="pg_catalog")
-
-
 @asynccontextmanager
 async def worker_context():
-    pool = await asyncpg.create_pool(dsn(), min_size=1, max_size=4, init=init_conn)
+    pool = await create_pool(max_size=4)
     client = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
     harness = AnimalHarness(pool, client)
     try:
