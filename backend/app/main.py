@@ -16,6 +16,9 @@ from pydantic import BaseModel
 
 from world_harness.host import schedule_movement, start_decisions
 
+from .config import (RELATIONSHIP_MAJOR_EVENTS, dynamics_daily_drift_cap,
+                     dynamics_regression_rate, dynamics_slow_band,
+                     relationship_summary_threshold, validate_environment)
 from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
                    now_values, random_name,
                    render_prompt, state_default)
@@ -31,14 +34,9 @@ from .domain.lifecycle import cleanup_expired_guests, delete_animal, release_gue
 from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
                    get_current_user_optional, router as auth_router, seed_admin)
 
-REQUIRED_ENV = ("DATABASE_URL", "LLM_BASE_URL", "LLM_API_KEY", "LLM_CHAT_MODEL", "LLM_VISION_MODEL", "IMAGE_BASE_URL", "IMAGE_API_KEY", "IMAGE_MODEL", "REDIS_URL", "MINIO_ENDPOINT", "MINIO_ACCESS_KEY", "MINIO_SECRET_KEY", "MINIO_BUCKET", "JWT_SECRET", "ADMIN_EMAIL", "ADMIN_PASSWORD", "ADMIN_USERNAME", "CELERY_BROKER_URL", "CELERY_RESULT_BACKEND")
-RELATIONSHIP_MAJOR_EVENTS = {"chase_caught", "chase_escape", "conflict", "befriend", "predation", "捕食", "结交", "冲突"}
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    missing = [x for x in REQUIRED_ENV if not os.getenv(x)]
-    if missing: raise RuntimeError("Missing required environment variables: " + ", ".join(missing))
+    validate_environment()
     app.state.pool = await create_pool(max_size=8)
     migrations = os.path.join(os.path.dirname(__file__), "..", "migrations")
     if os.path.isdir(migrations):
@@ -641,7 +639,7 @@ async def settle_environment(aid:int,kind:str,source_event:int|None=None):
 
 async def apply_growth(aid:int,growth:dict,reason:str):
     if not growth:return {}
-    p=await app.state.pool.fetchrow("SELECT traits_base,traits_now,attrs_base,attrs_now FROM personas WHERE animal_id=$1",aid); changes={}; band=float(os.getenv("DYNAMICS_SLOW_BAND","2")); cap=float(os.getenv("DYNAMICS_DAILY_DRIFT_CAP","0.3"))
+    p=await app.state.pool.fetchrow("SELECT traits_base,traits_now,attrs_base,attrs_now FROM personas WHERE animal_id=$1",aid); changes={}; band=dynamics_slow_band(); cap=dynamics_daily_drift_cap()
     for group in ("traits","attrs"):
         base=dict(p[group+"_base"]); now=dict(p[group+"_now"]); requested=growth.get(group,{})
         for key,delta in requested.items():
@@ -663,7 +661,7 @@ async def run_daily_regression():
             try:
                 rows = await conn.fetch("SELECT animal_id,traits_base,traits_now,attrs_base,attrs_now FROM personas ORDER BY animal_id")
                 snap = await app.state.harness.get_snapshot()
-                band = float(os.getenv("DYNAMICS_SLOW_BAND", "2")); cap = float(os.getenv("DYNAMICS_DAILY_DRIFT_CAP", "0.3")); rate = float(os.getenv("DYNAMICS_REGRESSION_RATE", "0.1"))
+                band = dynamics_slow_band(); cap = dynamics_daily_drift_cap(); rate = dynamics_regression_rate()
                 for row in rows:
                     aid = row["animal_id"]; changes = {}
                     async with conn.transaction():
@@ -737,7 +735,7 @@ async def manual_pair(aid:int,bid:int,kind:str="play"):
     if not rel: raise HTTPException(404,"找不到关系边")
     old_affinity=float(rel["affinity"]); old_trust=float(rel["trust"])
     updated=await app.state.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,edge.get("affinity",0),edge.get("trust",0))
-    magnitude=max(abs(float(updated["affinity"])-old_affinity),abs(float(updated["trust"])-old_trust)); threshold=float(os.getenv("RELATIONSHIP_SUMMARY_THRESHOLD","0.15"))
+    magnitude=max(abs(float(updated["affinity"])-old_affinity),abs(float(updated["trust"])-old_trust)); threshold=relationship_summary_threshold()
     rewritten=False
     if magnitude >= threshold or kind in RELATIONSHIP_MAJOR_EVENTS:
         rewritten=await rewrite_relationship_summary(aid,bid,kind,old_affinity,float(updated["affinity"]),old_trust,float(updated["trust"]))
