@@ -9,14 +9,14 @@ from typing import Any
 import asyncpg
 import redis.asyncio as redis
 
-from .core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
+from app.core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
                    get_object, llm_json, now_values, public_url, put_object,
                    render_prompt, state_default)
-from .harness import AnimalHarness
-from .world import spawn_state
-from .species_behavior import behavior_fields
-from .imaging import ensure_transparent_png
-from .thumbnails import generate_thumbnails_safe
+from app.harness import AnimalHarness
+from app.world import spawn_state
+from app.species_behavior import behavior_fields
+from app.imaging import ensure_transparent_png
+from app.thumbnails import generate_thumbnails_safe
 
 
 def dsn() -> str:
@@ -108,7 +108,7 @@ async def analysis_step(pool, harness: AnimalHarness, aid: int):
         }
     result, usage = await analyze_image(image, "image/png", row["name"], chosen_species)
     if (roster_key := row['usage'].get('expansion_roster')):
-        from .expansion_animals import ROSTER
+        from app.expansion_animals import ROSTER
         _, habitat, diet, _, _ = ROSTER[roster_key]
         result.update(habitat=habitat, diet=diet)
     prompt = render_prompt(row["name"], {"traits_base": result["traits"], "attrs_base": result["attrs"], **result})

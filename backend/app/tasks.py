@@ -1,7 +1,7 @@
 import asyncio
 import random
 
-from .birth_pipeline import mark_failure, run_pipeline
+from .domain.birth import mark_failure, run_pipeline
 from .celery_app import celery_app
 
 
