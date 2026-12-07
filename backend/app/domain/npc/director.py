@@ -198,7 +198,7 @@ async def answer(pool, kind, prompts, fallback, ip_key=None):
 
 
 async def run_jobs(harness):
-    from app.harness import game_time
+    from app.world.animal_harness import game_time
     clock = game_time()
     day = date.fromisoformat(clock['day'])
     # Independent scheduler: never hold the tick snapshot lock across network I/O.

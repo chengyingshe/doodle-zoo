@@ -88,7 +88,7 @@ async def take_source_food(conn, source_id):
 
 
 def task_day() -> str:
-    from app.harness import game_date
+    from app.world.animal_harness import game_date
     return game_date().isoformat()
 
 

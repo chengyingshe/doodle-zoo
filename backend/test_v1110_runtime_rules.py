@@ -44,13 +44,13 @@ def test_snapshot_normalizes_redis_empty_path_objects():
     from pathlib import Path
     from datetime import datetime, timezone
     from app.world.geometry import advance_movement
-    tree = ast.parse((Path(__file__).parent/'app/harness.py').read_text())
+    tree = ast.parse((Path(__file__).parent/'app/world/animal_harness.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AnimalHarness')
     method = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'snapshot_payload')
     async def read_world(*args): return {'weather': 'sunny'}
     ns = dict(datetime=datetime, timezone=timezone, advance_movement=advance_movement,
               game_time=lambda: {'hhmm': '02:00'}, read_world=read_world, Any=object,
-              __name__='app.harness', __package__='app', json=__import__('json'))
+              __name__='app.world.animal_harness', __package__='app.world', json=__import__('json'))
     exec(compile(ast.Module(body=[method], type_ignores=[]), '<snapshot>', 'exec'), ns)
     class Redis:
         async def get(self, key): return None

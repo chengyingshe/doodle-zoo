@@ -103,7 +103,7 @@ def test_help_quota_full_bag_natural_days_commit_order(monkeypatch):
     monkeypatch.setattr(routes, 'help_item', AsyncMock(return_value='berry'))
     persist = AsyncMock()
     monkeypatch.setattr(routes.interactions, 'flush', persist)
-    monkeypatch.setitem(sys.modules, 'app.harness', SimpleNamespace(game_date=lambda: game_day,
+    monkeypatch.setitem(sys.modules, 'app.world.animal_harness', SimpleNamespace(game_date=lambda: game_day,
         game_time=lambda: {'day': game_day.isoformat(), 'hhmm': '10:00'}))
     async def rejected(device, code):
         before = affinity.await_count

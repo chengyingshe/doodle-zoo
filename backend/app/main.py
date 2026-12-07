@@ -22,7 +22,7 @@ from .config import (RELATIONSHIP_MAJOR_EVENTS, dynamics_daily_drift_cap,
 from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
                    now_values, random_name,
                    render_prompt, state_default)
-from .harness import AnimalHarness
+from .world.animal_harness import AnimalHarness
 from .infra.cache import create_cache
 from .infra.db import create_pool
 from .infra.llm import generate_image, llm_json
@@ -512,7 +512,7 @@ async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
 async def graph():
     await refresh_thumbnails()
     nodes=await app.state.pool.fetch("SELECT id,name,species,species_label,habitat,image_url,frames,guest_created AS \"guestCreated\",guest_released AS \"guestReleased\",owner_user_id AS \"ownerUserId\" FROM animals WHERE birth_status='born' ORDER BY id")
-    from .harness import game_time
+    from .world.animal_harness import game_time
     from datetime import date
     clock = game_time()
     edges=await app.state.pool.fetch("""WITH active AS (
@@ -532,7 +532,7 @@ async def mind_data(aid:int):
     rels=await app.state.pool.fetch("""SELECT r.*,a.id other_id,a.name other_name FROM relationships r JOIN animals a ON a.id=CASE WHEN r.a_id=$1 THEN r.b_id ELSE r.a_id END WHERE r.a_id=$1 OR r.b_id=$1 ORDER BY r.affinity DESC""",aid)
     memories=await app.state.pool.fetch("SELECT id,happened_at AS ts,importance,content,metadata FROM animal_memories WHERE animal_id=$1 ORDER BY happened_at DESC LIMIT 5",aid)
     reflection=await app.state.pool.fetchrow("SELECT thought,target_id,impression,reflection_date FROM animal_reflections WHERE animal_id=$1 ORDER BY reflection_date DESC LIMIT 1",aid)
-    from .harness import game_time, game_date
+    from .world.animal_harness import game_time, game_date
     clock = game_time()
     plan=await app.state.pool.fetchrow("SELECT plan,source,plan_date FROM daily_plans WHERE animal_id=$1 AND plan_date=$2",aid,game_date(clock))
     return {"animal":{"id":p["id"],"name":p["name"],"species":p["species"],"speciesLabel":p["species_label"],"habitat":p["habitat"],"imageUrl":p["image_url"]},"traits":p["traits_base"],"attrs":p["attrs_base"],"diet":p["diet"],"backstory":p["backstory"],"voice":p["voice"],"keeperComment":p["keeper_comment"],"relationships":[dict(x) for x in rels],"recentMemories":[dict(x) for x in memories],"reflection":dict(reflection) if reflection else None,"todayPlan":dict(plan) if plan else None,"gameTime":clock}
@@ -570,7 +570,7 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
     current_state=snap.get(str(aid),state_default(pub["animal"]["habitat"]))
     from app.domain.growth import growth_fields, growth_history
     from .domain.affinity import visitor_key, read_affinity, affinity_fields
-    from .harness import game_date
+    from .world.animal_harness import game_date
     pub['growth'] = growth_fields(rating_row['exp'])
     async with app.state.pool.acquire() as conn:
         pub['growth']['history'] = await growth_history(conn, aid, game_date())
@@ -615,7 +615,7 @@ async def enqueue(body:EventIn, request:Request, user=Depends(get_current_user_o
         progress = await record_visitor_action(conn, user, body.deviceId, action, body.animalId)
         if action in {'pet', 'soothe'}:
             from .domain.progression import interaction
-            from .harness import game_date
+            from .world.animal_harness import game_date
             progress.update(await interaction(conn, user, body.deviceId, body.animalId, action, game_date()))
         delta={"queued":True,"deviceId":body.deviceId,"nickname":visitor_name(user,dict(animal))}
         row=await conn.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES(NULL,$1,$2,$3,$4::jsonb) RETURNING *","visitor_"+action,body.animalId,delta["nickname"],delta)

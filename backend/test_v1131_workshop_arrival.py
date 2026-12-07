@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from app import harness as hm
+from app.world import animal_harness as hm
 from app.domain import workshop as w
 from test_v1130_brief2_core import Store, job, own
 

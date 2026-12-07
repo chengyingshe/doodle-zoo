@@ -80,7 +80,7 @@ def test_patrol_stock_diet_cooldown_limits_and_feed(monkeypatch):
             animal = await interaction_routes.page(pool,10,2**63-1,42)
             assert len(animal['events'])==2
             await interactions.persist(db,CLOCK,[npc.note('director_briefing','director',text='大家早上好。',fallback=True)],strict=True)
-            import app.harness as module
+            import app.world.animal_harness as module
             monkeypatch.setattr(module,'game_date',lambda:date.fromisoformat(CLOCK['day']))
             request=SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(pool=pool)))
             pinned=await interaction_routes.world(request,1,2**63-1)

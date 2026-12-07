@@ -46,7 +46,7 @@ class FakeRedis:
 
 
 def make_harness(pool, redis):
-    from app.harness import AnimalHarness
+    from app.world.animal_harness import AnimalHarness
     h = object.__new__(AnimalHarness)
     h.pool = pool
     h.redis = redis

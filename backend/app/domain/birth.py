@@ -8,7 +8,7 @@ from typing import Any
 
 from app.core import (POSES, POSE_PROMPTS, analyze_image, clamp, now_values,
                    render_prompt, state_default)
-from app.harness import AnimalHarness
+from app.world.animal_harness import AnimalHarness
 from app.infra.cache import create_cache
 from app.infra.db import create_pool
 from app.infra.llm import generate_image, llm_json

@@ -22,18 +22,18 @@ from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
 
-from .domain import npc
-from .domain import interactions
-from .harness_snapshot import kernel_snapshot, zoo_snapshot
-from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
-from .core import clamp, render_prompt, state_default
-from .infra.llm import llm_json
+from ..domain import npc
+from ..domain import interactions
+from ..harness_snapshot import kernel_snapshot, zoo_snapshot
+from ..harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
+from ..core import clamp, render_prompt, state_default
+from ..infra.llm import llm_json
 from app.domain.weather import weather_for_date, season_for_date
-from .domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
-from .world_runtime import sync_weather, read_world, signature_tick
-from .domain.events import execute_calendar
-from .domain.legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
-from .world.geometry import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
+from ..domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
+from ..world_runtime import sync_weather, read_world, signature_tick
+from ..domain.events import execute_calendar
+from ..domain.legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
+from .geometry import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
                     spawn_state, start_path, tiles_of_address, world_map, safe_destination, is_walkable)
 
@@ -170,7 +170,7 @@ class AnimalHarness:
             else:
                 migrate_snapshot_state(own, animal)
             advance_movement(own)
-        from .domain import workshop
+        from ..domain import workshop
         self._workshop_events = []
         self._workshop_snapshot = snapshot
         async with self.pool.acquire() as conn, conn.transaction():
@@ -233,7 +233,7 @@ class AnimalHarness:
             if not isinstance(own.get("path"), list):
                 own["path"] = []
             advance_movement(own)
-        from .domain.workshop import inventory, resource_state, CONFIG
+        from ..domain.workshop import inventory, resource_state, CONFIG
         for own in animals.values():
             inventory(own)
         world = await read_world(self.pool, self.redis)
@@ -272,7 +272,7 @@ class AnimalHarness:
         row = await self.pool.fetchrow("INSERT INTO world_events(actor_id,action,target_id,speech,delta) VALUES($1,$2,$3,$4,$5::jsonb) RETURNING *", actor_id, action, target_id, speech, delta or {})
         event = dict(row); event["ts"] = event["ts"].isoformat()
         await self.publish(event)
-        from .domain.progression import award
+        from ..domain.progression import award
         if action == 'self_forage' and (delta or {}).get('found'):
             await award(self, actor_id, 'forage', game_date())
         elif action == 'encounter_play':
@@ -281,7 +281,7 @@ class AnimalHarness:
         return event
 
     async def parrot_echo(self, aid, source_event):
-        from .domain.species_behavior import species_key
+        from ..domain.species_behavior import species_key
         from app.domain.calendar import roll
         if not aid: return
         animal = await self.pool.fetchrow('SELECT species,species_label FROM animals WHERE id=$1', aid)
@@ -294,9 +294,9 @@ class AnimalHarness:
             clock=game_time();minute=int(clock['hhmm'][:2])*60+int(clock['hhmm'][3:])
             inserted=await conn.fetchval("INSERT INTO world_events_calendar(game_date,event_type,status,start_game_min,end_game_min,payload) VALUES($1,'parrot_echo','done',$2,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id",day,minute,{'animalId':aid,'sourceEvent':source_event})
             if not inserted: return
-            from .domain.events import event_memory
+            from ..domain.events import event_memory
             await event_memory(conn,aid,inserted,'学着伙伴说了两句俏皮话')
-        from .domain.progression import award
+        from ..domain.progression import award
         await award(self, aid, 'event', day)
         await self.publish({'type':'parrot_echo','actor_id':aid,'speech':'你好呀！你好呀！','bubbles':['你好呀！你好呀！','今天也要开心哦！']})
 
@@ -510,7 +510,7 @@ class AnimalHarness:
         preferred = [item for item in candidates if stocks.get(item[0],0) >= 1 and SOURCE_MAP.get(item[0],{}).get("food") in mains]
         available = [item for item in candidates if stocks.get(item[0],0) >= 1]
         # The old source choice is untouched when no reachable mature crop exists.
-        from .domain.planting import forage_sources
+        from ..domain.planting import forage_sources
         async with self.pool.acquire() as conn:
             gardens = await forage_sources(conn, animal)
         gardens = [g for g in gardens if g['food'] in mains and g['interactTiles']
@@ -543,7 +543,7 @@ class AnimalHarness:
         if activity=="forage":
             source_id = own.get("forageTarget"); source = SOURCE_MAP.get(source_id or ""); ate = False
             if source_id and source_id.startswith('garden:'):
-                from .domain.planting import animal_eat, CROPS
+                from ..domain.planting import animal_eat, CROPS
                 async with self.pool.acquire() as conn, conn.transaction():
                     eaten = await animal_eat(conn, int(source_id.split(':')[1]), aid)
                     if eaten:
@@ -552,7 +552,7 @@ class AnimalHarness:
                         await conn.execute('INSERT INTO animal_memories(animal_id,importance,content,metadata) VALUES($1,3,$2,$3::jsonb)',
                                            aid, eaten['memory']['text'], {'gardenPlot': int(source_id.split(':')[1])})
                 if eaten and observations is not None:
-                    from .domain.interactions import observation
+                    from ..domain.interactions import observation
                     observations.append(observation('steal_crop', aid, own, food=source['label'],
                                                     plot_id=int(source_id.split(':')[1])))
             elif source:
@@ -562,7 +562,7 @@ class AnimalHarness:
                     if row and row["stock"] >= 1:
                         await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, int(datetime.now(timezone.utc).timestamp()*1000)); ate=True
             if not ate:
-                from .domain import workshop
+                from ..domain import workshop
                 if await workshop.consume(self, aid, own, 1):
                     own['phaseLabel'] = '😋 吃了背包里的食物'
                     return
@@ -586,7 +586,7 @@ class AnimalHarness:
         lock = self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20)
         async with lock:
             snapshot = await self.get_snapshot()
-            from .domain import workshop
+            from ..domain import workshop
             async with self.pool.acquire() as conn, conn.transaction():
                 await workshop.reconcile(conn, snapshot)
             moving_ids = [int(key) for key, own in snapshot.items()
@@ -732,7 +732,7 @@ class AnimalHarness:
         await self._refresh_registry()
         snapshot=await self.get_snapshot(); clock=game_time()
         batch = []
-        from .domain import workshop
+        from ..domain import workshop
         raw_resources = await self.redis.get('world:resources')
         resources = workshop.resource_state(json.loads(raw_resources) if raw_resources else [])
         self._workshop_events = []
@@ -741,7 +741,7 @@ class AnimalHarness:
         async with self.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
         world = await sync_weather(self.pool, self.redis, game_date(clock), self.publish)
-        from .domain.planting import advance_growth
+        from ..domain.planting import advance_growth
         async with self.pool.acquire() as conn:
             await advance_growth(conn, game_date(clock))
             if await self.redis.get('growth:pruned-day') != clock['day']:
@@ -783,7 +783,7 @@ class AnimalHarness:
                         friends_by_id=friends_by_id, fed_ids=fed_ids, directives=directives)
 
     async def _decide_tick(self, ctx: TickContext) -> None:
-        from .domain import workshop
+        from ..domain import workshop
         snapshot = zoo_snapshot(ctx.snapshot, self._workshop_snapshot)
         clock, batch = ctx.clock, ctx.events
         resources, world, plans, animals, friends_by_id, fed_ids, directives = (
@@ -848,9 +848,9 @@ class AnimalHarness:
                         continue
                 if await workshop.tick(self, aid, own, animal, activity, clock, resources, observations=batch):
                     own['updated_at'] = datetime.now(timezone.utc).isoformat()
-                    from .domain.schedule_progress import mark_completed
+                    from ..domain.schedule_progress import mark_completed
                     if mark_completed(own, clock, plans.get(aid, [])):
-                        from .domain.progression import award
+                        from ..domain.progression import award
                         await award(self, aid, 'schedule', game_date(clock), own)
                     continue
                 state = own['state']  # Production commits replace the copied own/state.
@@ -869,7 +869,7 @@ class AnimalHarness:
                         own['forageTarget'] = None
                     else: goals,target=self.destination_tiles(activity,own,snapshot,aid,animal); own["forageTarget"]=None
                     if not attending and activity in {'walk', 'rest', 'social', 'play', 'sunbathe', 'groom'}:
-                        from .domain.visitor_presence import approach_goal
+                        from ..domain.visitor_presence import approach_goal
                         nearby = await approach_goal(self.pool, self.redis, aid, animal, own, random)
                         if nearby:
                             goals = nearby
@@ -903,14 +903,14 @@ class AnimalHarness:
                     own.pop('signatureAction', None)
                     own.update(intentLabel=event['label'], phaseLabel=event['label'], actionAnim=event['animation'])
                     if event['eventType'] == 'morning_chorus':
-                        from .domain.species_behavior import eligible_actions
+                        from ..domain.species_behavior import eligible_actions
                         song = next((a for a in eligible_actions(animal, contexts, {}) if a.animation == 'note'), None)
                         if song:
                             own.update(signatureAction=song.id, phaseLabel=song.label, actionAnim='note')
                 else:
                     await signature_tick(self.pool, aid, animal, own, contexts, clock['day'])
-                from .domain.progression import award
-                from .domain.schedule_progress import mark_completed
+                from ..domain.progression import award
+                from ..domain.schedule_progress import mark_completed
                 if own.get('signatureAction'):
                     await award(self, aid, 'signature', game_date(clock), own)
                 if attending and own.get('phase') == 'acting' and own.get('growthEvent') != event['id']:
@@ -942,7 +942,7 @@ class AnimalHarness:
         # A job claim makes retries restart-safe; it never blocks animal ticks.
         try:
             if os.getenv('ZOO_SIMULATION') != '1':
-                from .domain.npc.director import run_jobs
+                from ..domain.npc.director import run_jobs
                 asyncio.create_task(run_jobs(self))
         except Exception:
             traceback.print_exc()

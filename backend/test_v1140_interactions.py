@@ -41,7 +41,7 @@ def test_craft_done_observation_matches_workshop_result(byproduct):
 
 
 def bare_harness(**attrs):
-    from app.harness import AnimalHarness
+    from app.world.animal_harness import AnimalHarness
     h = AnimalHarness.__new__(AnimalHarness)
     vars(h).update(attrs)
     return h
@@ -169,8 +169,8 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
             assert await db.fetchval('SELECT count(*) FROM animal_memories') == 1
             assert await db.fetchval("SELECT params->>'plot_id' FROM interaction_events WHERE event_type='steal_crop'") == str(plot)
             monkeypatch.setattr(legacy, '_user_state', AsyncMock())
-            monkeypatch.setattr('app.harness.game_date', lambda: day)
-            monkeypatch.setattr('app.harness.game_time', lambda: CLOCK)
+            monkeypatch.setattr('app.world.animal_harness.game_date', lambda: day)
+            monkeypatch.setattr('app.world.animal_harness.game_time', lambda: CLOCK)
             request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(harness=h, pool=pool, redis=redis)))
             result = await garden_routes.harvest(request, plot, {}, {'id': 7})
             assert result['recipient_animal_id'] == 1 and result['amount'] == 1
@@ -235,7 +235,8 @@ def test_help_gather_flushes_only_on_success(monkeypatch):
     from contextlib import asynccontextmanager
     from datetime import date
     from fastapi import HTTPException
-    from app import harness, workshop_routes
+    from app import workshop_routes
+    from app.world import animal_harness as harness
     from app.domain import workshop
     from test_v1130_brief2_database import database, own
 

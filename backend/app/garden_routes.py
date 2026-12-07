@@ -18,7 +18,7 @@ def identity(user, device):
 @router.get('/affinity')
 async def affinities(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
     from .domain.affinity import affinity_fields
-    from .harness import game_date
+    from .world.animal_harness import game_date
     from .domain.visitor_presence import heartbeat
     key = identity(user, deviceId)
     await heartbeat(request.app.state.redis, key)
@@ -48,7 +48,7 @@ async def visitor_stream(request: Request, deviceId: str | None = None, user=Dep
 
 @router.get('/garden')
 async def garden(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
-    from .harness import game_date
+    from .world.animal_harness import game_date
     day = game_date()
     key = identity(user, deviceId)
     async with request.app.state.pool.acquire() as conn:
@@ -76,7 +76,7 @@ async def mutation_snapshot(request, action):
 
 
 async def mutate(request, plot_id, body, user, action):
-    from .harness import game_date, game_time
+    from .world.animal_harness import game_date, game_time
     from .domain.legacy import _device, _user_state
     device = body.get('deviceId')
     key = identity(user, device)

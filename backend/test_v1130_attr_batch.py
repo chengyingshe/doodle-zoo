@@ -67,7 +67,7 @@ async def legacy_snapshot_daily(conn, snapshot, crash_after=None):
 
 
 def make_harness(pool):
-    from app.harness import AnimalHarness
+    from app.world.animal_harness import AnimalHarness
     h = object.__new__(AnimalHarness)
     h.pool = pool
     return h

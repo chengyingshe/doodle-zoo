@@ -22,7 +22,7 @@ from app.world.geometry import (world_map, animal_sector, HABITAT_SECTOR, safe_d
 
 ROOT = Path(__file__).resolve().parents[1]
 # Load the actual pure functions/methods without requiring the LLM SDK, DB or keys.
-source = ast.parse((ROOT / 'backend/app/harness.py').read_text())
+source = ast.parse((ROOT / 'backend/app/world/animal_harness.py').read_text())
 names = {'PLAN_RNG', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}
 functions = {'fallback_plan'}
 methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event', 'process_encounters'}
@@ -36,7 +36,7 @@ for node in source.body:
         nodes.append(node)
     elif isinstance(node, ast.ClassDef) and node.name == 'AnimalHarness':
         nodes.append(ast.ClassDef(name='HarnessRules', bases=[], keywords=[], body=[m for m in node.body if isinstance(m, (ast.FunctionDef, ast.AsyncFunctionDef)) and m.name in methods], decorator_list=[]))
-__package__ = 'app'  # Extracted methods retain their real relative-import context.
+__package__ = 'app.world'  # Extracted methods retain their real relative-import context.
 exec(compile(ast.fix_missing_locations(ast.Module(body=nodes, type_ignores=[])), '<harness-rules>', 'exec'))
 
 
