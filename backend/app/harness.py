@@ -22,7 +22,8 @@ from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
 
-from . import interactions, npc
+from . import npc
+from .domain import interactions
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from .core import clamp, llm_json, render_prompt, state_default
@@ -550,7 +551,7 @@ class AnimalHarness:
                         await conn.execute('INSERT INTO animal_memories(animal_id,importance,content,metadata) VALUES($1,3,$2,$3::jsonb)',
                                            aid, eaten['memory']['text'], {'gardenPlot': int(source_id.split(':')[1])})
                 if eaten and observations is not None:
-                    from .interactions import observation
+                    from .domain.interactions import observation
                     observations.append(observation('steal_crop', aid, own, food=source['label'],
                                                     plot_id=int(source_id.split(':')[1])))
             elif source:

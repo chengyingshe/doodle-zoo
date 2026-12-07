@@ -410,7 +410,7 @@ async def _complete(harness, aid, own, clock, now, *, observations=None):
     if event:
         harness._workshop_events.append(event)
         if observations is not None:
-            from .interactions import craft_observation
+            from .domain.interactions import craft_observation
             observations.append(craft_observation(event, own))
         if levelup:
             harness._workshop_events.append(levelup)

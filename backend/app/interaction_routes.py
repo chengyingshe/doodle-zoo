@@ -1,7 +1,7 @@
 """Public read-only interaction theater endpoints."""
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from .interactions import DETAILS, PARTICIPANTS, public_event
+from .domain.interactions import DETAILS, PARTICIPANTS, public_event
 
 router = APIRouter(prefix='/api')
 

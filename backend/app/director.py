@@ -8,7 +8,7 @@ import re
 
 import httpx
 
-from .interactions import persist, publish_rows
+from .domain.interactions import persist, publish_rows
 from .npc import note
 from .domain.planting import CROPS
 from app.domain.weather import weather_state

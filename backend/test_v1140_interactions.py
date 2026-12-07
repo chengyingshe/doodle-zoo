@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-from app import interactions
+from app.domain import interactions
 
 CLOCK = {'day': '2040-01-01', 'hhmm': '10:00'}
 
