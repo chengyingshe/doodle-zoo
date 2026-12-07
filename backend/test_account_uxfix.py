@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI, Depends
 from fastapi.testclient import TestClient
-from app import auth, legacy
+from app import auth
+from app.api import legacy as legacy_routes
+from app.domain import legacy
 
 
 class TokenTests(unittest.TestCase):
@@ -140,8 +142,8 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
             pool=SimpleNamespace(acquire=lambda: context(conn)),
             harness=SimpleNamespace(get_snapshot=AsyncMock(return_value={'7': {'state': {'satiety': 100}}})))) )
-        with patch.object(legacy, '_user_state', AsyncMock(return_value={'inventory': {'meat': 2}})):
-            result = await legacy.interact_animal(request, {'animalId': 7, 'action': 'feed', 'foodId': 'meat'}, {'id': 42, 'nickname': '园主'})
+        with patch.object(legacy_routes, '_user_state', AsyncMock(return_value={'inventory': {'meat': 2}})):
+            result = await legacy_routes.interact_animal(request, {'animalId': 7, 'action': 'feed', 'foodId': 'meat'}, {'id': 42, 'nickname': '园主'})
         self.assertEqual(result['feedEffect'], 'full')
         self.assertEqual(result['inventory'], {'meat': 2})
         self.assertEqual(result['satietyGain'], 0)
@@ -164,8 +166,8 @@ class ProgressTests(unittest.IsolatedAsyncioTestCase):
         conn = SimpleNamespace(fetch=AsyncMock(side_effect=fetch))
         request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
             pool=SimpleNamespace(acquire=context), harness=SimpleNamespace(get_snapshot=AsyncMock(return_value={})))) )
-        with patch.object(legacy, 'refresh_thumbnails', AsyncMock()):
-            result = await legacy.list_animals(request, 'device', {'id': 42})
+        with patch.object(legacy_routes, 'refresh_thumbnails', AsyncMock()):
+            result = await legacy_routes.list_animals(request, 'device', {'id': 42})
         self.assertEqual([animal['id'] for animal in result['popular']], [7, 8])
         self.assertTrue(result['keeperBoard'][0]['isMe'])
 

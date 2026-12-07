@@ -65,7 +65,7 @@ async def observe(db):
 
 
 def patch_clock(monkeypatch):
-    from app import legacy
+    from app.domain import legacy
     monkeypatch.setattr(legacy, 'datetime', FrozenDatetime)
     return legacy
 

@@ -509,7 +509,7 @@ async def adopt_guest(body: AdoptGuestIn, user=Depends(get_current_user)):
                   rate_count=d.rate_count,five_star_count=d.five_star_count,pick_count=d.pick_count,play_count=d.play_count,
                   soothe_count=d.soothe_count,achievements=d.achievements,tasks_date=d.tasks_date,tasks=d.tasks,updated_at=now()
                   FROM devices d WHERE u.id=$1 AND d.device_id=$2""", user["id"], body.deviceId)
-            from .legacy import merge_device_progress
+            from .domain.legacy import merge_device_progress
             await merge_device_progress(conn, user['id'], body.deviceId)
     return {"adoptedAnimalId": animal["id"] if animal else None}
 
@@ -566,7 +566,7 @@ async def panel(aid:int, deviceId:str|None=None, guestSessionId:str|None=None, u
             )
         )
     ))
-    from .legacy import _camel_animal
+    from .domain.legacy import _camel_animal
     rating_row = await app.state.pool.fetchrow("SELECT * FROM animals WHERE id=$1", aid)
     pub["animal"].update(_camel_animal(rating_row, deviceId, user["id"] if user else None, guestSessionId))
     pub["animal"]["isMine"] = is_owner
@@ -609,7 +609,8 @@ async def enqueue(body:EventIn, request:Request, user=Depends(get_current_user_o
     if not action: raise HTTPException(400,"action 须为 feed / pet / soothe / call")
     animal = await app.state.pool.fetchrow("SELECT species,diet,custom_foods,owner_user_id FROM animals WHERE id=$1",body.animalId)
     if not animal: raise HTTPException(404,"找不到这只动物")
-    from .legacy import interact_animal, record_visitor_action, visitor_name
+    from .api.legacy import interact_animal
+    from .domain.legacy import record_visitor_action, visitor_name
     if action == "feed":
         return await interact_animal(request, {**body.model_dump(), "action": "feed"}, user)
     progress = {}
@@ -748,7 +749,7 @@ async def manual_pair(aid:int,bid:int,kind:str="play"):
 
 
 try:
-    from .legacy import router as legacy_router
+    from .api.legacy import router as legacy_router
     app.include_router(legacy_router)
 except ImportError:
     @app.get("/api/state")

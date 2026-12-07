@@ -77,7 +77,7 @@ async def mutation_snapshot(request, action):
 
 async def mutate(request, plot_id, body, user, action):
     from .harness import game_date, game_time
-    from .legacy import _device, _user_state
+    from .domain.legacy import _device, _user_state
     device = body.get('deviceId')
     key = identity(user, device)
     try:

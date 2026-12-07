@@ -3,7 +3,7 @@ from datetime import date
 
 from app.core import apply_environment_state
 from ..interactions import NPC_NAMES, persist
-from app.legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods, take_source_food
+from ..legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods, take_source_food
 from app.world import tiles_of_address
 
 # One serving/check per window, including after a restart. No catch-up patrols.

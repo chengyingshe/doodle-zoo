@@ -1,5 +1,5 @@
 from app.schedule_progress import mark_completed
-from app.legacy import daily_tasks
+from app.domain.legacy import daily_tasks
 from datetime import date,timedelta
 
 

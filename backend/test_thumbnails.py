@@ -94,7 +94,7 @@ class ThumbnailTests(unittest.TestCase):
         self.assertEqual(keys, {"drawings/a.png", "frames/7-walk1.png"})
 
     def test_api_serializers_include_derivatives(self):
-        from app.legacy import _camel_animal
+        from app.domain.legacy import _camel_animal
         from app.main import public_animal
         row = dict(id=7, image_url="/img/test/drawings/a.png", frames={"walk1": "/img/test/frames/7.png"})
         t._index[("drawings/a.png", 640)] = "thumbs/drawings/a.png/640-hash.webp"

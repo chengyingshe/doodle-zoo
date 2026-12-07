@@ -79,7 +79,7 @@ def test_fix2_bamboo_placement_and_landmark_labels():
 
 def test_expansion_habitat_sources_and_resource_refill():
     from app.domain import workshop
-    from app.legacy import SOURCE_MAP
+    from app.domain.legacy import SOURCE_MAP
     world = world_map()
     scenarios = [('coast', 'coast-fish', '水池', 'pond'), ('snow-camp', 'camp-grass', '雪地', 'snow'),
                  ('tea-house', 'tea-bamboo', '竹林', 'bamboo'), ('lake-island', 'island-fish', '水池', 'pond')]

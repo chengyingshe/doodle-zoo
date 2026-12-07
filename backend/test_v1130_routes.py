@@ -55,7 +55,7 @@ async def database_gate(monkeypatch):
         from unittest.mock import AsyncMock
         # Legacy task-day refresh is orthogonal; exercise the actual garden route,
         # crop SQL, task SQL, snapshot lock/save, and mirror below.
-        monkeypatch.setitem(sys.modules, 'app.legacy', SimpleNamespace(
+        monkeypatch.setitem(sys.modules, 'app.domain.legacy', SimpleNamespace(
             _device=AsyncMock(), _user_state=AsyncMock()))
         await root.execute("INSERT INTO devices(device_id) VALUES('harvester')")
         lock = asyncio.Lock()
