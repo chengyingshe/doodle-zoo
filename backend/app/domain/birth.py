@@ -13,7 +13,7 @@ from app.infra.cache import create_cache
 from app.infra.db import create_pool
 from app.infra.llm import generate_image, llm_json
 from app.infra.storage import get_object, public_url, put_object
-from app.world import spawn_state
+from app.world.geometry import spawn_state
 from .species_behavior import behavior_fields
 from app.imaging import ensure_transparent_png
 from app.thumbnails import generate_thumbnails_safe

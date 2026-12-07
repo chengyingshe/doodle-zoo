@@ -2,7 +2,7 @@ import sys
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
-from app.world import (find_path, interact_tiles, is_walkable, migrate_snapshot_state,
+from app.world.geometry import (find_path, interact_tiles, is_walkable, migrate_snapshot_state,
                        tiles_of_address, world_map)
 
 

@@ -1,7 +1,7 @@
 """Regression checks for weather goals and species event arena contracts."""
 import pytest
 from datetime import date,timedelta
-from app.world import world_map,tiles_of_address,animal_sector,spawn_state
+from app.world.geometry import world_map,tiles_of_address,animal_sector,spawn_state
 from app.domain.behavior_overlay import overlay_plan,shelter_tiles
 from app.domain.weather import weather_for_date
 from test_uxfix_world_clock import fallback_plan,HarnessRules
@@ -43,7 +43,7 @@ def test_snapshot_normalizes_redis_empty_path_objects():
     import ast, asyncio
     from pathlib import Path
     from datetime import datetime, timezone
-    from app.world import advance_movement
+    from app.world.geometry import advance_movement
     tree = ast.parse((Path(__file__).parent/'app/harness.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AnimalHarness')
     method = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'snapshot_payload')

@@ -65,7 +65,7 @@ FOOD_SOURCES = [
     {"id": "orchard-apple", "label": "果园苹果树", "food": "apple", "emoji": "🍎", "habitats": ["果园"]},
     {"id": "meadow-seed", "label": "花田种子槽", "food": "seed", "emoji": "🌾", "habitats": ["花田"]},
 ]
-from app.world import world_map
+from app.world.geometry import world_map
 FOOD_SOURCES += world_map().get('foodSources', [])
 SOURCE_MAP = {source["id"]: source for source in FOOD_SOURCES}
 TASKS = [

@@ -27,7 +27,7 @@ def payload(aid, own):
 
 
 async def help_item(request, own):
-    from .world import animal_sector
+    from .world.geometry import animal_sector
     raw = await request.app.state.redis.get('world:resources')
     resources = workshop.resource_state(json.loads(raw) if raw else [])
     choices = [p for p in resources if p.get('sector', p.get('habitat')) == animal_sector(own)]

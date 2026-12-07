@@ -5,7 +5,7 @@ import math
 from world_harness.rng import RngService
 from world_harness.tick import window_status
 from app.domain.calendar import events_for_date, LABELS, roll
-from app.world import tiles_of_address, spawn_state
+from app.world.geometry import tiles_of_address, spawn_state
 from .species_behavior import species_key
 
 
@@ -20,7 +20,7 @@ _EVENT_RNG = RngService(lambda domain, key: f'{key[0]}:{key[1]}')
 
 
 def visitor_state(payload, eid, minute):
-    from app.world import animal_sector, world_map, is_walkable, start_path, advance_movement
+    from app.world.geometry import animal_sector, world_map, is_walkable, start_path, advance_movement
     rng=_EVENT_RNG.stream('visitor', (eid, minute//10))
     own=spawn_state(payload,rng)
     sector=animal_sector(payload)

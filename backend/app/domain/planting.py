@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from typing import Callable
 
 from app.domain.weather import weather_for_date
-from app.world import is_walkable, world_map
+from app.world.geometry import is_walkable, world_map
 
 CROPS = {
     'apple': {'satiety': 12, 'item_key': 'apple', 'label': '苹果树苗', 'days': 2, 'yield': 3},
@@ -163,7 +163,7 @@ async def _clear(conn, plot_id, version):
 
 def harvest_recipient(snapshot, row, item, amount):
     from . import workshop
-    from app.world import animal_sector
+    from app.world.geometry import animal_sector
     sector = 'grassland' if row['region'] == 'meadow' else 'forest'
     tile = plot_binding(row['region'], row['plot_index'])['tile']
     candidates = []

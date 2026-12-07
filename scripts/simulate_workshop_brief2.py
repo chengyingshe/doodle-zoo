@@ -121,7 +121,7 @@ async def run(args, result):
     import asyncpg
     from redis.asyncio import Redis
     import app.harness as hm
-    from app.world import spawn_state
+    from app.world.geometry import spawn_state
     backend = Path(hm.__file__).resolve().parents[1]
     result['sourceHashes'] = {str(p.relative_to(backend)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(backend.rglob('*.py'))}
     result['configHashes'] = {str(p.relative_to(backend)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(backend.rglob('*.json'))}

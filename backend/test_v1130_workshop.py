@@ -3,7 +3,7 @@ import asyncio
 import random
 import pytest
 from app.domain import workshop as w
-from app.world import spawn_state, is_walkable
+from app.world.geometry import spawn_state, is_walkable
 from test_uxfix_world_clock import HarnessRules, fallback_plan
 
 

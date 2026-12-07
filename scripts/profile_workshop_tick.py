@@ -73,7 +73,7 @@ def probe(harness, hm, workshop, conn, redis):
                 wrap(workshop, name, 'workshop.' + name, asynchronous=True)
             for name in ('station_assignment', 'persistent_target', 'target_recipe', 'primary_deficit'):
                 wrap(workshop, name, 'workshop.' + name)
-        world = importlib.import_module('app.world')
+        world = importlib.import_module('app.world.geometry')
         original = world.find_path
 
         def path(start, goal_tiles, animal=None):

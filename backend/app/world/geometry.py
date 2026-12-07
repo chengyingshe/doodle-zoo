@@ -8,7 +8,7 @@ from typing import Any
 
 from world_harness.grid import WorldGrid, advance_movement, movement_position
 
-MAP_PATH = Path(__file__).with_name("world_map.json")
+MAP_PATH = Path(__file__).parent.parent / "world_map.json"
 HABITAT_SECTOR = {"草原":"grassland", "竹林":"bamboo", "水池":"pond", "雪地":"snow", "林地":"forest", "雨林":"rainforest"}
 
 @lru_cache(maxsize=1)

@@ -33,7 +33,7 @@ from .domain.behavior_overlay import overlay_plan, default_activity, shelter_til
 from .world_runtime import sync_weather, read_world, signature_tick
 from .domain.events import execute_calendar
 from .domain.legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
-from .world import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
+from .world.geometry import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
                     spawn_state, start_path, tiles_of_address, world_map, safe_destination, is_walkable)
 

@@ -1,4 +1,4 @@
-from app import world
+from app.world import geometry as world
 
 
 def test_route_cache_keeps_ties_terrain_and_caller_ownership(monkeypatch):

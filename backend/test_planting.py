@@ -10,7 +10,7 @@ import pytest
 
 from app.domain.planting import (CROPS, MEADOW_TILES, PlantingError, advance_growth, animal_eat,
                           forage_sources, growth_progress, harvest, plant, plot_binding, visitor_key)
-from app.world import world_map, is_walkable
+from app.world.geometry import world_map, is_walkable
 
 DAY = date(2037, 4, 1)
 

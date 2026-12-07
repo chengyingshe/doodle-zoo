@@ -14,7 +14,7 @@ from pathlib import Path
 import random
 import time
 import uuid
-from app.world import animal_sector, find_path, nearest_walkable, start_path, advance_movement
+from app.world.geometry import animal_sector, find_path, nearest_walkable, start_path, advance_movement
 
 CONFIG = json.loads((Path(__file__).resolve().parents[1] / 'workshop_config.json').read_text())
 REGION_DIR = Path(os.getenv('WORLD_REGION_DIR', str(Path(__file__).resolve().parents[3] / 'scripts/world/regions')))

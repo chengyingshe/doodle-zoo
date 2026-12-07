@@ -422,7 +422,7 @@ async def retry_frames(aid:int, body:BirthRetryIn, user=Depends(get_current_user
 
 @app.get("/api/world/map")
 async def get_world_map():
-    from .world import world_map
+    from .world.geometry import world_map
     return world_map()
 
 

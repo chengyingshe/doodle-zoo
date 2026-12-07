@@ -3,7 +3,7 @@ from itertools import combinations
 
 from app.domain.expansion_animals import ROSTER
 from app.domain.legacy import FOOD_LABEL
-from app.world import HABITAT_SECTOR, animal_sector
+from app.world.geometry import HABITAT_SECTOR, animal_sector
 
 
 def test_expansion_roster_matches_approved_habitats_and_diets():

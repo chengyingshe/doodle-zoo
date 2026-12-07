@@ -17,7 +17,7 @@ from app.harness_clock import GAME_EPOCH, game_date, game_time
 from app.domain.behavior_overlay import overlay_plan, shelter_tiles
 from app.domain.weather import weather_for_date, season_for_date
 from app.world_runtime import read_world
-from app.world import (world_map, animal_sector, HABITAT_SECTOR, safe_destination,
+from app.world.geometry import (world_map, animal_sector, HABITAT_SECTOR, safe_destination,
                        is_walkable, tiles_of_address, find_path, spawn_state, advance_movement)
 
 ROOT = Path(__file__).resolve().parents[1]

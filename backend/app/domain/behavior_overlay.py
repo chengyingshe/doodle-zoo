@@ -1,7 +1,7 @@
 """Weather and nocturnal plan overlays, preserving twelve schedule entries."""
 import math
 from .species_behavior import behavior_fields
-from app.world import animal_sector, tiles_of_address, safe_destination, is_walkable
+from app.world.geometry import animal_sector, tiles_of_address, safe_destination, is_walkable
 
 
 def shelter_tiles(animal: dict, position: list) -> list:
