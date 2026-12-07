@@ -85,7 +85,7 @@ from .api.workshop import router as workshop_router
 app.include_router(workshop_router)
 from .api.interactions import router as interaction_router
 app.include_router(interaction_router)
-from .npc_routes import router as npc_router
+from .api.npc import router as npc_router
 app.include_router(npc_router)
 app.add_middleware(CORSMiddleware, allow_origins=["https://zoo.maxime-she.site"], allow_methods=["GET", "POST", "PUT", "DELETE"], allow_headers=["*"])
 
