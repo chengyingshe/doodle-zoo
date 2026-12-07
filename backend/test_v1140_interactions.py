@@ -293,7 +293,7 @@ def test_public_routes_and_named_sse(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app import main
-    from app.api import interactions as interaction_routes
+    from app.api import interactions as interaction_routes, world as world_routes
     from datetime import date, datetime, timezone
 
     def row(i):
@@ -323,8 +323,8 @@ def test_public_routes_and_named_sse(monkeypatch):
             side_effect=[{'data':json.dumps({'type':'interaction_batch','events':[first['events'][0]]})},
                          {'data':'{"action":"drink"}'}]))
         monkeypatch.setattr(main.app.state,'redis',SimpleNamespace(pubsub=lambda: pub),raising=False)
-        req=SimpleNamespace(is_disconnected=AsyncMock(side_effect=[False,False,True]))
-        response=await main.stream(req)
+        req=SimpleNamespace(app=main.app, is_disconnected=AsyncMock(side_effect=[False,False,True]))
+        response=await world_routes.stream(req)
         frames=[frame async for frame in response.body_iterator]
         assert frames[0].startswith('event: interaction\nid: 4\ndata: ')
         assert frames[1]=='data: {"action":"drink"}\n\n'

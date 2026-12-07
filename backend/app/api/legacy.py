@@ -222,10 +222,10 @@ async def interact_animal(request: Request, body: dict[str, Any] = Body(...), us
     if progression:
         await announce(request.app.state.harness, int(animal_id), progression['growth'])
     await note_visitor(request.app.state.harness, user, device_id, int(animal_id), nickname)
-    from app.main import settle_environment
+    from ..domain.settlement import settle_environment
     settle_kind = f"feed_{feed_effect}" if action == "feed" else ("soothe" if action == "soothe" else None)
     if settle_kind:
-        await settle_environment(int(animal_id), settle_kind, event["id"])
+        await settle_environment(request.app, int(animal_id), settle_kind, event["id"])
     result_animal = _camel_animal(animal, device_id, user["id"] if user else None)
     state = (await request.app.state.harness.get_snapshot()).get(str(animal_id), {}).get("state", {})
     for field in ("satiety", "energy", "mood"):

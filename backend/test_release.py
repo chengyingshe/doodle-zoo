@@ -26,6 +26,7 @@ except ImportError:
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from app import main
+from app.api import animals
 from app.domain import birth as birth_pipeline
 from app.domain import lifecycle
 from app.api.deps import get_current_user_optional
@@ -138,14 +139,14 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
         original = getattr(main.app.state, "pool", None)
         main.app.state.pool = app.state.pool
         try:
-            with patch.object(main, "ensure_transparent_png", return_value=b"png"), \
-                 patch.object(main, "put_object") as upload, \
-                 patch.object(main, "generate_thumbnails_safe") as thumbs, \
-                 patch.object(main.birth_pipeline, "delay", return_value=types.SimpleNamespace(id="job")), \
+            with patch.object(animals, "ensure_transparent_png", return_value=b"png"), \
+                 patch.object(animals, "put_object") as upload, \
+                 patch.object(animals, "generate_thumbnails_safe") as thumbs, \
+                 patch.object(animals.birth_pipeline, "delay", return_value=types.SimpleNamespace(id="job")), \
                  patch.dict(os.environ, MINIO_BUCKET="test"):
-                result = await main.analyze(image=types.SimpleNamespace(read=AsyncMock(return_value=b"input")),
+                result = await animals._analyze(main.app, image=types.SimpleNamespace(read=AsyncMock(return_value=b"input")),
                     name="test", randomName=False, deviceId="device", artistName="artist",
-                    guestSessionId=None, speciesMode="preset", speciesKey="cat", customSpecies=None,
+                    guestSessionId=None, speciesMode="preset", speciesKey="cat", customSpecies=None, expansionRoster=None,
                     user={"id": 1})
             self.assertEqual(result["animalId"], 7)
             thumbs.assert_called_once_with(upload.call_args.args[0], b"png")
@@ -183,9 +184,9 @@ class ReleaseTests(unittest.IsolatedAsyncioTestCase):
         image = types.SimpleNamespace(read=AsyncMock())
         try:
             with self.assertRaises(HTTPException) as error:
-                await main.analyze(image=image, name="test", randomName=False, deviceId="device",
+                await animals._analyze(main.app, image=image, name="test", randomName=False, deviceId="device",
                                    artistName="guest", guestSessionId="new", speciesMode="ai",
-                                   speciesKey=None, customSpecies=None, user=None)
+                                   speciesKey=None, customSpecies=None, expansionRoster=None, user=None)
             self.assertEqual(error.exception.status_code, 403)
             image.read.assert_not_awaited()
             self.assertIn("FROM devices", main.app.state.pool.fetchval.call_args.args[0])
@@ -213,15 +214,15 @@ class EndpointTests(unittest.TestCase):
         main.app.dependency_overrides[get_current_user_optional] = lambda: None
         try:
             client = TestClient(main.app)  # no lifespan: no real services
-            with patch.object(main, "delete_animal", AsyncMock(return_value=True)) as delete:
+            with patch.object(animals, "delete_animal", AsyncMock(return_value=True)) as delete:
                 response = client.post("/api/animals/7/release", json={"deviceId": "device", "guestSessionId": "session"})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json(), {"released": True, "animalId": 7})
                 self.assertEqual(delete.call_args.kwargs["guest_session_id"], "session")
-            with patch.object(main, "delete_animal", AsyncMock(return_value=False)):
+            with patch.object(animals, "delete_animal", AsyncMock(return_value=False)):
                 self.assertEqual(client.post("/api/animals/7/release", json={}).status_code, 404)
             for code in (403, 409, 503):
-                with patch.object(main, "delete_animal", AsyncMock(side_effect=HTTPException(code, "test"))):
+                with patch.object(animals, "delete_animal", AsyncMock(side_effect=HTTPException(code, "test"))):
                     self.assertEqual(client.post("/api/animals/7/release", json={}).status_code, code)
         finally:
             main.app.dependency_overrides.clear()

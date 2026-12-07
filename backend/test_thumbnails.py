@@ -95,7 +95,7 @@ class ThumbnailTests(unittest.TestCase):
 
     def test_api_serializers_include_derivatives(self):
         from app.domain.legacy import _camel_animal
-        from app.main import public_animal
+        from app.api.animals import public_animal
         row = dict(id=7, image_url="/img/test/drawings/a.png", frames={"walk1": "/img/test/frames/7.png"})
         t._index[("drawings/a.png", 640)] = "thumbs/drawings/a.png/640-hash.webp"
         for serializer in (_camel_animal, public_animal):
