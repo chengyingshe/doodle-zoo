@@ -6,7 +6,7 @@ from world_harness.rng import RngService
 from world_harness.tick import window_status
 from app.domain.calendar import events_for_date, LABELS, roll
 from .world import tiles_of_address, spawn_state
-from .species_behavior import species_key
+from .domain.species_behavior import species_key
 
 
 async def event_memory(conn, aid, event_id, text, importance=3):

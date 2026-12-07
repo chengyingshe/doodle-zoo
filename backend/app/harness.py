@@ -28,7 +28,7 @@ from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from .core import clamp, llm_json, render_prompt, state_default
 from app.domain.weather import weather_for_date, season_for_date
-from .behavior_overlay import overlay_plan, default_activity, shelter_tiles
+from .domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .world_runtime import sync_weather, read_world, signature_tick
 from .event_runtime import execute_calendar
 from .legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
@@ -280,7 +280,7 @@ class AnimalHarness:
         return event
 
     async def parrot_echo(self, aid, source_event):
-        from .species_behavior import species_key
+        from .domain.species_behavior import species_key
         from app.domain.calendar import roll
         if not aid: return
         animal = await self.pool.fetchrow('SELECT species,species_label FROM animals WHERE id=$1', aid)
@@ -902,7 +902,7 @@ class AnimalHarness:
                     own.pop('signatureAction', None)
                     own.update(intentLabel=event['label'], phaseLabel=event['label'], actionAnim=event['animation'])
                     if event['eventType'] == 'morning_chorus':
-                        from .species_behavior import eligible_actions
+                        from .domain.species_behavior import eligible_actions
                         song = next((a for a in eligible_actions(animal, contexts, {}) if a.animation == 'note'), None)
                         if song:
                             own.update(signatureAction=song.id, phaseLabel=song.label, actionAnim='note')

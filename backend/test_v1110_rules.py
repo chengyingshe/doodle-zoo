@@ -5,7 +5,7 @@ from datetime import date, timedelta
 import pytest
 
 from app.domain.weather import WEATHERS, WEIGHTS, season_for_date, weather_for_date, weather_state
-from app.species_behavior import SIGNATURE_POOLS, behavior_fields, eligible_actions
+from app.domain.species_behavior import SIGNATURE_POOLS, behavior_fields, eligible_actions
 
 
 @pytest.mark.parametrize('month,season', [(1,'winter'), (3,'spring'), (6,'summer'), (9,'autumn'), (12,'winter')])

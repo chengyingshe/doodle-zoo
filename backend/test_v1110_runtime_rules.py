@@ -2,7 +2,7 @@
 import pytest
 from datetime import date,timedelta
 from app.world import world_map,tiles_of_address,animal_sector,spawn_state
-from app.behavior_overlay import overlay_plan,shelter_tiles
+from app.domain.behavior_overlay import overlay_plan,shelter_tiles
 from app.domain.weather import weather_for_date
 from test_uxfix_world_clock import fallback_plan,HarnessRules
 
@@ -64,6 +64,6 @@ def test_snapshot_normalizes_redis_empty_path_objects():
 
 
 def test_signature_memory_is_not_a_daily_plan_version():
-    from app.species_behavior import eligible_actions
+    from app.domain.species_behavior import eligible_actions
     a={'species':'parrot','species_label':'鹦鹉'}
     assert all(x.context!='sunny' for x in eligible_actions(a,{'any','rain','fed'},{}))

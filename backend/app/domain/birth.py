@@ -14,7 +14,7 @@ from app.core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
                    render_prompt, state_default)
 from app.harness import AnimalHarness
 from app.world import spawn_state
-from app.species_behavior import behavior_fields
+from .species_behavior import behavior_fields
 from app.imaging import ensure_transparent_png
 from app.thumbnails import generate_thumbnails_safe
 
