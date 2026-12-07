@@ -7,11 +7,12 @@ from typing import Any
 
 
 from app.core import (POSES, POSE_PROMPTS, analyze_image, clamp, generate_image,
-                   get_object, llm_json, now_values, public_url, put_object,
+                   llm_json, now_values,
                    render_prompt, state_default)
 from app.harness import AnimalHarness
 from app.infra.cache import create_cache
 from app.infra.db import create_pool
+from app.infra.storage import get_object, public_url, put_object
 from app.world import spawn_state
 from .species_behavior import behavior_fields
 from app.imaging import ensure_transparent_png

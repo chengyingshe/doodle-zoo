@@ -6,11 +6,9 @@ import random
 import re
 import time
 from datetime import date, datetime, timezone
-from io import BytesIO
 from typing import Any
 
 import httpx
-from minio import Minio
 
 TRAITS = ("boldness", "curiosity", "sociability", "playfulness", "independence", "patience")
 ATTRS = ("ferocity", "speed", "size", "defense", "adaptability")
@@ -117,26 +115,6 @@ async def analyze_image(image: bytes, content_type: str, name: str, chosen_speci
     if diet not in ("食肉", "食草", "杂食"): diet = "杂食"
     label = default_label if chosen_species else str(raw.get("species_label") or default_label)[:80]
     return {"species": species, "species_label": label, "habitat": habitat, "diet": diet, "traits": value_reason_map(raw.get("traits"), TRAITS), "attrs": value_reason_map(raw.get("attrs"), ATTRS), "backstory": str(raw.get("backstory", ""))[:2000], "voice": str(raw.get("voice", ""))[:500], "keeper_comment": str(raw.get("keeper_comment", ""))[:1000]}, usage
-
-
-def minio_client() -> Minio:
-    endpoint = os.environ["MINIO_ENDPOINT"].replace("http://", "").replace("https://", "")
-    return Minio(endpoint, access_key=os.environ["MINIO_ACCESS_KEY"], secret_key=os.environ["MINIO_SECRET_KEY"], secure=os.environ["MINIO_ENDPOINT"].startswith("https://"))
-
-
-def put_object(key: str, data: bytes, content_type: str = "image/png") -> None:
-    minio_client().put_object(os.environ["MINIO_BUCKET"], key, BytesIO(data), len(data), content_type=content_type)
-
-
-def get_object(key: str) -> bytes:
-    response = minio_client().get_object(os.environ["MINIO_BUCKET"], key)
-    try: return response.read()
-    finally:
-        response.close(); response.release_conn()
-
-
-def public_url(key: str) -> str:
-    return "/img/" + os.environ["MINIO_BUCKET"] + "/" + key
 
 
 async def generate_image(reference: bytes, prompt: str) -> bytes:

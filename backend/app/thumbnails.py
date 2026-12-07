@@ -14,7 +14,7 @@ import time
 from io import BytesIO
 from urllib.parse import urlsplit
 
-from .core import minio_client, public_url
+from .infra.storage import minio_client, public_url
 from .imaging import webp_thumbnail
 
 log = logging.getLogger(__name__)
