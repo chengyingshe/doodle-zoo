@@ -67,3 +67,20 @@ async def signature_tick(pool, aid, animal, own, contexts, day):
         return
     own.update(phaseLabel=action.label, intentLabel=action.label,
                actionAnim=action.animation, signatureAction=action.id)
+
+
+def start_scheduler(app, run_daily_regression):
+    from apscheduler.schedulers.asyncio import AsyncIOScheduler
+    from world_harness.host import schedule_movement
+    from app.domain.lifecycle import cleanup_expired_guests, retry_animal_deletions
+
+    scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
+    scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
+    scheduler.add_job(app.state.harness.run_daily_cognition, "cron", hour=5, minute=0, id="daily-animal-cognition", max_instances=1, coalesce=True)
+    scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
+    schedule_movement(scheduler, app.state.harness.advance_paths, seconds=20, job_id="world-movement-advance")
+    scheduler.add_job(retry_animal_deletions, "interval", seconds=30, args=[app], id="animal-deletion-cleanup", max_instances=1)
+    from app.domain.npc.director import run_jobs
+    scheduler.add_job(run_jobs, "interval", seconds=15, args=[app.state.harness], id="npc-director", max_instances=1, coalesce=True)
+    scheduler.start()
+    return scheduler

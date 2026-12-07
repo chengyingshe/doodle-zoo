@@ -7,14 +7,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
-from world_harness.host import schedule_movement, start_decisions
+from world_harness.host import start_decisions
 
 from .config import (RELATIONSHIP_MAJOR_EVENTS, dynamics_daily_drift_cap,
                      dynamics_regression_rate, dynamics_slow_band,
@@ -23,14 +22,15 @@ from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES
                    now_values, random_name,
                    render_prompt, state_default)
 from .world.animal_harness import AnimalHarness
+from .world.runtime import start_scheduler
 from .infra.cache import create_cache
-from .infra.db import create_pool
+from .infra.db import create_pool, replay_sql_migrations
 from .infra.llm import generate_image, llm_json
 from .infra.storage import get_object, public_url, put_object
 from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
 from .tasks import birth_pipeline
-from .domain.lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal, retry_animal_deletions
+from .domain.lifecycle import delete_animal, release_guest_animal
 from .domain.accounts import AuthError, seed_admin
 from .api.auth import auth_error_handler, router as auth_router
 from .api.deps import get_current_admin, get_current_user, get_current_user_optional
@@ -39,15 +39,7 @@ from .api.deps import get_current_admin, get_current_user, get_current_user_opti
 async def lifespan(app: FastAPI):
     validate_environment()
     app.state.pool = await create_pool(max_size=8)
-    migrations = os.path.join(os.path.dirname(__file__), "..", "migrations")
-    if os.path.isdir(migrations):
-        async with app.state.pool.acquire() as conn:
-            for name in sorted(os.listdir(migrations)):
-                if name.endswith(".sql"):
-                    sql = open(os.path.join(migrations, name)).read()
-                    if name == "001_initial.sql":
-                        sql = sql.replace("ON CONFLICT (id) DO UPDATE SET next_id = 1, next_custom_id = 1;", "ON CONFLICT (id) DO NOTHING;")
-                    await conn.execute(sql)
+    await replay_sql_migrations(app.state.pool)
     app.state.redis = create_cache()
     await seed_admin(app.state.pool)
     app.state.delete_animal = lambda aid: delete_animal(app, aid)
@@ -57,15 +49,7 @@ async def lifespan(app: FastAPI):
     app.state.legacy_frames_handler = legacy_frames
     await app.state.harness.restore()
     task = start_decisions(app.state.harness.loop)
-    scheduler = AsyncIOScheduler(timezone="Asia/Shanghai")
-    scheduler.add_job(run_daily_regression, "cron", hour=0, minute=0, id="daily-growth-regression", max_instances=1, coalesce=True)
-    scheduler.add_job(app.state.harness.run_daily_cognition, "cron", hour=5, minute=0, id="daily-animal-cognition", max_instances=1, coalesce=True)
-    scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
-    schedule_movement(scheduler, app.state.harness.advance_paths, seconds=20, job_id="world-movement-advance")
-    scheduler.add_job(retry_animal_deletions, "interval", seconds=30, args=[app], id="animal-deletion-cleanup", max_instances=1)
-    from .domain.npc.director import run_jobs
-    scheduler.add_job(run_jobs, "interval", seconds=15, args=[app.state.harness], id="npc-director", max_instances=1, coalesce=True)
-    scheduler.start()
+    scheduler = start_scheduler(app, run_daily_regression)
     app.state.scheduler = scheduler
     try: yield
     finally:
