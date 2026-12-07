@@ -9,6 +9,9 @@ def test_route_cache_keeps_ties_terrain_and_caller_ownership(monkeypatch):
     grid['layers']['collision'][4][4] = 1
     monkeypatch.setattr(world, 'world_map', lambda: grid)
     goals = [(5, 5), (3, 7)]
+    # Let the public entry point invalidate caches for the replacement map
+    # before calling its private routing implementation directly.
+    world.find_path((3, 5), goals)
     for animal in ({'sector': 'forest'}, {'sector': 'pond'}):
         for start in ((3, 5), (4, 4), (6, 6)):
             anchor = world.nearest_walkable(start, animal)
