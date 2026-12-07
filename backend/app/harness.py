@@ -847,7 +847,7 @@ class AnimalHarness:
                         continue
                 if await workshop.tick(self, aid, own, animal, activity, clock, resources, observations=batch):
                     own['updated_at'] = datetime.now(timezone.utc).isoformat()
-                    from .schedule_progress import mark_completed
+                    from .domain.schedule_progress import mark_completed
                     if mark_completed(own, clock, plans.get(aid, [])):
                         from .domain.progression import award
                         await award(self, aid, 'schedule', game_date(clock), own)
@@ -909,7 +909,7 @@ class AnimalHarness:
                 else:
                     await signature_tick(self.pool, aid, animal, own, contexts, clock['day'])
                 from .domain.progression import award
-                from .schedule_progress import mark_completed
+                from .domain.schedule_progress import mark_completed
                 if own.get('signatureAction'):
                     await award(self, aid, 'signature', game_date(clock), own)
                 if attending and own.get('phase') == 'acting' and own.get('growthEvent') != event['id']:
