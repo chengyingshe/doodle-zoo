@@ -1,4 +1,3 @@
-BEGIN;
 CREATE TABLE IF NOT EXISTS garden_plots (
     id BIGSERIAL PRIMARY KEY,
     region TEXT NOT NULL CHECK (region IN ('meadow','orchard')),
@@ -22,4 +21,3 @@ CREATE TABLE IF NOT EXISTS garden_daily_plantings (
 INSERT INTO garden_plots(region,plot_index)
 SELECT region, i FROM unnest(ARRAY['meadow','orchard']) AS region CROSS JOIN generate_series(0,5) AS i
 ON CONFLICT (region,plot_index) DO NOTHING;
-COMMIT;

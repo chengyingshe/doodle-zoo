@@ -1,4 +1,3 @@
-BEGIN;
 SELECT pg_advisory_xact_lock(1130018);
 CREATE TABLE IF NOT EXISTS animal_inventory (
  animal_id BIGINT NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
@@ -14,4 +13,3 @@ CREATE TABLE IF NOT EXISTS help_gather_daily (
  visitor_key TEXT NOT NULL, animal_id BIGINT NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
  game_date DATE NOT NULL, PRIMARY KEY(visitor_key,animal_id,game_date)
 );
-COMMIT;

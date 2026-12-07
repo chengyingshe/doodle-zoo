@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS users (
   id bigint PRIMARY KEY,
@@ -52,5 +51,3 @@ END $$;
 CREATE INDEX IF NOT EXISTS animals_owner_user_idx ON animals(owner_user_id);
 CREATE INDEX IF NOT EXISTS animals_guest_lifecycle_idx ON animals(guest_created, guest_released, last_heartbeat_at);
 CREATE INDEX IF NOT EXISTS animals_device_idx ON animals(device_id);
-
-COMMIT;

@@ -45,7 +45,7 @@ async def database():
           CREATE TABLE sources(id text primary key,stock int,updated_at bigint);
           CREATE TABLE trees(id text primary key,apples int,updated_at bigint)''')
         for name in ('021_interaction_events.sql', '022_npc.sql'):
-            await conn.execute((BACKEND / 'migrations').joinpath(name).read_text())
+            await conn.execute((BACKEND / 'alembic/versions/baseline_sql').joinpath(name).read_text())
         @asynccontextmanager
         async def acquire():
             yield conn

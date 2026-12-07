@@ -10,7 +10,6 @@ services:
       POSTGRES_USER: zoo
     volumes:
       - /data/disk/projects/zoo-prod/postgres:/var/lib/postgresql/data
-      - ./backend/migrations:/docker-entrypoint-initdb.d:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U zoo -d zoo"]
       interval: 5s

@@ -1,4 +1,3 @@
-BEGIN;
 -- Quota is a device lifetime fact, not a count of surviving animals.
 ALTER TABLE devices ADD COLUMN IF NOT EXISTS guest_created boolean NOT NULL DEFAULT false;
 INSERT INTO devices(device_id,guest_created)
@@ -11,4 +10,3 @@ CREATE TABLE IF NOT EXISTS animal_deletions (
   event jsonb NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now()
 );
-COMMIT;

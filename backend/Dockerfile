@@ -15,6 +15,7 @@ COPY wheels/ ./wheels/
 COPY world_harness-wheel.sha256 .
 RUN sha256sum -c world_harness-wheel.sha256 && uv pip install --system --no-index --no-deps ./wheels/world_harness-0.1.0a1-py3-none-any.whl
 COPY app ./app
-COPY migrations ./migrations
+COPY alembic.ini .
+COPY alembic ./alembic
 EXPOSE 8000
 CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]

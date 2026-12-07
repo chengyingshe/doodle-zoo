@@ -14,7 +14,8 @@ from .domain.accounts import AuthError, seed_admin
 from .domain.lifecycle import delete_animal
 from .domain.settlement import run_daily_regression
 from .infra.cache import create_cache
-from .infra.db import create_pool, replay_sql_migrations
+from .infra.db import create_pool
+from .infra.migrate import migrate
 from .world.animal_harness import AnimalHarness
 from .world.runtime import start_scheduler
 
@@ -22,8 +23,8 @@ from .world.runtime import start_scheduler
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     validate_environment()
+    await asyncio.to_thread(migrate)
     app.state.pool = await create_pool(max_size=8)
-    await replay_sql_migrations(app.state.pool)
     app.state.redis = create_cache()
     await seed_admin(app.state.pool)
     app.state.delete_animal = lambda aid: delete_animal(app, aid)

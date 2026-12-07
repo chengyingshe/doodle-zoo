@@ -1,4 +1,3 @@
-BEGIN;
 SELECT pg_advisory_xact_lock(1120015);
 ALTER TABLE animals ADD COLUMN IF NOT EXISTS exp INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE animals ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1;
@@ -45,4 +44,3 @@ WITH clock AS (
 )
 INSERT INTO exp_events(animal_id,game_date,source,amount) SELECT id,day,'backfill',amount FROM updated;
 INSERT INTO growth_initialization(id) VALUES(1) ON CONFLICT DO NOTHING;
-COMMIT;

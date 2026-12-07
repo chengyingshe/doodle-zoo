@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS job_runs (
   id bigserial PRIMARY KEY,
@@ -11,5 +10,3 @@ CREATE TABLE IF NOT EXISTS job_runs (
 
 CREATE INDEX IF NOT EXISTS job_runs_name_started_idx
   ON job_runs(job_name, started_at DESC);
-
-COMMIT;

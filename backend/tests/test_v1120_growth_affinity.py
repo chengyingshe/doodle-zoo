@@ -88,9 +88,9 @@ def test_postgres_transactions_concurrency_and_merge():
                 CREATE TABLE animal_memories(id bigserial,animal_id bigint,importance int,content text);
                 INSERT INTO animals VALUES(1,now()-interval '1 day'),(2,now());''')
             for migration in ('015_growth.sql','016_affinity.sql'):
-                await admin.execute((BACKEND/'migrations'/migration).read_text())
+                await admin.execute((BACKEND/'alembic/versions/baseline_sql'/migration).read_text())
             assert await admin.fetchval('SELECT count(*) FROM exp_events WHERE source=\'backfill\'') == 2
-            await admin.execute((BACKEND/'migrations'/'015_growth.sql').read_text())
+            await admin.execute((BACKEND/'alembic/versions/baseline_sql'/'015_growth.sql').read_text())
             assert await admin.fetchval('SELECT count(*) FROM exp_events WHERE source=\'backfill\'') == 2
             await admin.execute('UPDATE animals SET exp=49,level=1 WHERE id=1')
             pool = await asyncpg.create_pool(dsn,min_size=1,max_size=6,server_settings={'search_path':schema})

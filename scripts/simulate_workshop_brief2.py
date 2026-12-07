@@ -71,7 +71,7 @@ async def private_fixture(conn, fixture_path, backend):
     schema = 'brief2_' + str(os.getpid())
     await conn.execute('CREATE SCHEMA ' + quote(schema))
     await conn.execute('SET LOCAL search_path TO ' + quote(schema) + ',pg_catalog')
-    tables = [r[0] for r in await conn.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")]
+    tables = [r[0] for r in await conn.fetch("SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename!='alembic_version' ORDER BY tablename")]
     fixture = json.loads(fixture_path.read_text()) if fixture_path.exists() else None
     rows = fixture['tables'] if fixture else {}
     for table in tables:
@@ -79,7 +79,7 @@ async def private_fixture(conn, fixture_path, backend):
         await conn.execute(f'CREATE TABLE {q} (LIKE public.{q} INCLUDING ALL)')
         if not fixture:
             rows[table] = json.loads(await conn.fetchval(f"SELECT COALESCE(json_agg(t),'[]'::json)::text FROM (SELECT * FROM public.{q} ORDER BY 1) t"))
-        require(table in rows or table in {'animal_inventory_version', 'gather_stats_daily', 'help_gather_log'}, 'Fixture schema changed: ' + table)
+        require(table in rows or table in {'animal_inventory_version', 'gather_stats_daily', 'help_gather_log', 'interaction_events', 'npc_rounds', 'npc_director_jobs', 'npc_ai_quota', 'npc_ai_audit'}, 'Fixture schema changed: ' + table)
         if rows.get(table):
             # A concurrent candidate migration may add columns after fixture export.
             # Omitted fixture columns must use table defaults, never explicit NULL.
@@ -91,11 +91,6 @@ async def private_fixture(conn, fixture_path, backend):
                 maximum = await conn.fetchval(f'SELECT COALESCE(max({quote(col["column_name"])}),0)+1 FROM {q}')
                 await conn.execute(f'CREATE SEQUENCE {seq} START WITH {max(1, maximum)}')
                 await conn.execute(f"ALTER TABLE {q} ALTER COLUMN {quote(col['column_name'])} SET DEFAULT nextval('{schema}.{seq}')")
-    # Apply candidate revision only inside private schema, never to public.
-    migration = backend / 'migrations/019_workshop_revision.sql'
-    if migration.exists():
-        sql = migration.read_text().replace('BEGIN;', '').replace('COMMIT;', '')
-        await conn.execute(sql)
     # Application SQL now() follows the very same simulated epoch. CURRENT_DATE
     # remains database real date (disclosed), as do Redis TTLs.
     await conn.execute("CREATE FUNCTION now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT to_timestamp(current_setting('brief2.epoch')::double precision) $$")
@@ -108,7 +103,7 @@ async def private_fixture(conn, fixture_path, backend):
 async def run(args, result):
     db = urlsplit(os.environ.get('DATABASE_URL', ''))
     rd = urlsplit(os.environ.get('REDIS_URL', ''))
-    require(db.hostname == 'zoo-v1110-r5-db' and db.scheme in ('postgres', 'postgresql'), 'Isolated DB hostname required')
+    require(db.hostname in {'zoo-v1110-r5-db', 'zoo-resume2-alembic-db'} and db.scheme in ('postgres', 'postgresql'), 'Isolated DB hostname required')
     require(rd.hostname == 'zoo-v1110-r5-redis' and rd.scheme == 'redis', 'Isolated Redis hostname required')
     require(not db.query and not db.fragment and not rd.query and not rd.fragment, 'URL overrides forbidden')
     mem = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())

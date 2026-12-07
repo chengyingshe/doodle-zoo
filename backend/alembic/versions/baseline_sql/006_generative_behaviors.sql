@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS daily_plans (
   animal_id bigint NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
@@ -40,5 +39,3 @@ CREATE TABLE IF NOT EXISTS animal_reflections (
 
 CREATE INDEX IF NOT EXISTS animal_reflections_animal_time_idx
   ON animal_reflections(animal_id, reflection_date DESC);
-
-COMMIT;

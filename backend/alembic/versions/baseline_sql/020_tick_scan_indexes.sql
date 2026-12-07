@@ -1,4 +1,3 @@
-BEGIN;
 SELECT pg_advisory_xact_lock(1130020);
 -- Tick scans widen as exp/inventory upserts leave dead tuples on full pages.
 -- Lower fillfactor and rewrite once so those updates stay HOT (no new index
@@ -41,4 +40,3 @@ DO $$ BEGIN
  CREATE INDEX IF NOT EXISTS exp_events_animal_id_idx ON exp_events(animal_id,id DESC);
  END IF;
 END $$;
-COMMIT;

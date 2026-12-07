@@ -1,4 +1,3 @@
-BEGIN;
 SELECT pg_advisory_xact_lock(1150022);
 CREATE TABLE IF NOT EXISTS npc_rounds (
   game_day date NOT NULL,
@@ -36,4 +35,3 @@ CREATE TABLE IF NOT EXISTS npc_ai_audit (
 );
 CREATE INDEX IF NOT EXISTS npc_ai_audit_time ON npc_ai_audit(started_at);
 CREATE INDEX IF NOT EXISTS interaction_events_npc_today ON interaction_events(game_day,actor_id,id DESC) WHERE actor_type='npc';
-COMMIT;

@@ -1,4 +1,3 @@
-BEGIN;
 CREATE TABLE IF NOT EXISTS visitor_affinity (
  visitor_key TEXT NOT NULL,
  animal_id BIGINT NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
@@ -15,4 +14,3 @@ CREATE TABLE IF NOT EXISTS affinity_daily (
  amount INTEGER NOT NULL DEFAULT 0 CHECK(amount BETWEEN 0 AND 6),
  PRIMARY KEY(visitor_key,animal_id,game_date)
 );
-COMMIT;

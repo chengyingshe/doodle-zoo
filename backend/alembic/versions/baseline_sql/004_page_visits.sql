@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS page_visits (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -12,5 +11,3 @@ CREATE INDEX IF NOT EXISTS ix_page_visits_visitor_id
 
 CREATE INDEX IF NOT EXISTS ix_page_visits_created_at
   ON page_visits(created_at);
-
-COMMIT;

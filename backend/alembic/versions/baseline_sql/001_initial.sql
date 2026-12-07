@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS meta (
   id integer PRIMARY KEY,
@@ -144,6 +143,4 @@ CREATE TABLE IF NOT EXISTS attr_snapshots (
 
 INSERT INTO meta (id, next_id, next_custom_id)
 VALUES (1, 1, 1)
-ON CONFLICT (id) DO UPDATE SET next_id = 1, next_custom_id = 1;
-
-COMMIT;
+ON CONFLICT (id) DO NOTHING;

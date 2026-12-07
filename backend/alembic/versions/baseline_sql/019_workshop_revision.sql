@@ -1,4 +1,3 @@
-BEGIN;
 SELECT pg_advisory_xact_lock(1130019);
 ALTER TABLE animal_inventory ADD COLUMN IF NOT EXISTS location TEXT NOT NULL DEFAULT 'bag' CHECK(location IN ('bag','collection'));
 ALTER TABLE animal_inventory ADD COLUMN IF NOT EXISTS version BIGINT NOT NULL DEFAULT 0;
@@ -47,4 +46,3 @@ DO $$ BEGIN
  CREATE INDEX IF NOT EXISTS animals_born_id_idx ON animals(id) WHERE birth_status='born';
  END IF;
 END $$;
-COMMIT;

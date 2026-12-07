@@ -1,4 +1,3 @@
-BEGIN;
 SELECT pg_advisory_xact_lock(1140021);
 CREATE TABLE IF NOT EXISTS interaction_events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -16,4 +15,3 @@ CREATE TABLE IF NOT EXISTS interaction_events (
 );
 CREATE INDEX IF NOT EXISTS interaction_events_actor_idx ON interaction_events(actor_id, id DESC);
 CREATE INDEX IF NOT EXISTS interaction_events_target_idx ON interaction_events(target_id, id DESC) WHERE target_id IS NOT NULL;
-COMMIT;

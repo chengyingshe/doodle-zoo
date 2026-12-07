@@ -1,4 +1,3 @@
-BEGIN;
 
 CREATE TABLE IF NOT EXISTS birth_jobs (
   animal_id bigint PRIMARY KEY REFERENCES animals(id) ON DELETE CASCADE,
@@ -23,5 +22,3 @@ CREATE TABLE IF NOT EXISTS agent_states (
 
 CREATE INDEX IF NOT EXISTS world_events_ts_idx ON world_events(ts DESC);
 CREATE INDEX IF NOT EXISTS relationships_b_idx ON relationships(b_id);
-
-COMMIT;
