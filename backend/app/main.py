@@ -83,7 +83,7 @@ from .api.garden import router as garden_router
 app.include_router(garden_router)
 from .api.workshop import router as workshop_router
 app.include_router(workshop_router)
-from .interaction_routes import router as interaction_router
+from .api.interactions import router as interaction_router
 app.include_router(interaction_router)
 from .npc_routes import router as npc_router
 app.include_router(npc_router)

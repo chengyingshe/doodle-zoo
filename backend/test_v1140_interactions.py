@@ -292,7 +292,8 @@ def test_help_gather_flushes_only_on_success(monkeypatch):
 def test_public_routes_and_named_sse(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
-    from app import interaction_routes, main
+    from app import main
+    from app.api import interactions as interaction_routes
     from datetime import date, datetime, timezone
 
     def row(i):

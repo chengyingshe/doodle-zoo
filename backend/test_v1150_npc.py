@@ -18,7 +18,8 @@ except ImportError:
     pkg=types.ModuleType('agentscope');pkg.__path__=[];sys.modules['agentscope']=pkg
     for mod,sym in (('agent','Agent'),('credential','OpenAICredential'),('formatter','OpenAIMultiAgentFormatter'),('model','OpenAIChatModel'),('state','AgentState')):
         m=types.ModuleType('agentscope.'+mod);setattr(m,sym,type(sym,(),{}));sys.modules['agentscope.'+mod]=m
-from app import interaction_routes, npc_routes
+from app import npc_routes
+from app.api import interactions as interaction_routes
 from app.domain import npc
 from app.domain.npc import director
 from app.domain import interactions

@@ -1,7 +1,7 @@
 """Public read-only interaction theater endpoints."""
 from fastapi import APIRouter, HTTPException, Query, Request
 
-from .domain.interactions import DETAILS, PARTICIPANTS, public_event
+from ..domain.interactions import DETAILS, PARTICIPANTS, public_event
 
 router = APIRouter(prefix='/api')
 
@@ -29,7 +29,7 @@ async def page(pool, limit, before, aid=None):
 @router.get('/world/interactions')
 async def world(request: Request, limit: int = Query(50, ge=1, le=100),
                 before_id: int = Query(2**63-1, ge=1, le=2**63-1)):
-    from .world.animal_harness import game_date
+    from ..world.animal_harness import game_date
     pool = request.app.state.pool
     result = await page(pool, limit, before_id)
     if before_id == 2**63-1:
