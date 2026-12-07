@@ -11,6 +11,8 @@ import pytest
 
 from app.domain import interactions
 
+from conftest import BACKEND
+
 CLOCK = {'day': '2040-01-01', 'hhmm': '10:00'}
 
 
@@ -107,16 +109,16 @@ def test_observation_preserves_relationship_settlement(kind, affinity, trust, ex
 
 
 @pytest.mark.skipif(not os.getenv('WORKSHOP_TEST_DSN'), reason='requires isolated Postgres')
-def test_migration_replay_retention_and_id_hash():
+def test_migration_replay_retention_and_id_hash(workshop_dsn):
     import asyncpg
 
     async def run():
-        conn = await asyncpg.connect(os.environ['WORKSHOP_TEST_DSN'])
+        conn = await asyncpg.connect(workshop_dsn)
         schema = 'v1140_observation_' + uuid4().hex
         try:
             await conn.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
             await conn.execute(f'CREATE SCHEMA {schema}; SET search_path TO {schema},pg_catalog')
-            ddl = Path(__file__).with_name('migrations').joinpath('021_interaction_events.sql').read_text()
+            ddl = (BACKEND / 'migrations').joinpath('021_interaction_events.sql').read_text()
             await conn.execute(ddl)
             await conn.execute(ddl)
             row = interactions.observation('groom', 1, {'habitat': '林地'})
@@ -146,7 +148,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
         async with database() as (db, _):
             await db.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
             await db.execute("ALTER TABLE animal_memories ADD COLUMN metadata jsonb; ALTER TABLE users ADD COLUMN tasks jsonb, ADD COLUMN pick_count integer DEFAULT 0; ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born', ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text")
-            await db.execute(Path(__file__).with_name('migrations').joinpath('021_interaction_events.sql').read_text())
+            await db.execute((BACKEND / 'migrations').joinpath('021_interaction_events.sql').read_text())
             from datetime import date, timedelta
             day = date.fromisoformat(CLOCK['day'])
             plot = await db.fetchval("SELECT min(id) FROM garden_plots WHERE region='meadow'")
@@ -245,7 +247,7 @@ def test_help_gather_flushes_only_on_success(monkeypatch):
             await db.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
             await db.execute('''ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born',
                 ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text''')
-            migrations = Path(__file__).with_name('migrations')
+            migrations = BACKEND / 'migrations'
             for name in ('016_affinity.sql', '021_interaction_events.sql'):
                 await db.execute((migrations / name).read_text())
 

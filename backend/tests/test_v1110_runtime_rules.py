@@ -5,8 +5,10 @@ from app.world.geometry import world_map,tiles_of_address,animal_sector,spawn_st
 from app.domain.behavior_overlay import overlay_plan,shelter_tiles
 from app.domain.weather import weather_for_date
 from test_uxfix_world_clock import fallback_plan,HarnessRules
+from conftest import BACKEND
 
 @pytest.mark.parametrize('address',['meadow:social','orchard:activity','mushroom-forest:social','town:social','snow:activity'])
+
 def test_event_arenas_are_real(address):
     assert tiles_of_address(address)
 
@@ -34,7 +36,7 @@ def test_winter_sunbathe_goals_exist():
 def test_http_snapshot_delegates_world_payload():
     import ast
     from pathlib import Path
-    tree=ast.parse((Path(__file__).parent/'app/main.py').read_text())
+    tree=ast.parse((BACKEND/'app/api/world.py').read_text())
     route=next(n for n in tree.body if isinstance(n,ast.AsyncFunctionDef) and n.name=='world_snapshot')
     assert any(isinstance(n,ast.Attribute) and n.attr=='snapshot_payload' for n in ast.walk(route))
 
@@ -44,7 +46,7 @@ def test_snapshot_normalizes_redis_empty_path_objects():
     from pathlib import Path
     from datetime import datetime, timezone
     from app.world.geometry import advance_movement
-    tree = ast.parse((Path(__file__).parent/'app/world/animal_harness.py').read_text())
+    tree = ast.parse((BACKEND/'app/world/animal_harness.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AnimalHarness')
     method = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'snapshot_payload')
     async def read_world(*args): return {'weather': 'sunny'}

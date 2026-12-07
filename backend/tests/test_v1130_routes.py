@@ -15,6 +15,8 @@ from app.domain import workshop
 from app.domain import planting
 
 
+from conftest import BACKEND
+
 def test_public_payload_is_read_only():
     own = {'state': {'satiety': 50}}
     assert routes.payload(1, own)['inventory'] == {}
@@ -50,7 +52,7 @@ async def database_gate(monkeypatch):
                 keeper_points integer NOT NULL DEFAULT 0, pick_count integer NOT NULL DEFAULT 0, tasks jsonb DEFAULT '{}');
             INSERT INTO users(id) VALUES(7);''')
         for name in ('016_affinity.sql', '017_planting.sql', '018_workshop.sql', '019_workshop_revision.sql'):
-            await root.execute((Path(__file__).parent / 'migrations' / name).read_text())
+            await root.execute((BACKEND / 'migrations' / name).read_text())
         pool = await asyncpg.create_pool(os.environ['WORKSHOP_TEST_DSN'], min_size=1, max_size=5,
                                          server_settings={'search_path': schema})
         from unittest.mock import AsyncMock

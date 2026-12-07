@@ -11,6 +11,8 @@ import time
 from datetime import date, datetime, timezone, timedelta
 from typing import Any
 
+from conftest import BACKEND
+
 sys.path.insert(0, str(Path(__file__).parent))
 from world_harness.rng import RngService
 from app.world.harness_clock import GAME_EPOCH, game_date, game_time
@@ -20,7 +22,7 @@ from app.world.runtime import read_world
 from app.world.geometry import (world_map, animal_sector, HABITAT_SECTOR, safe_destination,
                        is_walkable, tiles_of_address, find_path, spawn_state, advance_movement)
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = BACKEND.parent
 # Load the actual pure functions/methods without requiring the LLM SDK, DB or keys.
 source = ast.parse((ROOT / 'backend/app/world/animal_harness.py').read_text())
 names = {'PLAN_RNG', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}

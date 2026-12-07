@@ -11,6 +11,8 @@ from app import thumbnails as t
 from app.imaging import webp_thumbnail
 
 
+from conftest import BACKEND
+
 def png(color=(240, 30, 60, 128), size=(1000, 500)):
     image = Image.new("RGBA", size, color)
     out = BytesIO()
@@ -85,7 +87,7 @@ class ThumbnailTests(unittest.TestCase):
     def test_backfill_only_referenced_drawings_and_frames(self):
         import importlib.util
         from pathlib import Path
-        path = Path(__file__).resolve().parents[1] / "scripts" / "backfill-thumbs.py"
+        path = BACKEND.parent / "scripts" / "backfill-thumbs.py"
         spec = importlib.util.spec_from_file_location("backfill_thumbs", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)

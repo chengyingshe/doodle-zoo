@@ -12,6 +12,8 @@ from app.domain.planting import (CROPS, MEADOW_TILES, PlantingError, advance_gro
                           forage_sources, growth_progress, harvest, plant, plot_binding, visitor_key)
 from app.world.geometry import world_map, is_walkable
 
+from conftest import BACKEND
+
 DAY = date(2037, 4, 1)
 
 
@@ -71,12 +73,12 @@ async def _database_gate():
             inventory jsonb NOT NULL DEFAULT '{"apple":3,"grass":2,"seed":1}',
             keeper_points integer NOT NULL DEFAULT 0,pick_count integer NOT NULL DEFAULT 0);
             INSERT INTO users(id,nickname) VALUES(1,'园长');''')
-        sql = Path(__file__).with_name('migrations').joinpath('017_planting.sql').read_text()
+        sql = (BACKEND / 'migrations').joinpath('017_planting.sql').read_text()
         await root.execute(sql)
         await root.execute(sql)  # migration rerunnable
         await root.execute("CREATE TABLE animals(id bigint PRIMARY KEY, name text DEFAULT '测试动物'); INSERT INTO animals(id) VALUES(42)")
-        await root.execute(Path(__file__).with_name('migrations').joinpath('018_workshop.sql').read_text())
-        await root.execute(Path(__file__).with_name('migrations').joinpath('019_workshop_revision.sql').read_text())
+        await root.execute((BACKEND / 'migrations').joinpath('018_workshop.sql').read_text())
+        await root.execute((BACKEND / 'migrations').joinpath('019_workshop_revision.sql').read_text())
         snapshot = {'42': {'sector': 'grassland', 'inventory': {'bag': {'apple': 3}, 'collection': {}, 'version': 0}}}
         pool = await asyncpg.create_pool(os.environ['PLANTING_TEST_DSN'], min_size=1, max_size=8,
                                          server_settings={'search_path': schema})
