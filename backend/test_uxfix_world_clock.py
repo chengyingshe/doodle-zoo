@@ -13,7 +13,7 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 from world_harness.rng import RngService
-from app.harness_clock import GAME_EPOCH, game_date, game_time
+from app.world.harness_clock import GAME_EPOCH, game_date, game_time
 from app.domain.behavior_overlay import overlay_plan, shelter_tiles
 from app.domain.weather import weather_for_date, season_for_date
 from app.world.runtime import read_world
