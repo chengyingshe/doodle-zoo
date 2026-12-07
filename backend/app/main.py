@@ -17,11 +17,12 @@ from pydantic import BaseModel
 from world_harness.host import schedule_movement, start_decisions
 
 from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES, POSES, SPECIES, TRAITS, analyze_image, clamp,
-                   generate_image, now_values, random_name,
-                   render_prompt, state_default, llm_json)
+                   now_values, random_name,
+                   render_prompt, state_default)
 from .harness import AnimalHarness
 from .infra.cache import create_cache
 from .infra.db import create_pool
+from .infra.llm import generate_image, llm_json
 from .infra.storage import get_object, public_url, put_object
 from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails

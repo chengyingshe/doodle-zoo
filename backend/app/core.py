@@ -1,14 +1,10 @@
-import asyncio
 import base64
 import json
-import os
 import random
-import re
-import time
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from typing import Any
 
-import httpx
+from .infra.llm import llm_json
 
 TRAITS = ("boldness", "curiosity", "sociability", "playfulness", "independence", "patience")
 ATTRS = ("ferocity", "speed", "size", "defense", "adaptability")
@@ -61,30 +57,6 @@ def now_values(values: dict[str, Any]) -> dict[str, float]:
     return {k: float(v.get("value", v) if isinstance(v, dict) else v) for k, v in values.items()}
 
 
-def json_from_model(text: str) -> dict[str, Any]:
-    text = text.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.I)
-    try: return json.loads(text)
-    except json.JSONDecodeError:
-        start, end = text.find("{"), text.rfind("}")
-        if start >= 0 and end > start: return json.loads(text[start:end + 1])
-        raise
-
-
-async def llm_json(messages: list[dict[str, Any]], model_env: str = "LLM_VISION_MODEL", timeout: float = 120) -> tuple[dict[str, Any], dict[str, Any]]:
-    body = {"model": os.environ[model_env], "messages": messages, "response_format": {"type": "json_object"}}
-    started = time.monotonic()
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        res = await client.post(os.environ["LLM_BASE_URL"].rstrip("/") + "/chat/completions", headers={"Authorization": "Bearer " + os.environ["LLM_API_KEY"]}, json=body)
-        res.raise_for_status()
-        payload = res.json()
-    content = payload["choices"][0]["message"]["content"]
-    usage = payload.get("usage", {})
-    usage["elapsed_seconds"] = round(time.monotonic() - started, 3)
-    return json_from_model(content), usage
-
-
 async def analyze_image(image: bytes, content_type: str, name: str, chosen_species: dict[str, str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
     species_ids = ",".join(SPECIES)
     chosen_instruction = ""
@@ -115,17 +87,6 @@ async def analyze_image(image: bytes, content_type: str, name: str, chosen_speci
     if diet not in ("食肉", "食草", "杂食"): diet = "杂食"
     label = default_label if chosen_species else str(raw.get("species_label") or default_label)[:80]
     return {"species": species, "species_label": label, "habitat": habitat, "diet": diet, "traits": value_reason_map(raw.get("traits"), TRAITS), "attrs": value_reason_map(raw.get("attrs"), ATTRS), "backstory": str(raw.get("backstory", ""))[:2000], "voice": str(raw.get("voice", ""))[:500], "keeper_comment": str(raw.get("keeper_comment", ""))[:1000]}, usage
-
-
-async def generate_image(reference: bytes, prompt: str) -> bytes:
-    files = [("image[]", ("reference.png", reference, "image/png"))]
-    data = {"model": os.environ["IMAGE_MODEL"], "prompt": prompt, "size": "1024x1024"}
-    async with httpx.AsyncClient(timeout=180) as client:
-        response = await client.post(os.environ["IMAGE_BASE_URL"].rstrip("/") + "/images/edits", headers={"Authorization": "Bearer " + os.environ["IMAGE_API_KEY"]}, data=data, files=files)
-        response.raise_for_status()
-        first = response.json()["data"][0]
-        if first.get("b64_json"): return base64.b64decode(first["b64_json"])
-        image = await client.get(first["url"]); image.raise_for_status(); return image.content
 
 
 POSE_PROMPTS = {
