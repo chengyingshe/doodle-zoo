@@ -7,7 +7,6 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-import redis.asyncio as redis
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +20,7 @@ from .core import (apply_environment_state, ATTRS, ENVIRONMENT_RULES, PAIR_RULES
                    generate_image, get_object, now_values, public_url, put_object, random_name,
                    render_prompt, state_default, llm_json)
 from .harness import AnimalHarness
+from .infra.cache import create_cache
 from .infra.db import create_pool
 from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
@@ -47,7 +47,7 @@ async def lifespan(app: FastAPI):
                     if name == "001_initial.sql":
                         sql = sql.replace("ON CONFLICT (id) DO UPDATE SET next_id = 1, next_custom_id = 1;", "ON CONFLICT (id) DO NOTHING;")
                     await conn.execute(sql)
-    app.state.redis = redis.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    app.state.redis = create_cache()
     await seed_admin(app.state.pool)
     app.state.delete_animal = lambda aid: delete_animal(app, aid)
     app.state.harness = AnimalHarness(app.state.pool, app.state.redis)
