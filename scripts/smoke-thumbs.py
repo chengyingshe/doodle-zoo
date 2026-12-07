@@ -4,7 +4,7 @@ Only creates/deletes its own UUID-labelled animal; keeps it alive for browser ch
 import asyncio, io, json, os, time, uuid
 import asyncpg, httpx
 from PIL import Image, ImageDraw
-from app.core import minio_client
+from app.infra.storage import minio_client
 
 async def main():
     db = await asyncpg.connect(os.environ['DATABASE_URL'].replace('postgresql+asyncpg://','postgresql://'))

@@ -16,7 +16,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 import asyncpg
-from app.core import get_object, minio_client
+from app.infra.storage import get_object, minio_client
 from app.thumbnails import generate_thumbnails, object_key
 
 

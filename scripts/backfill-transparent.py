@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 import asyncpg
 from PIL import Image
 
-from app.core import get_object, public_url, put_object
+from app.infra.storage import get_object, public_url, put_object
 from app.imaging import ensure_transparent_png, trim_alpha
 
 

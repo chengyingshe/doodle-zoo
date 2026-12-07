@@ -18,7 +18,8 @@ if not os.getenv('RELEASE_LIVE_IN_CONTAINER'):
     sys.exit(0 if result.get('passed') else 1)
 
 import asyncpg, httpx, redis.asyncio as redis
-from app.core import minio_client, POSES
+from app.core import POSES
+from app.infra.storage import minio_client
 from app.auth import create_token
 from app.thumbnails import generate_thumbnails, derivative_prefix
 from PIL import Image
