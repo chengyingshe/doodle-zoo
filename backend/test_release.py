@@ -28,7 +28,7 @@ from fastapi.testclient import TestClient
 from app import main
 from app.domain import birth as birth_pipeline
 from app.domain import lifecycle
-from app.auth import get_current_user_optional
+from app.api.deps import get_current_user_optional
 
 
 @asynccontextmanager

@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
-from app import auth
+from app.api import auth
 
 
 @pytest.mark.parametrize('failure', [httpx.ConnectError, httpx.ReadTimeout])

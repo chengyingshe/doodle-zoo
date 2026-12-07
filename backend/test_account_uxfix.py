@@ -8,7 +8,8 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi import FastAPI, Depends
 from fastapi.testclient import TestClient
-from app import auth
+from app.api import auth, deps
+from app.domain import accounts
 from app.api import legacy as legacy_routes
 from app.domain import legacy
 
@@ -19,7 +20,7 @@ class TokenTests(unittest.TestCase):
         self.env.start()
         self.addCleanup(self.env.stop)
         self.user = dict(id=1, role="user", email="account@example.org", nickname="园主", avatar_url=None,
-                         password_hash=auth.hash_password("old-password"), token_version=0,
+                         password_hash=accounts.hash_password("old-password"), token_version=0,
                          is_active=True, must_change_password=False, created_at="2026-01-01")
         self.pool = SimpleNamespace(fetchrow=AsyncMock(side_effect=lambda *args: dict(self.user)),
                                     fetch=AsyncMock(return_value=[]), execute=AsyncMock(side_effect=self.execute))
@@ -29,7 +30,7 @@ class TokenTests(unittest.TestCase):
         app.include_router(auth.router)
         app.add_exception_handler(auth.AuthError, auth.auth_error_handler)
         @app.get('/optional')
-        def optional(user=Depends(auth.get_current_user_optional)):
+        def optional(user=Depends(deps.get_current_user_optional)):
             return {"guest": user is None}
         self.client = TestClient(app)
 
@@ -54,7 +55,7 @@ class TokenTests(unittest.TestCase):
         self.assertEqual(self.login('old-password').status_code, 401)
         fresh = self.login('new-password')
         self.assertEqual(fresh.status_code, 200)
-        self.assertEqual(auth.decode_token(fresh.json()['access_token'])['ver'], 1)
+        self.assertEqual(accounts.decode_token(fresh.json()['access_token'])['ver'], 1)
 
     def test_reset_revokes_both_tokens(self):
         tokens = self.login('old-password').json()

@@ -6,7 +6,8 @@ from typing import Any
 import asyncpg
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from app.auth import get_current_user_optional, user_public
+from .auth import user_public
+from .deps import get_current_user_optional
 from app.domain.lifecycle import release_guest_animal
 from app.domain.legacy import (
     FOODS, FOOD_LABEL, FOOD_SOURCES, SOURCE_MAP, SUPPLEMENTS, TREE_IDS,

@@ -127,7 +127,7 @@ def test_budgets_fallback_and_audit(monkeypatch):
 
 def test_admin_overview_returns_director_usage(monkeypatch):
     from httpx import ASGITransport, AsyncClient
-    from app.auth import create_token
+    from app.domain.accounts import create_token
     from app.main import app
 
     path = '/api/v1/admin/overview'

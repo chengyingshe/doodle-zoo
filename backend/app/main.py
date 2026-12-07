@@ -31,8 +31,9 @@ from .imaging import ensure_transparent_png
 from .thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
 from .tasks import birth_pipeline
 from .domain.lifecycle import cleanup_expired_guests, delete_animal, release_guest_animal, retry_animal_deletions
-from .auth import (AuthError, auth_error_handler, get_current_admin, get_current_user,
-                   get_current_user_optional, router as auth_router, seed_admin)
+from .domain.accounts import AuthError, seed_admin
+from .api.auth import auth_error_handler, router as auth_router
+from .api.deps import get_current_admin, get_current_user, get_current_user_optional
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):

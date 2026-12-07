@@ -2,7 +2,7 @@
 from copy import deepcopy
 from contextlib import asynccontextmanager
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from ..auth import get_current_user_optional
+from .deps import get_current_user_optional
 from ..domain import interactions, planting
 
 router = APIRouter(prefix='/api')

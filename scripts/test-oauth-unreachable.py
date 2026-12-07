@@ -10,7 +10,7 @@ from urllib.parse import urlparse, parse_qs
 import httpx
 from fastapi import FastAPI
 from redis.asyncio import Redis
-from app import auth
+from app.api import auth
 
 
 async def main():

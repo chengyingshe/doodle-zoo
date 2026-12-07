@@ -16,25 +16,17 @@ from email.mime.text import MIMEText
 from typing import Annotated, Any
 from urllib.parse import urlencode
 
-import bcrypt
 import httpx
-import jwt
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
+from ..domain.accounts import (AuthError, _next_id, create_token, decode_token, hash_password,
+                               jwt_secret, normalize_email, password_ok, upsert_user, verify_password)
+from .deps import get_current_admin, get_current_user
+
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 PROVIDERS = ("github", "google")
-EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
-RESERVED_TLDS = (".local", ".localhost", ".invalid", ".test", ".example")
-
-
-class AuthError(Exception):
-    def __init__(self, status: int, detail: str):
-        self.status = status
-        self.detail = detail
-
-
 async def auth_error_handler(_request: Request, exc: AuthError):
     return JSONResponse({"error": exc.detail}, status_code=exc.status)
 
@@ -51,80 +43,6 @@ class OAuthCallbackIn(BaseModel): code: str; state: str
 class BindEmailIn(VerifyIn): pending_token: str
 
 
-def normalize_email(value: str) -> str:
-    email = value.strip().lower()
-    if len(email) > 254 or not EMAIL_RE.fullmatch(email) or email.endswith(RESERVED_TLDS):
-        raise AuthError(400, "邮箱格式不正确")
-    return email
-
-
-def password_ok(value: str) -> str:
-    if len(value) < 8 or len(value) > 128:
-        raise AuthError(400, "密码长度须为 8 到 128 个字符")
-    return value
-
-
-def hash_password(value: str) -> str:
-    return bcrypt.hashpw(value.encode(), bcrypt.gensalt()).decode()
-
-
-def verify_password(value: str, hashed: str) -> bool:
-    try: return bcrypt.checkpw(value.encode(), hashed.encode())
-    except (ValueError, TypeError): return False
-
-
-def jwt_secret() -> str:
-    value = os.getenv("JWT_SECRET")
-    if not value: raise RuntimeError("JWT_SECRET is required")
-    return value
-
-
-def create_token(user: dict, refresh: bool = False) -> str:
-    now = datetime.now(timezone.utc)
-    payload = {"sub": str(user["id"]), "role": user["role"], "type": "refresh" if refresh else "access",
-               "ver": user.get("token_version", 0), "iat": now, "exp": now + (timedelta(days=30) if refresh else timedelta(hours=24))}
-    return jwt.encode(payload, jwt_secret(), algorithm="HS256")
-
-
-def decode_token(token: str, token_type: str = "access") -> dict:
-    try:
-        payload = jwt.decode(token, jwt_secret(), algorithms=["HS256"])
-        if payload.get("type") != token_type: raise ValueError
-        int(payload["sub"])
-        return payload
-    except Exception: raise AuthError(401, "登录已过期，请重新登录")
-
-
-async def _bearer_user(request: Request, required: bool) -> dict | None:
-    value = request.headers.get("authorization", "")
-    if not value.lower().startswith("bearer "):
-        if required: raise AuthError(401, "请先登录")
-        return None
-    payload = decode_token(value[7:].strip())
-    row = await request.app.state.pool.fetchrow("SELECT * FROM users WHERE id=$1", int(payload["sub"]))
-    if not row:
-        if required: raise AuthError(401, "用户不存在")
-        return None
-    user = dict(row)
-    if payload.get("ver") != user.get("token_version", 0):
-        raise AuthError(401, "登录已过期，请重新登录")
-    if not user["is_active"]: raise AuthError(403, "账号已被封禁，无法登录")
-    return user
-
-
-async def get_current_user(request: Request) -> dict:
-    return await _bearer_user(request, True)
-
-
-async def get_current_user_optional(request: Request) -> dict | None:
-    return await _bearer_user(request, False)
-
-
-async def get_current_admin(user: Annotated[dict, Depends(get_current_user)]) -> dict:
-    if user["role"] != "admin": raise AuthError(403, "需要管理员权限")
-    return user
-
-
 def user_out(user: dict, linked: list[str] | None = None) -> dict:
     return {"id": user["id"], "email": user["email"], "nickname": user["nickname"],
             "avatar_url": user["avatar_url"], "role": user["role"], "is_active": user["is_active"],
@@ -138,19 +56,6 @@ user_public = user_out
 
 def auth_response(user: dict) -> dict:
     return {"access_token": create_token(user), "refresh_token": create_token(user, True), "user": user_out(user)}
-
-
-async def _next_id(conn) -> int:
-    return await conn.fetchval("UPDATE meta SET next_id=next_id+1 WHERE id=1 RETURNING next_id-1")
-
-
-async def upsert_user(conn, email: str, nickname: str | None = None, avatar: str | None = None) -> tuple[dict, bool]:
-    row = await conn.fetchrow("SELECT * FROM users WHERE email=$1", email)
-    if row: return dict(row), False
-    uid = await _next_id(conn)
-    row = await conn.fetchrow("INSERT INTO users(id,email,nickname,avatar_url) VALUES($1,$2,$3,$4) RETURNING *",
-                              uid, email, (nickname or email.split('@')[0])[:80], avatar)
-    return dict(row), True
 
 
 async def _verify_code(request: Request, email: str, code: str) -> None:
@@ -392,7 +297,7 @@ async def unlink(provider: str, request: Request, user: Annotated[dict, Depends(
 
 @router.get("/admin/overview")
 async def admin_overview(request: Request, _admin: Annotated[dict, Depends(get_current_admin)]):
-    from .domain.npc.director import usage_today
+    from ..domain.npc.director import usage_today
 
     pool = request.app.state.pool
     row = await pool.fetchrow("SELECT (SELECT count(*) FROM users) users_total,(SELECT count(*) FROM animals) animals_total,(SELECT count(*) FROM users WHERE created_at>=date_trunc('day',now())) today_new_users,(SELECT count(*) FROM animals WHERE guest_created AND owner_user_id IS NULL) unclaimed_guest_animals")
@@ -429,17 +334,3 @@ async def admin_animals(request: Request, _admin: Annotated[dict, Depends(get_cu
 async def admin_delete_animal(animal_id: int, request: Request, _admin: Annotated[dict, Depends(get_current_admin)]):
     if not await request.app.state.delete_animal(animal_id): raise AuthError(404,"动物不存在")
     return {"deleted":True,"animal_id":animal_id}
-
-
-async def seed_admin(pool) -> None:
-    email=normalize_email(os.environ["ADMIN_EMAIL"]); password=os.environ["ADMIN_PASSWORD"]; default=password=="123456789"
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            row=await conn.fetchrow("SELECT * FROM users WHERE email=$1",email)
-            if not row:
-                uid=await _next_id(conn); await conn.execute("INSERT INTO users(id,email,nickname,password_hash,role,is_active,must_change_password) VALUES($1,$2,$3,$4,'admin',true,$5)",uid,email,os.getenv("ADMIN_USERNAME","admin"),hash_password(password),default)
-            elif not row["password_hash"]:
-                await conn.execute("UPDATE users SET role='admin',is_active=true,password_hash=$2,must_change_password=$3,updated_at=now() WHERE id=$1",row["id"],hash_password(password),default)
-            elif row["must_change_password"] and not default:
-                await conn.execute("UPDATE users SET role='admin',is_active=true,password_hash=$2,must_change_password=false,updated_at=now() WHERE id=$1",row["id"],hash_password(password))
-            else: await conn.execute("UPDATE users SET role='admin',is_active=true,updated_at=now() WHERE id=$1",row["id"])
