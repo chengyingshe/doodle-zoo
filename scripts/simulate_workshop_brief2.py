@@ -125,7 +125,7 @@ async def run(args, result):
     backend = Path(hm.__file__).resolve().parents[2]
     result['sourceHashes'] = {str(p.relative_to(backend)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(backend.rglob('*.py'))}
     result['configHashes'] = {str(p.relative_to(backend)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(backend.rglob('*.json'))}
-    for name in ('legacy', 'world', 'world_runtime', 'planting', 'growth', 'progression'):
+    for name in ('legacy', 'world', 'planting', 'growth', 'progression'):
         try:
             importlib.import_module('app.' + name)
         except ModuleNotFoundError as exc:

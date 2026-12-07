@@ -4,7 +4,7 @@ import random
 from world_harness.snapshot import read_state, sync_state
 from world_harness.tick import serialized_update
 from app.domain.weather import weather_state
-from .domain.species_behavior import eligible_actions
+from app.domain.species_behavior import eligible_actions
 
 
 async def sync_weather(pool, redis, day, publish):

@@ -30,7 +30,7 @@ from ..core import clamp, render_prompt, state_default
 from ..infra.llm import llm_json
 from app.domain.weather import weather_for_date, season_for_date
 from ..domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
-from ..world_runtime import sync_weather, read_world, signature_tick
+from .runtime import sync_weather, read_world, signature_tick
 from ..domain.events import execute_calendar
 from ..domain.legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
 from .geometry import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
