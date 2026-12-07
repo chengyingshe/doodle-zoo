@@ -162,7 +162,7 @@ async def _clear(conn, plot_id, version):
 
 
 def harvest_recipient(snapshot, row, item, amount):
-    from app import workshop
+    from . import workshop
     from app.world import animal_sector
     sector = 'grassland' if row['region'] == 'meadow' else 'forest'
     tile = plot_binding(row['region'], row['plot_index'])['tile']
@@ -187,7 +187,7 @@ async def harvest(conn, plot_id: int, key: str, nickname: str = '游客', *,
     Caller holds the world lock, commits the DB transaction, then publishes snapshot.
     Both harvest and animal_eat compare the version observed before mutation.
     """
-    from app import workshop
+    from . import workshop
     async with conn.transaction():
         row = await conn.fetchrow('SELECT * FROM garden_plots WHERE id=$1', plot_id)
         if not row:

@@ -13,7 +13,7 @@ from .npc import note
 from .domain.planting import CROPS
 from app.domain.weather import weather_state
 from app.domain.calendar import arrival_game_date
-from .workshop import ITEMS
+from .domain.workshop import ITEMS
 
 log = logging.getLogger(__name__)
 CAPS = {'briefing': 12, 'comment': 6, 'chat': 300}

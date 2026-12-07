@@ -14,10 +14,10 @@ from pathlib import Path
 import random
 import time
 import uuid
-from .world import animal_sector, find_path, nearest_walkable, start_path, advance_movement
+from app.world import animal_sector, find_path, nearest_walkable, start_path, advance_movement
 
-CONFIG = json.loads(Path(__file__).with_name('workshop_config.json').read_text())
-REGION_DIR = Path(os.getenv('WORLD_REGION_DIR', str(Path(__file__).resolve().parents[2] / 'scripts/world/regions')))
+CONFIG = json.loads((Path(__file__).resolve().parents[1] / 'workshop_config.json').read_text())
+REGION_DIR = Path(os.getenv('WORLD_REGION_DIR', str(Path(__file__).resolve().parents[3] / 'scripts/world/regions')))
 if REGION_DIR.is_dir():
     points = [p for path in sorted(REGION_DIR.glob('*.json'))
               for p in json.loads(path.read_text()).get('resourcePoints', [])]
@@ -410,7 +410,7 @@ async def _complete(harness, aid, own, clock, now, *, observations=None):
     if event:
         harness._workshop_events.append(event)
         if observations is not None:
-            from .domain.interactions import craft_observation
+            from .interactions import craft_observation
             observations.append(craft_observation(event, own))
         if levelup:
             harness._workshop_events.append(levelup)

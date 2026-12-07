@@ -9,7 +9,8 @@ import sys
 
 import pytest
 from fastapi import HTTPException
-from app import workshop, workshop_routes as routes
+from app import workshop_routes as routes
+from app.domain import workshop
 from app.domain import planting
 
 

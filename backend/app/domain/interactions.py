@@ -83,7 +83,7 @@ def arrived(batch, aid, own, activity, snapshot):
 
 
 def craft_observation(event, own):
-    from app.workshop import ITEMS, RECIPES
+    from .workshop import ITEMS, RECIPES
     recipe = event['recipe']
     return observation('craft_done', event['animalId'], own, item=ITEMS[recipe]['label'],
                        recipe=recipe, tier=RECIPES[recipe]['tier'], golden_acorn=bool(event['byproduct']))

@@ -111,7 +111,7 @@ async def delete_animal(app: Any, animal_id: int, *, release=False, user=None,
         await conn.execute("DELETE FROM world_events WHERE actor_id=$1 OR target_id=$1", animal_id)
         for table in ("daily_plans", "agent_states", "attr_snapshots", "birth_jobs", "personas"):
             await conn.execute(f"DELETE FROM {table} WHERE animal_id=$1", animal_id)
-        from app import workshop
+        from . import workshop
         snapshot = await app.state.harness.get_snapshot()
         own = snapshot.get(str(animal_id), {})
         await workshop.reconcile(conn, {str(animal_id): own})

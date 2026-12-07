@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 from .auth import get_current_user_optional
 from .garden_routes import identity
-from . import workshop
+from .domain import workshop
 from .domain import interactions
 
 router = APIRouter(prefix='/api/animals')

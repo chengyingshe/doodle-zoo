@@ -48,7 +48,7 @@ def bare_harness(**attrs):
 
 
 def test_visit_and_groom_after_real_path_arrival(monkeypatch):
-    from app import workshop
+    from app.domain import workshop
     from contextlib import asynccontextmanager
 
     @asynccontextmanager
@@ -186,7 +186,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
     ('star_candy', 3, 'collection', {'honey_jar': 1, 'jam': 1}, True),
 ], ids=['tier2-bag', 'tier3-golden-acorn'])
 def test_craft_done_observes_real_completion(recipe, tier, location, reserved, byproduct, monkeypatch):
-    from app import workshop
+    from app.domain import workshop
     from test_v1130_brief2_database import database, own
 
     # Exercise the real pity logic deterministically: a tier-3 craft at 15 misses hits.
@@ -234,7 +234,8 @@ def test_help_gather_flushes_only_on_success(monkeypatch):
     from contextlib import asynccontextmanager
     from datetime import date
     from fastapi import HTTPException
-    from app import harness, workshop, workshop_routes
+    from app import harness, workshop_routes
+    from app.domain import workshop
     from test_v1130_brief2_database import database, own
 
     async def run():

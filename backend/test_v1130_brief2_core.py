@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from app import workshop as w
+from app.domain import workshop as w
 from app.domain import growth
 
 DAY = {'day': '2040-01-01'}
@@ -237,7 +237,7 @@ def test_consume_real_inventory_and_memory(tier, key, value):
 
 def test_forage_failure_uses_primary_or_original_five():
     # Extract the real method, as existing dependency-light harness tests do.
-    tree = ast.parse(Path(w.__file__).with_name('harness.py').read_text())
+    tree = ast.parse((Path(__file__).with_name('app') / 'harness.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AnimalHarness')
     method = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'complete_activity')
     namespace = dict(__package__='app', Any=object, SOURCE_MAP={}, DIETS={}, DIET_FOODS={}, FOOD_LABEL={},
@@ -465,7 +465,7 @@ def test_production_xp_shared_40_percent_subcap_total_cap_and_next_day():
 def test_secondary_food_preempts_source_routing():
     # Execute the actual pre-forage branch in a one-animal async loop. Sentinel
     # after it represents reaching the subsequent source-routing path.
-    tree = ast.parse(Path(w.__file__).with_name('harness.py').read_text())
+    tree = ast.parse((Path(__file__).with_name('app') / 'harness.py').read_text())
     branch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
                   and ast.unparse(n.test) == "activity == 'forage' and state['satiety'] < 35")
     wrapper = ast.parse('async def preflight(self, own):\n for _ in [0]:\n  pass\n').body[0]

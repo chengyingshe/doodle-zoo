@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import uuid
 
 import pytest
-from app import workshop
+from app.domain import workshop
 from app.domain import planting
 
 pytestmark = pytest.mark.skipif(not os.getenv('WORKSHOP_TEST_DSN'), reason='requires isolated WORKSHOP_TEST_DSN')

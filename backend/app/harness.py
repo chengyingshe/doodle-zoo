@@ -169,7 +169,7 @@ class AnimalHarness:
             else:
                 migrate_snapshot_state(own, animal)
             advance_movement(own)
-        from . import workshop
+        from .domain import workshop
         self._workshop_events = []
         self._workshop_snapshot = snapshot
         async with self.pool.acquire() as conn, conn.transaction():
@@ -232,7 +232,7 @@ class AnimalHarness:
             if not isinstance(own.get("path"), list):
                 own["path"] = []
             advance_movement(own)
-        from .workshop import inventory, resource_state, CONFIG
+        from .domain.workshop import inventory, resource_state, CONFIG
         for own in animals.values():
             inventory(own)
         world = await read_world(self.pool, self.redis)
@@ -561,7 +561,7 @@ class AnimalHarness:
                     if row and row["stock"] >= 1:
                         await conn.execute("UPDATE sources SET stock=stock-1,updated_at=$2 WHERE id=$1", source_id, int(datetime.now(timezone.utc).timestamp()*1000)); ate=True
             if not ate:
-                from . import workshop
+                from .domain import workshop
                 if await workshop.consume(self, aid, own, 1):
                     own['phaseLabel'] = '😋 吃了背包里的食物'
                     return
@@ -585,7 +585,7 @@ class AnimalHarness:
         lock = self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20)
         async with lock:
             snapshot = await self.get_snapshot()
-            from . import workshop
+            from .domain import workshop
             async with self.pool.acquire() as conn, conn.transaction():
                 await workshop.reconcile(conn, snapshot)
             moving_ids = [int(key) for key, own in snapshot.items()
@@ -731,7 +731,7 @@ class AnimalHarness:
         await self._refresh_registry()
         snapshot=await self.get_snapshot(); clock=game_time()
         batch = []
-        from . import workshop
+        from .domain import workshop
         raw_resources = await self.redis.get('world:resources')
         resources = workshop.resource_state(json.loads(raw_resources) if raw_resources else [])
         self._workshop_events = []
@@ -782,7 +782,7 @@ class AnimalHarness:
                         friends_by_id=friends_by_id, fed_ids=fed_ids, directives=directives)
 
     async def _decide_tick(self, ctx: TickContext) -> None:
-        from . import workshop
+        from .domain import workshop
         snapshot = zoo_snapshot(ctx.snapshot, self._workshop_snapshot)
         clock, batch = ctx.clock, ctx.events
         resources, world, plans, animals, friends_by_id, fed_ids, directives = (

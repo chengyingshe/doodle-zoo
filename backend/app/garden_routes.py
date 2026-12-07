@@ -68,7 +68,7 @@ async def mutation_snapshot(request, action):
         yield None
         return
     async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
-        from . import workshop
+        from .domain import workshop
         snapshot = deepcopy(await request.app.state.harness.get_snapshot())
         async with request.app.state.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
