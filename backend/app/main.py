@@ -308,7 +308,7 @@ async def analyze(image: UploadFile = File(...), name: str | None = Form(None), 
             selected_species, selected_label, selected_habitat = "custom", custom_label, "林地"
     roster = None
     if isinstance(expansionRoster, str):
-        from .expansion_animals import ROSTER
+        from .domain.expansion_animals import ROSTER
         if not user or user.get('role') != 'admin' or user.get('email') != os.getenv('ADMIN_EMAIL', '').strip().lower():
             raise HTTPException(403, '仅指定园长可提交扩园名册')
         roster = ROSTER.get(expansionRoster)

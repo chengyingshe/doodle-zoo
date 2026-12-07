@@ -108,7 +108,7 @@ async def analysis_step(pool, harness: AnimalHarness, aid: int):
         }
     result, usage = await analyze_image(image, "image/png", row["name"], chosen_species)
     if (roster_key := row['usage'].get('expansion_roster')):
-        from app.expansion_animals import ROSTER
+        from .expansion_animals import ROSTER
         _, habitat, diet, _, _ = ROSTER[roster_key]
         result.update(habitat=habitat, diet=diet)
     prompt = render_prompt(row["name"], {"traits_base": result["traits"], "attrs_base": result["attrs"], **result})

@@ -1,7 +1,7 @@
 """Release roster and graph checks, without an admission or database dependency."""
 from itertools import combinations
 
-from app.expansion_animals import ROSTER
+from app.domain.expansion_animals import ROSTER
 from app.domain.legacy import FOOD_LABEL
 from app.world import HABITAT_SECTOR, animal_sector
 
