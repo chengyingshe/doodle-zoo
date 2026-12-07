@@ -12,7 +12,7 @@ async def heartbeat(redis, visitor_key):
 
 
 async def remember_location(redis, visitor_key, animal_id, own, nickname):
-    from .world import world_map
+    from app.world import world_map
     tile = own.get('tile')
     if not tile:
         return
@@ -28,7 +28,7 @@ async def remember_location(redis, visitor_key, animal_id, own, nickname):
 async def approach_goal(pool, redis, animal_id, animal, own, rng):
     if own.get('intent') not in {'walk', 'rest', 'social', 'play', 'sunbathe', 'groom'} or rng.random() >= .1:
         return None
-    from .world import tiles_of_address, is_walkable
+    from app.world import tiles_of_address, is_walkable
     locations = await redis.hgetall('visitor:last-location:' + str(animal_id))
     if not locations:
         return None

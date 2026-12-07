@@ -19,7 +19,7 @@ def identity(user, device):
 async def affinities(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
     from .domain.affinity import affinity_fields
     from .harness import game_date
-    from .visitor_presence import heartbeat
+    from .domain.visitor_presence import heartbeat
     key = identity(user, deviceId)
     await heartbeat(request.app.state.redis, key)
     rows = await request.app.state.pool.fetch('SELECT * FROM visitor_affinity WHERE visitor_key=$1', key)
@@ -29,7 +29,7 @@ async def affinities(request: Request, deviceId: str | None = None, user=Depends
 @router.get('/visitor/stream')
 async def visitor_stream(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
     from fastapi.responses import StreamingResponse
-    from .visitor_presence import presence_key, heartbeat
+    from .domain.visitor_presence import presence_key, heartbeat
     key = identity(user, deviceId)
     channel = presence_key(key)+':events'
     async def events():
@@ -109,7 +109,7 @@ async def mutate(request, plot_id, body, user, action):
         raise HTTPException(exc.status_code, exc.detail)
     event = result.pop('event', None)
     if event:
-        from .visitor_presence import presence_key
+        from .domain.visitor_presence import presence_key
         planter = event.pop('visitorKey')
         event.pop('harvestedBy', None)
         # Private channel, never publish visitor keys on the public world stream.

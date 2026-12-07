@@ -868,7 +868,7 @@ class AnimalHarness:
                         own['forageTarget'] = None
                     else: goals,target=self.destination_tiles(activity,own,snapshot,aid,animal); own["forageTarget"]=None
                     if not attending and activity in {'walk', 'rest', 'social', 'play', 'sunbathe', 'groom'}:
-                        from .visitor_presence import approach_goal
+                        from .domain.visitor_presence import approach_goal
                         nearby = await approach_goal(self.pool, self.redis, aid, animal, own, random)
                         if nearby:
                             goals = nearby
