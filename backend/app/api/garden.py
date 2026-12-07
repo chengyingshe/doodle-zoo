@@ -2,8 +2,8 @@
 from copy import deepcopy
 from contextlib import asynccontextmanager
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from .auth import get_current_user_optional
-from .domain import interactions, planting
+from ..auth import get_current_user_optional
+from ..domain import interactions, planting
 
 router = APIRouter(prefix='/api')
 
@@ -17,9 +17,9 @@ def identity(user, device):
 
 @router.get('/affinity')
 async def affinities(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
-    from .domain.affinity import affinity_fields
-    from .world.animal_harness import game_date
-    from .domain.visitor_presence import heartbeat
+    from ..domain.affinity import affinity_fields
+    from ..world.animal_harness import game_date
+    from ..domain.visitor_presence import heartbeat
     key = identity(user, deviceId)
     await heartbeat(request.app.state.redis, key)
     rows = await request.app.state.pool.fetch('SELECT * FROM visitor_affinity WHERE visitor_key=$1', key)
@@ -29,7 +29,7 @@ async def affinities(request: Request, deviceId: str | None = None, user=Depends
 @router.get('/visitor/stream')
 async def visitor_stream(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
     from fastapi.responses import StreamingResponse
-    from .domain.visitor_presence import presence_key, heartbeat
+    from ..domain.visitor_presence import presence_key, heartbeat
     key = identity(user, deviceId)
     channel = presence_key(key)+':events'
     async def events():
@@ -48,7 +48,7 @@ async def visitor_stream(request: Request, deviceId: str | None = None, user=Dep
 
 @router.get('/garden')
 async def garden(request: Request, deviceId: str | None = None, user=Depends(get_current_user_optional)):
-    from .world.animal_harness import game_date
+    from ..world.animal_harness import game_date
     day = game_date()
     key = identity(user, deviceId)
     async with request.app.state.pool.acquire() as conn:
@@ -68,7 +68,7 @@ async def mutation_snapshot(request, action):
         yield None
         return
     async with request.app.state.redis.lock('lock:world:snapshot', timeout=30, blocking_timeout=20):
-        from .domain import workshop
+        from ..domain import workshop
         snapshot = deepcopy(await request.app.state.harness.get_snapshot())
         async with request.app.state.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
@@ -76,8 +76,8 @@ async def mutation_snapshot(request, action):
 
 
 async def mutate(request, plot_id, body, user, action):
-    from .world.animal_harness import game_date, game_time
-    from .domain.legacy import _device, _user_state
+    from ..world.animal_harness import game_date, game_time
+    from ..domain.legacy import _device, _user_state
     device = body.get('deviceId')
     key = identity(user, device)
     try:
@@ -109,7 +109,7 @@ async def mutate(request, plot_id, body, user, action):
         raise HTTPException(exc.status_code, exc.detail)
     event = result.pop('event', None)
     if event:
-        from .domain.visitor_presence import presence_key
+        from ..domain.visitor_presence import presence_key
         planter = event.pop('visitorKey')
         event.pop('harvestedBy', None)
         # Private channel, never publish visitor keys on the public world stream.

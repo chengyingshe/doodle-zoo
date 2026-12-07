@@ -79,7 +79,7 @@ app = FastAPI(title="Doodle Zoo API", version="2.0.0", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=512, compresslevel=6)
 app.add_exception_handler(AuthError, auth_error_handler)
 app.include_router(auth_router)
-from .garden_routes import router as garden_router
+from .api.garden import router as garden_router
 app.include_router(garden_router)
 from .workshop_routes import router as workshop_router
 app.include_router(workshop_router)

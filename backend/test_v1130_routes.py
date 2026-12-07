@@ -9,7 +9,8 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
-from app import workshop_routes as routes, garden_routes
+from app import workshop_routes as routes
+from app.api import garden as garden_routes
 from app.domain import workshop
 from app.domain import planting
 
