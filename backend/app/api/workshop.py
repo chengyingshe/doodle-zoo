@@ -4,10 +4,10 @@ import json
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
-from .auth import get_current_user_optional
-from .api.garden import identity
-from .domain import workshop
-from .domain import interactions
+from ..auth import get_current_user_optional
+from .garden import identity
+from ..domain import workshop
+from ..domain import interactions
 
 router = APIRouter(prefix='/api/animals')
 
@@ -27,7 +27,7 @@ def payload(aid, own):
 
 
 async def help_item(request, own):
-    from .world.geometry import animal_sector
+    from ..world.geometry import animal_sector
     raw = await request.app.state.redis.get('world:resources')
     resources = workshop.resource_state(json.loads(raw) if raw else [])
     choices = [p for p in resources if p.get('sector', p.get('habitat')) == animal_sector(own)]
@@ -61,8 +61,8 @@ async def get_inventory(request: Request, animal_id: int, deviceId: str | None =
 
 @router.post('/{animal_id}/help-gather')
 async def help_gather(request: Request, animal_id: int, body: dict = Body(default={}), user=Depends(get_current_user_optional)):
-    from .domain.affinity import award_affinity
-    from .world.animal_harness import game_date, game_time
+    from ..domain.affinity import award_affinity
+    from ..world.animal_harness import game_date, game_time
     key = identity(user, body.get('deviceId'))
     harness = request.app.state.harness
     # The DB-first affinity/inventory transaction can exceed 30s on a loaded

@@ -235,7 +235,7 @@ def test_help_gather_flushes_only_on_success(monkeypatch):
     from contextlib import asynccontextmanager
     from datetime import date
     from fastapi import HTTPException
-    from app import workshop_routes
+    from app.api import workshop as workshop_routes
     from app.world import animal_harness as harness
     from app.domain import workshop
     from test_v1130_brief2_database import database, own
