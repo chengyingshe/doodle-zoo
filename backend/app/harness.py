@@ -30,7 +30,7 @@ from .core import clamp, llm_json, render_prompt, state_default
 from app.domain.weather import weather_for_date, season_for_date
 from .domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .world_runtime import sync_weather, read_world, signature_tick
-from .event_runtime import execute_calendar
+from .domain.events import execute_calendar
 from .legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods
 from .world import (_grid, HABITAT_SECTOR, advance_movement, animal_sector, find_path,
                     interact_tiles, migrate_snapshot_state, random_tile_in_arena,
@@ -293,7 +293,7 @@ class AnimalHarness:
             clock=game_time();minute=int(clock['hhmm'][:2])*60+int(clock['hhmm'][3:])
             inserted=await conn.fetchval("INSERT INTO world_events_calendar(game_date,event_type,status,start_game_min,end_game_min,payload) VALUES($1,'parrot_echo','done',$2,$2,$3::jsonb) ON CONFLICT DO NOTHING RETURNING id",day,minute,{'animalId':aid,'sourceEvent':source_event})
             if not inserted: return
-            from .event_runtime import event_memory
+            from .domain.events import event_memory
             await event_memory(conn,aid,inserted,'学着伙伴说了两句俏皮话')
         from .domain.progression import award
         await award(self, aid, 'event', day)
