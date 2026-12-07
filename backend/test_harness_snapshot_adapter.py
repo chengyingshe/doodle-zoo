@@ -1,4 +1,4 @@
-from app.harness_snapshot import kernel_snapshot, zoo_snapshot
+from app.world.harness_snapshot import kernel_snapshot, zoo_snapshot
 
 
 def test_extensions_and_legacy_record_round_trip():

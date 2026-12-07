@@ -24,7 +24,7 @@ from world_harness.tick import TickContext, TickEngine
 
 from ..domain import npc
 from ..domain import interactions
-from ..harness_snapshot import kernel_snapshot, zoo_snapshot
+from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from ..harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from ..core import clamp, render_prompt, state_default
 from ..infra.llm import llm_json
