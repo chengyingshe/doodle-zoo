@@ -68,7 +68,7 @@ async def lifespan(app: FastAPI):
     scheduler.add_job(cleanup_expired_guests, "interval", minutes=1, args=[app], id="guest-animal-cleanup", max_instances=1, coalesce=True)
     schedule_movement(scheduler, app.state.harness.advance_paths, seconds=20, job_id="world-movement-advance")
     scheduler.add_job(retry_animal_deletions, "interval", seconds=30, args=[app], id="animal-deletion-cleanup", max_instances=1)
-    from .director import run_jobs
+    from .domain.npc.director import run_jobs
     scheduler.add_job(run_jobs, "interval", seconds=15, args=[app.state.harness], id="npc-director", max_instances=1, coalesce=True)
     scheduler.start()
     app.state.scheduler = scheduler

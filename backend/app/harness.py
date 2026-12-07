@@ -22,7 +22,7 @@ from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
 
-from . import npc
+from .domain import npc
 from .domain import interactions
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
@@ -941,7 +941,7 @@ class AnimalHarness:
         # A job claim makes retries restart-safe; it never blocks animal ticks.
         try:
             if os.getenv('ZOO_SIMULATION') != '1':
-                from .director import run_jobs
+                from .domain.npc.director import run_jobs
                 asyncio.create_task(run_jobs(self))
         except Exception:
             traceback.print_exc()

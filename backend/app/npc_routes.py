@@ -13,14 +13,14 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 
-from . import director
+from .domain.npc import director
 def game_time():
     import time
     from datetime import timedelta
     epoch=1767225600; minutes=int((time.time()-epoch)*12//60); days,minute=divmod(minutes,1440)
     return {'day':(date(2026,1,1)+timedelta(days=days)).isoformat(),'hhmm':f'{minute//60:02d}:{minute%60:02d}'}
 from .domain.interactions import DETAILS, PARTICIPANTS, public_event
-from .npc import ROLE_IDS
+from .domain.npc import ROLE_IDS
 from app.domain.weather import weather_state
 
 router = APIRouter(prefix='/api')

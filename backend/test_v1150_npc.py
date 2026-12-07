@@ -18,7 +18,9 @@ except ImportError:
     pkg=types.ModuleType('agentscope');pkg.__path__=[];sys.modules['agentscope']=pkg
     for mod,sym in (('agent','Agent'),('credential','OpenAICredential'),('formatter','OpenAIMultiAgentFormatter'),('model','OpenAIChatModel'),('state','AgentState')):
         m=types.ModuleType('agentscope.'+mod);setattr(m,sym,type(sym,(),{}));sys.modules['agentscope.'+mod]=m
-from app import director, interaction_routes, npc, npc_routes
+from app import interaction_routes, npc_routes
+from app.domain import npc
+from app.domain.npc import director
 from app.domain import interactions
 
 CLOCK = {'day':'2040-01-01','hhmm':'08:10'}

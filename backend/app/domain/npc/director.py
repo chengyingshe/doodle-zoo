@@ -8,12 +8,12 @@ import re
 
 import httpx
 
-from .domain.interactions import persist, publish_rows
-from .npc import note
-from .domain.planting import CROPS
+from ..interactions import persist, publish_rows
+from . import note
+from ..planting import CROPS
 from app.domain.weather import weather_state
 from app.domain.calendar import arrival_game_date
-from .domain.workshop import ITEMS
+from ..workshop import ITEMS
 
 log = logging.getLogger(__name__)
 CAPS = {'briefing': 12, 'comment': 6, 'chat': 300}
@@ -198,7 +198,7 @@ async def answer(pool, kind, prompts, fallback, ip_key=None):
 
 
 async def run_jobs(harness):
-    from .harness import game_time
+    from app.harness import game_time
     clock = game_time()
     day = date.fromisoformat(clock['day'])
     # Independent scheduler: never hold the tick snapshot lock across network I/O.
