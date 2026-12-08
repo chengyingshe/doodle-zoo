@@ -6,7 +6,7 @@ celery_app = Celery(
     "zoo",
     broker=os.environ.get("CELERY_BROKER_URL"),
     backend=os.environ.get("CELERY_RESULT_BACKEND"),
-    include=["app.tasks"],
+    include=["app.domain.tasks"],
 )
 celery_app.conf.update(
     task_acks_late=True,

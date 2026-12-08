@@ -9,7 +9,7 @@ from ..domain.lifecycle import delete_animal, release_guest_animal
 from app.infra.imaging import ensure_transparent_png
 from ..infra.storage import public_url, put_object
 from ..schemas import AdoptGuestIn, BirthRetryIn, GuestSessionIn
-from ..tasks import birth_pipeline
+from app.domain.tasks import birth_pipeline
 from app.infra.thumbnails import generate_thumbnails_safe, image_fields, refresh_thumbnails
 from .deps import get_current_user, get_current_user_optional
 
