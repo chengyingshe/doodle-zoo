@@ -19,7 +19,7 @@ from world_harness import registry as registry_engine
 from world_harness.events import EventBus
 from world_harness.decision import DecisionPolicy, NeedOverride
 from world_harness.social import nearby, pairs
-from world_harness.harness import Movement, NPCHarness
+from world_harness.harness import Movement, NPCHarness, Settlement
 from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
@@ -135,7 +135,8 @@ class AnimalHarness(NPCHarness):
             tick_engine=tick_engine if tick_engine is not None else TickEngine(redis, "lock:world:snapshot"),
             interval=max(10.0, float(os.getenv("WORLD_DECISION_MINUTES", "3")) * 60),
             grid=self._grid,
-            prepare=self._prepare_tick, decide=self._decide_tick, commit=self._commit_tick,
+            prepare=self._prepare_tick, decide=self._decide_tick,
+            settlement=self._settlement_adapter(), reconcile=self._reconcile_versioned_mirror,
             movement=self._movement_adapter(), before_save=self._mirror_growth)
         self.agents: dict[int, Agent] = {}
         self.locks: dict[int, asyncio.Lock] = {}
@@ -180,8 +181,7 @@ class AnimalHarness(NPCHarness):
         from ..domain import workshop
         self._workshop_events = []
         self._workshop_snapshot = snapshot
-        async with self.pool.acquire() as conn, conn.transaction():
-            await workshop.reconcile(conn, snapshot)
+        await self.reconcile_snapshot(snapshot)
         clock = game_time()
         batch = []
         await workshop.recover(self, snapshot, clock, observations=batch)
@@ -591,13 +591,13 @@ class AnimalHarness(NPCHarness):
     def _movement_adapter(self):
         return Movement(
             lambda: self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20),
-            self._prepare_movement, self._moving_agents,
+            self._moving_agents,
             getattr(self, "_grid", _grid).advance_movement,
             lambda: ([], [], time.time() * 1000), self._register_arrival,
             self._finish_movement, self._publish_movement,
         )
 
-    async def _prepare_movement(self, snapshot):
+    async def _reconcile_versioned_mirror(self, snapshot):
         from ..domain import workshop
         async with self.pool.acquire() as conn, conn.transaction():
             await workshop.reconcile(conn, snapshot)
@@ -751,8 +751,7 @@ class AnimalHarness(NPCHarness):
         self._workshop_events = []
         self._workshop_snapshot = snapshot
         # Also repair a committed DB write after a failed snapshot publication.
-        async with self.pool.acquire() as conn, conn.transaction():
-            await workshop.reconcile(conn, snapshot)
+        await self.reconcile_snapshot(snapshot)
         world = await sync_weather(self.pool, self.redis, game_date(clock), self.publish)
         from ..domain.planting import advance_growth
         async with self.pool.acquire() as conn:
@@ -960,20 +959,40 @@ class AnimalHarness(NPCHarness):
                 traceback.print_exc()
         ctx.snapshot = kernel_snapshot(snapshot)
 
-    async def _commit_tick(self, ctx: TickContext) -> None:
-        snapshot = zoo_snapshot(ctx.snapshot, self._workshop_snapshot)
-        clock, batch = ctx.clock, ctx.events
-        animals, resources = ctx.data['animals'], ctx.data['resources']
-        await self.process_encounters(snapshot, batch)
-        npc_rows = await npc.patrol(self, clock, snapshot, animals)
-        for own in snapshot.values(): own.pop('_migrationTick', None)
-        await self.save_snapshot(snapshot)
-        await self.redis.set('world:resources', json.dumps(resources))
-        for event in self._workshop_events:
-            await self.publish(event)
-        await self.snapshot_daily(snapshot)
-        await interactions.publish_rows(self.redis, npc_rows)
-        await interactions.flush(self.pool, self.redis, clock, batch)
+    def _settlement_adapter(self):
+        return Settlement(
+            snapshot=lambda ctx: zoo_snapshot(ctx.snapshot, self._workshop_snapshot),
+            social=self._settle_social,
+            finalize_snapshot=self._remove_migration_markers,
+            resources=self._save_resources,
+            immediate_events=lambda: self._workshop_events,
+            publish_event=self.publish,
+            checkpoint=self.snapshot_daily,
+            publish_rows=self._publish_observation_rows,
+            persist_rows=self._persist_observation_rows,
+            after=self._schedule_director,
+            retention=interactions.RETENTION,
+        )
+
+    async def _settle_social(self, ctx: TickContext, snapshot: dict):
+        await self.process_encounters(snapshot, ctx.events)
+        return await npc.patrol(self, ctx.clock, snapshot, ctx.data['animals'])
+
+    @staticmethod
+    def _remove_migration_markers(snapshot):
+        for own in snapshot.values():
+            own.pop('_migrationTick', None)
+
+    async def _save_resources(self, ctx: TickContext):
+        await self.redis.set('world:resources', json.dumps(ctx.data['resources']))
+
+    async def _publish_observation_rows(self, rows):
+        await interactions.publish_rows(self.redis, rows)
+
+    async def _persist_observation_rows(self, clock, batch):
+        return await interactions.persist(self.pool, clock, batch, details=True)
+
+    def _schedule_director(self):
         # Director I/O is budgeted and deliberately outside the snapshot lock.
         # A job claim makes retries restart-safe; it never blocks animal ticks.
         try:

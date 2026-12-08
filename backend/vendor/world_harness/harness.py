@@ -19,15 +19,44 @@ Phase = Callable[[TickContext], Awaitable[None]]
 
 
 @dataclass(frozen=True)
+class Settlement:
+    """Storage and domain operations called in the base's commit order.
+
+    Social processing may return rows already persisted within its own
+    transaction. The event phase publishes those rows before the pending
+    observations are persisted and published. Immediate events may have
+    host-specific consumers; publish each separately in source order.
+    """
+    snapshot: Callable[[TickContext], dict]
+    social: Callable[[TickContext, dict], Awaitable[Any]]
+    finalize_snapshot: Callable[[dict], None]
+    resources: Phase
+    immediate_events: Callable[[], Any]
+    publish_event: Callable[[Any], Awaitable[None]]
+    checkpoint: Callable[[dict], Awaitable[None]]
+    publish_rows: Callable[[Any], Awaitable[None]]
+    persist_rows: Callable[[dict, list], Awaitable[Any]]
+    after: Callable[[], None]
+    retention: int
+
+    def __post_init__(self):
+        if self.retention <= 0:
+            raise ValueError("event retention must be positive")
+
+
+@dataclass(frozen=True)
 class Movement:
     lock: Callable[[], AbstractAsyncContextManager]
-    prepare: Callable[[dict], Awaitable[None]]
     agents: Callable[[list[int]], Awaitable[dict]]
     advance: Callable[[dict], bool]
     begin: Callable[[], Any]
     arrive: Callable[[int, dict, dict, dict, Any], Awaitable[int]]
     finish: Callable[[dict, Any], Awaitable[None]]
     publish: Callable[[Any], Awaitable[None]]
+
+
+_FIXED_OPERATIONS = ("tick", "_tick_locked", "_commit_tick", "advance_paths",
+                     "reconcile_snapshot", "get_snapshot", "save_snapshot")
 
 
 class NPCHarness:
@@ -40,17 +69,26 @@ class NPCHarness:
 
     def __init__(self, pack, store, rng, events, cognition=None, *,
                  tick_engine: TickEngine, interval: float, grid=None,
-                 prepare: Phase, decide: Phase, commit: Phase,
+                 prepare: Phase, decide: Phase, settlement: Settlement,
+                 reconcile: Callable[[dict], Awaitable[None]] | None = None,
                  movement: Movement | None = None,
                  before_save: Callable[[dict], None] | None = None):
         self.pack, self.cognition = pack, cognition
         self._snapshot_store, self._rng, self._event_bus = store, rng, events
         self._tick_engine, self.interval, self._grid = tick_engine, interval, grid
-        self._tick_phases = (prepare, decide, commit)
+        self._settlement = settlement
+        self._reconcile = reconcile
+        self._tick_phases = (prepare, decide, self._commit_tick)
         self._movement = movement
         self._before_save = before_save
         self._activities = ActivityRegistry(self.activities())
         self._policy = DecisionPolicy()
+
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
+        for name, method in vars(NPCHarness).items():
+            if name in _FIXED_OPERATIONS and getattr(cls, name) is not method:
+                raise TypeError(f'{name} is a fixed NPCHarness operation')
 
     @final
     async def tick(self) -> None:
@@ -61,6 +99,34 @@ class NPCHarness:
         await self._tick_engine.pipeline(TickContext(rng=self._rng), self._tick_phases)
 
     @final
+    async def _commit_tick(self, ctx: TickContext) -> None:
+        ops = self._settlement
+        snapshot = ops.snapshot(ctx)
+        already_persisted = await ops.social(ctx, snapshot)
+        ops.finalize_snapshot(snapshot)
+        await self.save_snapshot(snapshot)
+        await ops.resources(ctx)
+        for event in ops.immediate_events():
+            await ops.publish_event(event)
+        await ops.checkpoint(snapshot)
+        await ops.publish_rows(already_persisted)
+        pending = ctx.events
+        if len(pending) > ops.retention:
+            pending = pending[-ops.retention:]
+        await ops.publish_rows(await ops.persist_rows(ctx.clock, pending))
+        ops.after()
+
+    @final
+    async def reconcile_snapshot(self, snapshot: dict) -> None:
+        """Repair/version the snapshot using the authoritative storage adapter.
+
+        Caller owns the world lock. The adapter owns the persisted version
+        tokens and transactions; no second version is added by publication.
+        """
+        if self._reconcile is not None:
+            await self._reconcile(snapshot)
+
+    @final
     async def advance_paths(self) -> int:
         """Advance active routes, register arrivals, save, then publish."""
         movement = self._movement
@@ -68,7 +134,7 @@ class NPCHarness:
             return 0
         async with movement.lock():
             snapshot = await self.get_snapshot()
-            await movement.prepare(snapshot)
+            await self.reconcile_snapshot(snapshot)
             moving_ids = [int(key) for key, own in snapshot.items()
                           if str(key).isdigit() and own.get('path')]
             if not moving_ids:
