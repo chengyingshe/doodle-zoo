@@ -15,7 +15,10 @@ from conftest import BACKEND
 
 sys.path.insert(0, str(Path(__file__).parent))
 from world_harness.rng import RngService
-from app.world.domain_pack import ACTIVITY_LABELS, INTENT_ICONS
+from app.world.domain_pack import ACTIVITY_LABELS, INTENT_ICONS, NEED_OVERRIDES, ENCOUNTER_NUMBERS
+from world_harness.decision import DecisionPolicy, NeedOverride
+from world_harness.social import nearby, pairs
+ZOO_POLICY = DecisionPolicy(NeedOverride(*rule) for rule in NEED_OVERRIDES)
 from app.world.harness_clock import GAME_EPOCH, game_date, game_time
 from app.domain.behavior_overlay import overlay_plan, shelter_tiles
 from app.domain.weather import weather_for_date, season_for_date
@@ -28,7 +31,7 @@ ROOT = BACKEND.parent
 source = ast.parse((ROOT / 'backend/app/world/animal_harness.py').read_text())
 names = {'PLAN_RNG', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}
 functions = {'fallback_plan'}
-methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event', 'process_encounters'}
+methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event', 'process_encounters', 'on_encounter'}
 nodes = []
 for node in source.body:
     if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):
@@ -61,8 +64,8 @@ def test_rule_plan_complete_deterministic_and_concrete():
     assert next(p for p in plan if p['activity']=='friend')['label'] == '找圆圆玩'
     assert next(p for p in plan if p['activity']=='scenic')['address'] in world_map()['addressTiles']
     assert next(p for p in plan if p['activity']=='visit')['address'].split(':')[0] != 'grassland'
-    assert HarnessRules.choose_activity('sleep', {'satiety':20,'energy':80,'mood':80}) == 'forage'
-    assert HarnessRules.choose_activity('scenic', {'satiety':80,'energy':20,'mood':80}) == 'rest'
+    assert HarnessRules.choose_activity({'satiety':20,'energy':80,'mood':80}, 'sleep', {}) == 'forage'
+    assert HarnessRules.choose_activity({'satiety':80,'energy':20,'mood':80}, 'scenic', {}) == 'rest'
 
 
 def test_perimeter_gates_collision_and_versions():

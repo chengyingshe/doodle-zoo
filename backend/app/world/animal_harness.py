@@ -17,6 +17,8 @@ from agentscope.state import AgentState
 
 from world_harness import registry as registry_engine
 from world_harness.events import EventBus
+from world_harness.decision import DecisionPolicy, NeedOverride
+from world_harness.social import nearby, pairs
 from world_harness.harness import Movement, NPCHarness
 from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
@@ -25,7 +27,8 @@ from world_harness.tick import TickContext, TickEngine
 from ..domain import npc
 from ..domain import interactions
 from .domain_pack import (ACTIVITY_LABELS, INTENT_ICONS, NEED_DEFAULTS, NEED_DECAY,
-                          NEED_BOUNDS, ZOO_PACK, ACTIVITY_NUMBERS, PERSONA_FIELDS)
+                          NEED_BOUNDS, ZOO_PACK, ACTIVITY_NUMBERS, PERSONA_FIELDS, NEED_OVERRIDES,
+                          ENCOUNTER_NUMBERS)
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from app.domain.core import clamp, render_prompt, state_default
@@ -54,6 +57,8 @@ SCENIC_VISIT_ARENAS = [
 def local_now() -> datetime:
     return datetime.now(SHANGHAI)
 
+
+ZOO_POLICY = DecisionPolicy(NeedOverride(*rule) for rule in NEED_OVERRIDES)
 
 PLAN_RNG = RngService(lambda domain, key: f'{key[0]}:{key[1]}')
 
@@ -438,14 +443,13 @@ class AnimalHarness(NPCHarness):
         return "walk"
 
     @staticmethod
-    def choose_activity(planned: str, state: dict[str, Any]) -> str:
-        if float(state["satiety"]) < 35:
-            return "forage"
-        if float(state["energy"]) < 25:
-            return "rest"
-        if float(state["mood"]) < 35:
-            return "drink"
-        return planned
+    def choose_activity(agent, plan, world) -> str:
+        return ZOO_POLICY.choose(agent, plan, world)
+
+    def destination(self, agent, activity, world) -> list | None:
+        own, aid, animal = agent
+        goals, world['target'] = self.destination_tiles(activity, own, world['snapshot'], aid, animal)
+        return goals
 
     def destination_tiles(self, activity: str, own: dict[str, Any], snapshot: dict[str, Any], aid: int, animal: dict[str, Any]) -> tuple[list[list[int]], int|None]:
         sector = animal_sector({**animal, "habitat": own.get("habitat", "林地")}) or "forest"
@@ -536,7 +540,12 @@ class AnimalHarness(NPCHarness):
         source_id, _obj = random.choice(ordinary)
         return interact_tiles(source_id), source_id
 
-    async def complete_activity(self, aid: int, own: dict[str, Any], activity: str, animal: dict[str, Any], observations=None):
+    async def complete_activity(self, agent, activity, ctx) -> list:
+        aid, own, animal = agent
+        await self._settle_activity(aid, own, activity, animal, ctx)
+        return []  # The existing settlement publishes and appends observations itself.
+
+    async def _settle_activity(self, aid, own, activity, animal, observations=None):
         state=own.setdefault("state",{}); event_action=activity; delta: dict[str, Any] = {"source":"autonomous"}
         if activity=="forage":
             source_id = own.get("forageTarget"); source = SOURCE_MAP.get(source_id or ""); ate = False
@@ -614,7 +623,7 @@ class AnimalHarness(NPCHarness):
                 own['workshopArrival'] = arrival_ms
                 craft_arrivals.append(str(aid))
         if activity in {"forage", "drink", "rest", "sleep"}:
-            await self.complete_activity(aid, own, activity, animal, batch)
+            await self.complete_activity((aid, own, animal), activity, batch)
             last = own.get("completedIntentAt") or {}
             last[activity] = datetime.now(timezone.utc).timestamp()
             own["completedIntentAt"] = last
@@ -640,34 +649,38 @@ class AnimalHarness(NPCHarness):
             await interactions.flush(self.pool, self.redis, game_time(), batch)
 
     async def process_encounters(self, snapshot: dict[str, Any], observations=None):
-        ids=sorted(int(k) for k in snapshot if str(k).isdigit())
-        for i,aid in enumerate(ids):
-            for bid in ids[i+1:]:
-                wa,wb=snapshot[str(aid)],snapshot[str(bid)]
-                if any(w.get('_migrationTick') or w.get('action') == 'sleep' or w.get('intent') == 'sleep' for w in (wa, wb)):
-                    continue
-                pa, pb = wa.get("pos", wa.get("tile", [0,0])), wb.get("pos", wb.get("tile", [0,0]))
-                encounter_radius = 1.5 if any(w.get('weather') == 'fog' for w in (wa, wb)) else 2.5
-                if math.dist(pa, pb) > encounter_radius: continue
-                a,b=sorted((aid,bid)); rel=await self.pool.fetchrow("SELECT * FROM relationships WHERE a_id=$1 AND b_id=$2 AND (last_interaction_at IS NULL OR last_interaction_at<now()-($3 * interval '1 minute'))",a,b,5 if wa.get('calendarEventType') == 'plaza_party' and wa.get('calendarEvent')==wb.get('calendarEvent') else 10)
-                if not rel: continue
-                kind=str(rel["kind"]); affinity=float(rel["affinity"]); trust=float(rel["trust"])
-                if kind in {"亲近","玩伴"} or affinity>.25: interaction,icon,da,dt="encounter_play","❤️",.02,.015
-                elif kind=="敬畏": interaction,icon,da,dt="encounter_yield","↩️",.005,.005
-                elif kind in {"较劲","捕食本能"} or affinity<-.2: interaction,icon,da,dt="encounter_confront","💢",-.015,-.01
-                else: continue
-                for world in (wa,wb): world["interaction"]={"type":interaction,"icon":icon,"until":(datetime.now(timezone.utc).timestamp()+12)}; world["intentIcon"]=icon
-                if interaction=="encounter_yield":
-                    # Movement remains path-authoritative; the next decision chooses a safe tile.
-                    wa["intent"] = "walk"; wa["path"] = []
-                    if not wa.get('crafting'):
-                        wa.pop('workshopArrival', None)
-                updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
-                await self.write_event(aid,interaction,bid,delta={"distance": math.dist(pa, pb), "relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
-                if observations is not None and interaction in {'encounter_play', 'encounter_confront'}:
-                    observations.append(interactions.observation(
-                        interaction.removeprefix('encounter_'), aid, wa, target=bid,
-                        delta=float(updated['affinity']) - affinity))
+        for aid, bid in pairs(int(k) for k in snapshot if str(k).isdigit()):
+            await self.on_encounter((aid, snapshot[str(aid)]), (bid, snapshot[str(bid)]), observations)
+
+    async def on_encounter(self, a, b, ctx) -> list:
+        aid, wa = a
+        bid, wb = b
+        observations = ctx
+        if any(w.get('_migrationTick') or w.get('action') == 'sleep' or w.get('intent') == 'sleep' for w in (wa, wb)):
+            return []
+        pa, pb = wa.get("pos", wa.get("tile", [0,0])), wb.get("pos", wb.get("tile", [0,0]))
+        encounter_radius = ENCOUNTER_NUMBERS['fog_radius'] if any(w.get('weather') == 'fog' for w in (wa, wb)) else ENCOUNTER_NUMBERS['radius']
+        if not nearby(pa, pb, encounter_radius): return []
+        a,b=sorted((aid,bid)); rel=await self.pool.fetchrow("SELECT * FROM relationships WHERE a_id=$1 AND b_id=$2 AND (last_interaction_at IS NULL OR last_interaction_at<now()-($3 * interval '1 minute'))",a,b,ENCOUNTER_NUMBERS['party_cooldown'] if wa.get('calendarEventType') == 'plaza_party' and wa.get('calendarEvent')==wb.get('calendarEvent') else ENCOUNTER_NUMBERS['cooldown'])
+        if not rel: return []
+        kind=str(rel["kind"]); affinity=float(rel["affinity"]); trust=float(rel["trust"])
+        if kind in {"亲近","玩伴"} or affinity>ENCOUNTER_NUMBERS["friendly_threshold"]: interaction,icon,da,dt="encounter_play","❤️",*ENCOUNTER_NUMBERS["play"]
+        elif kind=="敬畏": interaction,icon,da,dt="encounter_yield","↩️",*ENCOUNTER_NUMBERS["yield"]
+        elif kind in {"较劲","捕食本能"} or affinity<ENCOUNTER_NUMBERS["hostile_threshold"]: interaction,icon,da,dt="encounter_confront","💢",*ENCOUNTER_NUMBERS["confront"]
+        else: return []
+        for world in (wa,wb): world["interaction"]={"type":interaction,"icon":icon,"until":(datetime.now(timezone.utc).timestamp()+ENCOUNTER_NUMBERS["display_seconds"])}; world["intentIcon"]=icon
+        if interaction=="encounter_yield":
+            # Movement remains path-authoritative; the next decision chooses a safe tile.
+            wa["intent"] = "walk"; wa["path"] = []
+            if not wa.get('crafting'):
+                wa.pop('workshopArrival', None)
+        updated=await self.pool.fetchrow("UPDATE relationships SET affinity=LEAST(1,GREATEST(-1,affinity+$3)),trust=LEAST(1,GREATEST(0,trust+$4)),last_interaction_at=now() WHERE a_id=$1 AND b_id=$2 RETURNING affinity,trust",a,b,da,dt)
+        await self.write_event(aid,interaction,bid,delta={"distance": math.dist(pa, pb), "relationship":{"affinity":da,"trust":dt,"after":{"affinity":updated["affinity"],"trust":updated["trust"]}}})
+        if observations is not None and interaction in {'encounter_play', 'encounter_confront'}:
+            observations.append(interactions.observation(
+                interaction.removeprefix('encounter_'), aid, wa, target=bid,
+                delta=float(updated['affinity']) - affinity))
+        return []
 
     async def _ensure_registry(self):
         if self._registry_ready:
@@ -833,7 +846,7 @@ class AnimalHarness(NPCHarness):
                 event = directives.get(aid)
                 if event:
                     planned = 'social'
-                activity = self.choose_activity(planned, state)
+                activity = self.choose_activity(state, planned, world)
                 attending = bool(event and activity == planned)
                 if attending:
                     event_goal = event['goals'][0]
@@ -886,7 +899,11 @@ class AnimalHarness(NPCHarness):
                     elif attending:
                         goals, target = event['goals'], None
                         own['forageTarget'] = None
-                    else: goals,target=self.destination_tiles(activity,own,snapshot,aid,animal); own["forageTarget"]=None
+                    else:
+                        destination_context = {'snapshot': snapshot}
+                        goals = self.destination((own, aid, animal), activity, destination_context)
+                        target = destination_context['target']
+                        own['forageTarget'] = None
                     if not attending and activity in {'walk', 'rest', 'social', 'play', 'sunbathe', 'groom'}:
                         from ..domain.visitor_presence import approach_goal
                         nearby = await approach_goal(self.pool, self.redis, aid, animal, own, random)
@@ -905,7 +922,7 @@ class AnimalHarness(NPCHarness):
                     own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
                     own["phaseLabel"]="🍎 吃饭中" if activity=="forage" else "💧 喝水中" if activity=="drink" else "💤 休息中" if activity in {"rest","sleep"} else ACTIVITY_LABELS[activity]
                     last=own.get("completedIntentAt") or {}; now_ts=datetime.now(timezone.utc).timestamp()
-                    if now_ts-float(last.get(activity,0))>=ACTIVITY_NUMBERS["completion_cooldown"]: await self.complete_activity(aid,own,activity,animal,batch); last[activity]=now_ts; own["completedIntentAt"]=last
+                    if now_ts-float(last.get(activity,0))>=ACTIVITY_NUMBERS["completion_cooldown"]: await self.complete_activity((aid, own, animal), activity, batch); last[activity]=now_ts; own["completedIntentAt"]=last
                 contexts = {'any', world['weather']}
                 if aid in fed_ids:
                     contexts.add('fed')

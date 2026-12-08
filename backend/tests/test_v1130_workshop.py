@@ -54,9 +54,9 @@ def test_resource_refill_and_region_contract():
 
 @pytest.mark.parametrize('intent', ['gather', 'craft'])
 def test_survival_priority(intent):
-    assert HarnessRules.choose_activity(intent, dict(satiety=34, energy=100, mood=100)) == 'forage'
-    assert HarnessRules.choose_activity(intent, dict(satiety=100, energy=24, mood=100)) == 'rest'
-    assert HarnessRules.choose_activity(intent, dict(satiety=100, energy=100, mood=34)) == 'drink'
+    assert HarnessRules.choose_activity(dict(satiety=34, energy=100, mood=100), intent, {}) == 'forage'
+    assert HarnessRules.choose_activity(dict(satiety=100, energy=24, mood=100), intent, {}) == 'rest'
+    assert HarnessRules.choose_activity(dict(satiety=100, energy=100, mood=34), intent, {}) == 'drink'
 
 
 def test_schedule_twelve_and_nocturnal():

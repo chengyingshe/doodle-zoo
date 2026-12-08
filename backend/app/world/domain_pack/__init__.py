@@ -31,6 +31,11 @@ NEED_DECAY = {
 }
 ACTIVITY_NUMBERS = dict(main_gain=20, other_gain=12, fallback_gain=5, drink_gain=6,
                         rest_gain=8, sleep_gain=14, completion_cooldown=600)
+NEED_OVERRIDES = (('satiety', 35, 'forage'), ('energy', 25, 'rest'), ('mood', 35, 'drink'))
+ENCOUNTER_NUMBERS = dict(fog_radius=1.5, radius=2.5, party_cooldown=5, cooldown=10,
+                         friendly_threshold=.25, hostile_threshold=-.2, play=(.02, .015),
+                         yield_=(.005, .005), confront=(-.015, -.01), display_seconds=12)
+ENCOUNTER_NUMBERS['yield'] = ENCOUNTER_NUMBERS.pop('yield_')
 PERSONA_FIELDS = ('species', 'species_label', 'diet', 'traits', 'attrs', 'traits_base',
                   'attrs_base', 'backstory', 'voice', 'keeper_comment')
 
@@ -102,6 +107,18 @@ TEMPLATES = {
         '菜园丰收啦，{actor}分到了{amount}份{food}。',
     ),
 }
+
+
+GROWTH_MAX_EXP = 18050
+GROWTH_RULES = {'forage': (3, 15), 'social': (2, 10), 'fed': (4, 12),
+         'pet': (1, 5), 'soothe': (1, 5), 'event': (5, 10),
+         'signature': (1, 3), 'schedule': (6, 6)}
+
+GROWTH_MAX_LEVEL = 20
+GROWTH_STEP = 50
+GROWTH_PRODUCTION = {'gather': 1, 'craft2': 2, 'craft3': 4}
+GROWTH_SHARE = .4
+GROWTH_TITLES = ((5, '小不点'), (10, '园中常客'), (15, '老居民'), (20, '园中明星'), (21, '传奇居民'))
 
 
 class ZooPack:

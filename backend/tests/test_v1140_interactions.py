@@ -166,7 +166,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
             h = bare_harness(pool=pool, redis=redis, write_event=AsyncMock(),
                              save_snapshot=AsyncMock(), get_snapshot=AsyncMock(return_value=snapshot))
             batch = []
-            await h.complete_activity(1, snapshot['1'], 'forage', {}, batch)
+            await h.complete_activity((1, snapshot['1'], {}), 'forage', batch)
             await interactions.persist(pool, CLOCK, batch)
             assert await db.fetchval('SELECT remaining FROM garden_plots WHERE id=$1', plot) == 1
             assert await db.fetchval('SELECT count(*) FROM animal_memories') == 1

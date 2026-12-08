@@ -4,25 +4,21 @@ award_exp owns a transaction (a savepoint when called inside another transaction
 Publish its returned levelup event ONLY after the outermost transaction commits.
 """
 from datetime import date, timedelta
-from math import isqrt
+from world_harness.growth import capped_gain, quadratic_level
+from app.world.domain_pack import (GROWTH_MAX_EXP, GROWTH_MAX_LEVEL, GROWTH_STEP,
+                                   GROWTH_RULES, GROWTH_PRODUCTION, GROWTH_SHARE, GROWTH_TITLES)
 
-MAX_EXP = 18050
-RULES = {'forage': (3, 15), 'social': (2, 10), 'fed': (4, 12),
-         'pet': (1, 5), 'soothe': (1, 5), 'event': (5, 10),
-         'signature': (1, 3), 'schedule': (6, 6)}
-
+MAX_EXP = GROWTH_MAX_EXP
+RULES = GROWTH_RULES
 
 def as_day(value):
     return value if isinstance(value, date) else date.fromisoformat(value)
 
 
 def growth_fields(exp):
-    exp = max(0, min(MAX_EXP, int(exp)))
-    level = min(20, isqrt(exp // 50) + 1)
-    return {'exp': exp, 'level': level,
-            'expToNext': max(0, 50 * level * level - exp) if level < 20 else 0,
-            'growthTitle': ('小不点' if level < 5 else '园中常客' if level < 10 else
-                            '老居民' if level < 15 else '园中明星' if level < 20 else '传奇居民')}
+    exp, level, to_next = quadratic_level(exp, step=GROWTH_STEP, max_level=GROWTH_MAX_LEVEL, max_exp=MAX_EXP)
+    return {'exp': exp, 'level': level, 'expToNext': to_next,
+            'growthTitle': next(title for upper, title in GROWTH_TITLES if level < upper)}
 
 
 async def award_exp(conn, animal_id: int, source: str, game_day) -> dict:
@@ -31,10 +27,10 @@ async def award_exp(conn, animal_id: int, source: str, game_day) -> dict:
     Returns growth fields, awarded, and optional levelup SSE payload. Caller must
     call only on completed actions (not every acting tick / duplicate event).
     """
-    workshop = {'gather': 1, 'craft2': 2, 'craft3': 4}
+    workshop = GROWTH_PRODUCTION
     # v1.12's independent buckets sum to 61 (soothe shares pet).
     daily_cap = sum(cap for name, (_, cap) in RULES.items() if name != 'soothe')
-    production_cap = int(daily_cap * .4)
+    production_cap = int(daily_cap * GROWTH_SHARE)
     amount, cap = (workshop[source], production_cap) if source in workshop else RULES[source]
     day = as_day(game_day)
     bucket = 'production' if source in workshop else 'pet' if source == 'soothe' else source
@@ -44,7 +40,7 @@ async def award_exp(conn, animal_id: int, source: str, game_day) -> dict:
             raise ValueError('animal not found')
         used = await conn.fetchval('SELECT amount FROM exp_daily WHERE animal_id=$1 AND game_date=$2 AND source=$3', animal_id, day, bucket) or 0
         total_used = await conn.fetchval('SELECT COALESCE(SUM(amount),0) FROM exp_daily WHERE animal_id=$1 AND game_date=$2', animal_id, day) or 0
-        gain = max(0, min(amount, cap-used, daily_cap-total_used, MAX_EXP-row['exp']))
+        gain = capped_gain(row['exp'], amount, used, cap, total_used, daily_cap, MAX_EXP)
         result = {**growth_fields(row['exp'] + gain), 'awarded': gain, 'levelup': None}
         if not gain:
             return result
