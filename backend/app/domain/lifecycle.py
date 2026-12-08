@@ -11,7 +11,7 @@ from fastapi import HTTPException
 
 from app.domain.core import POSES
 from app.infra.storage import minio_client
-from app.thumbnails import remove_derivatives
+from app.infra.thumbnails import remove_derivatives
 
 log = logging.getLogger(__name__)
 

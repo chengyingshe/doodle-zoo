@@ -5,7 +5,7 @@ from pathlib import Path
 
 APP = Path(__file__).resolve().parents[1] / 'app'
 errors = []
-for layer, allowed in {'domain': {'domain', 'infra', 'config', 'world', 'core', 'imaging', 'thumbnails'},
+for layer, allowed in {'domain': {'domain', 'infra', 'config', 'world'},
                        'infra': {'infra', 'config'}}.items():
     for path in sorted((APP / layer).rglob('*.py')):
         package = '.'.join(('app', *path.relative_to(APP).parent.parts))

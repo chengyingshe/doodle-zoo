@@ -21,7 +21,7 @@ import asyncpg, httpx, redis.asyncio as redis
 from app.domain.core import POSES
 from app.infra.storage import minio_client
 from app.domain.accounts import create_token
-from app.thumbnails import generate_thumbnails, derivative_prefix
+from app.infra.thumbnails import generate_thumbnails, derivative_prefix
 from PIL import Image
 
 async def main():

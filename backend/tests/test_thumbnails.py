@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from PIL import Image, features
-from app import thumbnails as t
+from app.infra import thumbnails as t
 from app.infra.imaging import webp_thumbnail
 
 

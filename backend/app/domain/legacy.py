@@ -5,7 +5,7 @@ recorded as world events; the world harness performs dynamic-state changes.
 """
 from __future__ import annotations
 
-from app.thumbnails import image_fields
+from app.infra.thumbnails import image_fields
 
 from datetime import date, datetime, timezone
 from typing import Any

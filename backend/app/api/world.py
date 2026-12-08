@@ -3,7 +3,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from ..domain.settlement import settle_environment
 from ..schemas import EventIn
-from ..thumbnails import image_fields, refresh_thumbnails
+from app.infra.thumbnails import image_fields, refresh_thumbnails
 from .deps import get_current_user_optional
 
 router = APIRouter()

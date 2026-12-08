@@ -16,7 +16,7 @@ from app.infra.storage import get_object, public_url, put_object
 from app.world.geometry import spawn_state
 from .species_behavior import behavior_fields
 from app.infra.imaging import ensure_transparent_png
-from app.thumbnails import generate_thumbnails_safe
+from app.infra.thumbnails import generate_thumbnails_safe
 
 
 @asynccontextmanager

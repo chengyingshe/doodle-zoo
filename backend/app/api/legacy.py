@@ -15,7 +15,7 @@ from app.domain.legacy import (
     _week_key, available_tasks, daily_tasks, main_foods, refresh_achievements,
     task_day, take_source_food, visitor_name,
 )
-from app.thumbnails import refresh_thumbnails
+from app.infra.thumbnails import refresh_thumbnails
 
 router = APIRouter(prefix="/api", tags=["legacy"])
 
