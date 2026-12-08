@@ -1,19 +1,11 @@
 """Shared tile-world model, movement interpolation and A* path finding."""
 from __future__ import annotations
 
-import json
-from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 from world_harness.grid import WorldGrid, advance_movement, movement_position
 
-MAP_PATH = Path(__file__).parent.parent / "world_map.json"
-HABITAT_SECTOR = {"草原":"grassland", "竹林":"bamboo", "水池":"pond", "雪地":"snow", "林地":"forest", "雨林":"rainforest"}
-
-@lru_cache(maxsize=1)
-def world_map() -> dict[str, Any]:
-    return json.loads(MAP_PATH.read_text(encoding="utf-8"))
+from .domain_pack import HABITAT_SECTOR, GRID_OPTIONS, world_map
 
 def animal_sector(animal: dict[str, Any] | None) -> str:
     animal = animal or {}
@@ -22,8 +14,7 @@ def animal_sector(animal: dict[str, Any] | None) -> str:
     return HABITAT_SECTOR.get(str(animal.get("habitat", "")), str(animal.get("sector", "")))
 
 _grid = WorldGrid(lambda: world_map(), animal_sector, lambda agent: animal_sector(agent) == "pond",
-                  address_aliases={"oasis:rest": "oasis:social", "oasis:activity": "oasis:social"},
-                  default_sector="forest", reset_on_migration=("forageTarget",))
+                  **GRID_OPTIONS)
 
 safe_destination = _grid.safe_destination
 is_walkable = _grid.is_walkable

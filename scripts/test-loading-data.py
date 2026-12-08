@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from collections import deque
 root=Path(__file__).resolve().parents[1]
-w=json.loads((root/'backend/app/world_map.json').read_text())
+w=json.loads((root/'backend/app/world/domain_pack/world_map.json').read_text())
 W,H=w['width'],w['height']
 checks=[]
 for region in ['grassland','bamboo','pond','snow','forest','rainforest']:

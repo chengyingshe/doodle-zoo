@@ -241,6 +241,7 @@ def test_forage_failure_uses_primary_or_original_five():
     # Extract the real method, as existing dependency-light harness tests do.
     tree = ast.parse((BACKEND / 'app' / 'world' / 'animal_harness.py').read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == 'AnimalHarness')
+    from app.world.domain_pack import ACTIVITY_NUMBERS, NEED_BOUNDS, NEED_DEFAULTS
     method = next(n for n in cls.body if isinstance(n, ast.AsyncFunctionDef) and n.name == 'complete_activity')
     namespace = dict(__package__='app.world', Any=object, SOURCE_MAP={}, DIETS={}, DIET_FOODS={}, FOOD_LABEL={},
                      clamp=lambda v, lo, hi: max(lo,min(hi,v)))
@@ -250,6 +251,7 @@ def test_forage_failure_uses_primary_or_original_five():
             h, o = harness(), own(bag)
             h.write_event = AsyncMock()
             o['state']['satiety'] = 20
+            namespace.update(ACTIVITY_NUMBERS=ACTIVITY_NUMBERS, NEED_BOUNDS=NEED_BOUNDS, NEED_DEFAULTS=NEED_DEFAULTS)
             await namespace['complete_activity'](h, 1, o, 'forage', {})
             assert o['state']['satiety'] == expected
             assert 'berry' not in o['inventory']['bag']

@@ -24,6 +24,8 @@ from world_harness.tick import TickContext, TickEngine
 
 from ..domain import npc
 from ..domain import interactions
+from .domain_pack import (ACTIVITY_LABELS, INTENT_ICONS, NEED_DEFAULTS, NEED_DECAY,
+                          NEED_BOUNDS, ZOO_PACK, ACTIVITY_NUMBERS, PERSONA_FIELDS)
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from app.domain.core import clamp, render_prompt, state_default
@@ -42,11 +44,6 @@ def is_active(status):
 
 
 SHANGHAI = ZoneInfo("Asia/Shanghai")
-ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
-INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
-ACTIVITY_LABELS.update({"scenic": "游览景点", "visit": "串门", "friend": "找朋友玩", "play": "玩耍", "sunbathe": "晒太阳", "groom": "梳理毛发"})
-ACTIVITY_LABELS.update(shelter='躲雨', gather='采集', craft='加工')
-INTENT_ICONS.update({key: "🐾" for key in ACTIVITY_LABELS if key not in INTENT_ICONS})
 SCENIC_VISIT_ARENAS = [
     key for key in world_map()["addressTiles"]
     if key.rsplit(":", 1)[-1] in {"social", "activity"}
@@ -121,13 +118,11 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
 
 
 class AnimalHarness(NPCHarness):
-    def activities(self):
-        return []  # DomainPack registration is added after this mechanical move.
 
     def __init__(self, pool, redis, *, snapshot_store=None, event_bus=None, tick_engine=None, rng_service=None, world_grid=None):
         self.pool, self.redis = pool, redis
         self._grid = world_grid if world_grid is not None else _grid
-        super().__init__(None,
+        super().__init__(ZOO_PACK,
             snapshot_store if snapshot_store is not None else RedisSnapshotStore(
                 redis, "world:snapshot", "world:deleted"),
             rng_service if rng_service is not None else PLAN_RNG,
@@ -569,17 +564,17 @@ class AnimalHarness(NPCHarness):
                 if await workshop.consume(self, aid, own, 1):
                     own['phaseLabel'] = '😋 吃了背包里的食物'
                     return
-            before=float(state.get("satiety",75)); food = source["food"] if source else ""
+            before=float(state.get("satiety", NEED_DEFAULTS["satiety"])); food = source["food"] if source else ""
             mains = main_foods(animal) if 'main_foods' in globals() else (animal.get('custom_foods') or (DIET_FOODS.get(animal.get('diet'), []) if animal.get('species') == 'custom' else DIETS.get(animal.get('species'), [])))
-            gain=20 if ate and food in mains else 12 if ate else 5; state["satiety"]=clamp(before+gain,0,100); event_action="self_forage"
+            gain=ACTIVITY_NUMBERS["main_gain"] if ate and food in mains else ACTIVITY_NUMBERS["other_gain"] if ate else ACTIVITY_NUMBERS["fallback_gain"]; state["satiety"]=clamp(before+gain,*NEED_BOUNDS); event_action="self_forage"
             source_label = source["label"] if source else "采集点"; food_label=FOOD_LABEL.get(food,"食物")
             memory = f"在{source_label}吃到了{food_label}，肚子舒服多了" if ate else f"去了{source_label}，但没找到什么吃的"
             delta.update({"sourceId":source_id,"food":food,"foodLabel":food_label,"satietyBefore":before,"satietyAfter":state["satiety"],"found":ate,"memoryText":memory})
             own["phaseLabel"]="😋 吃饱了" if ate else "🍂 没找到吃的"
         elif activity=="drink":
-            state["mood"]=clamp(float(state.get("mood",70))+6,0,100); own["phaseLabel"]="💧 喝过水了"
+            state["mood"]=clamp(float(state.get("mood", NEED_DEFAULTS["mood"]))+ACTIVITY_NUMBERS["drink_gain"],*NEED_BOUNDS); own["phaseLabel"]="💧 喝过水了"
         elif activity in {"rest","sleep"}:
-            state["energy"]=clamp(float(state.get("energy",80))+(8 if activity=="rest" else 14),0,100); own["phaseLabel"]="💤 休息中"
+            state["energy"]=clamp(float(state.get("energy", NEED_DEFAULTS["energy"]))+ACTIVITY_NUMBERS[activity+"_gain"],*NEED_BOUNDS); own["phaseLabel"]="💤 休息中"
         else: return
         delta["state"] = state
         await self.write_event(aid,event_action,delta=delta)
@@ -753,18 +748,7 @@ class AnimalHarness(NPCHarness):
                 from app.domain.growth import prune_exp_events
                 await prune_exp_events(conn)
                 await self.redis.set('growth:pruned-day', clock['day'])
-        aids = list(self.agents)
-        existing_plans = {r['animal_id']: r for r in await self.pool.fetch(
-            'SELECT animal_id,plan,source,usage FROM daily_plans WHERE plan_date=$1 AND animal_id=ANY($2::bigint[])',
-            game_date(clock), aids)} if aids else {}
-        plans = {}
-        for aid in aids:
-            existing = existing_plans.get(aid)
-            if (existing and existing['source'] == 'rules' and len(existing['plan']) == 12
-                    and existing['usage'].get('rulesVersion') == '1.11.0'):
-                plans[aid] = existing['plan']
-            else:
-                plans[aid] = (await self.generate_plan(aid, clock=clock))['plan']
+        plans = await self._prepare_cognition(clock)
         animals={aid: dict(meta) for aid, meta in self._meta.items()}
         friend_edges = await self.pool.fetch("SELECT a_id,b_id FROM relationships WHERE affinity>0")
         friends_by_id = {}
@@ -787,6 +771,40 @@ class AnimalHarness(NPCHarness):
         ctx.data.update(resources=resources, world=world, plans=plans, animals=animals,
                         friends_by_id=friends_by_id, fed_ids=fed_ids, directives=directives)
 
+    async def _prepare_cognition(self, clock):
+        # Inherited v1.15.3 exception: missing plans are prepared here against
+        # exactly the current relationships. Stage 3 moves this outside tick.
+        aids = list(self.agents)
+        existing_plans = {r['animal_id']: r for r in await self.pool.fetch(
+            'SELECT animal_id,plan,source,usage FROM daily_plans WHERE plan_date=$1 AND animal_id=ANY($2::bigint[])',
+            game_date(clock), aids)} if aids else {}
+        plans = {}
+        for aid in aids:
+            existing = existing_plans.get(aid)
+            if (existing and existing['source'] == 'rules' and len(existing['plan']) == 12
+                    and existing['usage'].get('rulesVersion') == '1.11.0'):
+                plans[aid] = existing['plan']
+            else:
+                plans[aid] = (await self.generate_plan(aid, clock=clock))['plan']
+        return plans
+
+    def persona_factory(self, data: dict) -> dict:
+        return {key: data[key] for key in PERSONA_FIELDS if key in data}
+
+    def needs_decay(self, agent, minutes: int) -> None:
+        # Zoo's decay is per decision, not wall-clock proportional.
+        own, animal, weather = agent
+        state = own.setdefault('state', {})
+        previous = own.get('action')
+        for key in ('satiety', 'energy', 'vigilance'):
+            by_action = NEED_DECAY[key]
+            state[key] = clamp(float(state.get(key, NEED_DEFAULTS[key])) -
+                               by_action.get(previous, by_action[None]), *NEED_BOUNDS)
+        mood = float(state.get('mood', NEED_DEFAULTS['mood']))
+        target, recovery, ordinary, snow = NEED_DECAY['mood']
+        decay = snow if weather == 'snow' and animal_sector(animal) == 'snow' else ordinary
+        state['mood'] = clamp(mood + (recovery if mood < target else -decay if mood > target else 0), *NEED_BOUNDS)
+
     async def _decide_tick(self, ctx: TickContext) -> None:
         from ..domain import workshop
         snapshot = zoo_snapshot(ctx.snapshot, self._workshop_snapshot)
@@ -801,12 +819,8 @@ class AnimalHarness(NPCHarness):
                 if await self.reconcile_habitat(aid, own, animal):
                     own['_migrationTick'] = True
                     continue  # The migration tick preserves exact needs and its rest spawn.
-                state=own.setdefault("state",{}); previous_action=own.get("action")
-                state["satiety"]=clamp(float(state.get("satiety",75))-(.4 if previous_action=="sleep" else 1.6 if previous_action=="move" else 1.2),0,100)
-                state["energy"]=clamp(float(state.get("energy",80))-(1.2 if previous_action=="move" else .8),0,100); state["vigilance"]=clamp(float(state.get("vigilance",20))-.3,0,100)
-                mood=float(state.get("mood",70))
-                decay = .25 if world['weather'] == 'snow' and animal_sector(animal) == 'snow' else .5
-                state["mood"]=clamp(mood+(.5 if mood<60 else -decay if mood>60 else 0),0,100)
+                self.needs_decay((own, animal, world['weather']), 0)
+                state = own['state']
                 own['weather'] = world['weather']
                 if own.get("interaction") and float(own["interaction"].get("until",0)) < datetime.now(timezone.utc).timestamp(): own.pop("interaction",None)
                 item = next((p for p in plans.get(aid, []) if p["start"] <= clock["hhmm"] <= p["end"]), {"activity": "walk", "label": "散步"})
@@ -891,7 +905,7 @@ class AnimalHarness(NPCHarness):
                     own["action"]="sleep" if activity=="sleep" else ("eat" if activity=="forage" else "rest"); own["phase"]="acting"
                     own["phaseLabel"]="🍎 吃饭中" if activity=="forage" else "💧 喝水中" if activity=="drink" else "💤 休息中" if activity in {"rest","sleep"} else ACTIVITY_LABELS[activity]
                     last=own.get("completedIntentAt") or {}; now_ts=datetime.now(timezone.utc).timestamp()
-                    if now_ts-float(last.get(activity,0))>=600: await self.complete_activity(aid,own,activity,animal,batch); last[activity]=now_ts; own["completedIntentAt"]=last
+                    if now_ts-float(last.get(activity,0))>=ACTIVITY_NUMBERS["completion_cooldown"]: await self.complete_activity(aid,own,activity,animal,batch); last[activity]=now_ts; own["completedIntentAt"]=last
                 contexts = {'any', world['weather']}
                 if aid in fed_ids:
                     contexts.add('fed')

@@ -1,3 +1,4 @@
+from app.world.domain_pack import ENVIRONMENT_RULES, NEED_DEFAULTS
 import base64
 import json
 import random
@@ -109,24 +110,12 @@ def render_prompt(name: str, persona: dict[str, Any], state: dict[str, Any] | No
 
 
 def state_default(habitat: str) -> dict[str, Any]:
-    return {"habitat": habitat, "action": "rest", "position": {"x": random.randint(10, 90), "y": random.randint(10, 80)}, "state": {"satiety": 75.0, "energy": 80.0, "mood": 70.0, "vigilance": 20.0}, "updated_at": datetime.now(timezone.utc).isoformat()}
+    return {"habitat": habitat, "action": "rest", "position": {"x": random.randint(10, 90), "y": random.randint(10, 80)}, "state": dict(NEED_DEFAULTS), "updated_at": datetime.now(timezone.utc).isoformat()}
 
 
 def clamp(v: float, lo: float, hi: float) -> float:
     return max(lo, min(hi, v))
 
-
-ENVIRONMENT_RULES = {
-    "feed_main": ({"satiety": 30, "mood": 8, "vigilance": -5}, {"attrs": {"adaptability": .1}}),
-    "feed_supplement": ({"satiety": 15, "mood": 3}, {}),
-    "feed_wrong": ({"satiety": 5, "mood": -10, "energy": -5}, {"traits": {"patience": -.1}}),
-    "sunny": ({"mood": 10, "energy": 6, "vigilance": -10}, {}),
-    "bad_weather": ({"mood": -12, "energy": -8, "vigilance": 15}, {"attrs": {"defense": .1}, "traits": {"boldness": -.1}}),
-    "sleep": ({"energy": 25, "vigilance": -15, "satiety": -5}, {}),
-    "pet": ({"mood": 8, "vigilance": -8}, {}),
-    "soothe": ({"mood": 8, "vigilance": -16}, {}),
-    "call": ({"mood": 3, "vigilance": 3}, {}),
-}
 
 def apply_environment_state(state, kind, *, only=None):
     changes = {}

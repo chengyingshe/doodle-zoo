@@ -211,7 +211,7 @@ def export_chunks(world,output):
  print(f"CHUNKS: {len(chunks)}, manifest {len(json_bytes(manifest))} bytes")
 
 def main():
- ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world_map.json"); ap.add_argument("--validate-only",action="store_true"); ap.add_argument("--skip-workshop-config",action="store_true",help="Do not rewrite workshop configuration during concurrent recipe editing"); args=ap.parse_args(); world=build_world(); validate(world)
+ ap=argparse.ArgumentParser(); ap.add_argument("--output",default="backend/app/world/domain_pack/world_map.json"); ap.add_argument("--validate-only",action="store_true"); ap.add_argument("--skip-workshop-config",action="store_true",help="Do not rewrite workshop configuration during concurrent recipe editing"); args=ap.parse_args(); world=build_world(); validate(world)
  if not args.validate_only:
   # Bundle region-authored resources with backend assets (Docker copies app/).
   # Updating a region JSON and running this generator needs no rule-code change.

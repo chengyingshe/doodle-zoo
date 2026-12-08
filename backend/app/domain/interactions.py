@@ -2,64 +2,9 @@
 import logging
 from world_harness.events import EventBus, persist_batch, publish_batch
 
+from ..world.domain_pack import NPC_NAMES, NPC_TEMPLATES, RETENTION, TEMPLATES
+
 log = logging.getLogger(__name__)
-RETENTION = 2000
-
-NPC_NAMES = {1: '园长', 2: '饲养员阿禾', 3: '兽医小白'}
-
-NPC_TEMPLATES = {
-    'director_briefing': ('{text}',), 'director_comment': ('{text}',),
-    'keeper_feed': ('阿禾给饿坏了的{target}端来一份{food}。',
-                    '阿禾给{target}放下一份{food}：慢慢吃，不着急。',
-                    '阿禾陪{target}吃了点{food}，叫它安心歇会儿。'),
-    'vet_comfort': ('小白轻声陪着有点低落的{target}。',
-                    '小白陪累了的{target}坐了一会儿。',
-                    '小白给{target}留了一个安静歇脚的角落。'),
-}
-
-TEMPLATES = {
-    'visit': (
-        '{actor}来串了个门{company}。',
-        '{actor}慢悠悠地来做客{company}。',
-        '{actor}顺路来坐坐{company}。',
-    ),
-    'play': (
-        '{actor}和{target}开心地玩了一会儿。',
-        '{actor}和{target}凑在一块儿玩，热闹极了。',
-        '{actor}拉上{target}一起玩耍。',
-    ),
-    'groom': (
-        '{actor}把自己梳理得整整齐齐。',
-        '{actor}停下来，慢慢梳理了一番。',
-        '{actor}忙着打理自己，一点儿也不着急。',
-    ),
-    'steal_crop': (
-        '{actor}悄悄尝了一口{food}。',
-        '{actor}从菜园里偷尝了一点{food}。',
-        '{actor}溜到菜园，尝了尝{food}。',
-    ),
-    'confront': (
-        '{actor}和{target}拌了两句嘴。',
-        '{actor}和{target}有点小别扭，各嘀咕了两句。',
-        '{actor}和{target}碰面时闹了点小脾气。',
-    ),
-    'help_gather': (
-        '有游客帮{actor}采来一份{item}。',
-        '{actor}的背包里多了一份游客帮忙采的{item}。',
-        '{actor}收到游客帮忙带来的{item}。',
-    ),
-    'craft_done': (
-        '{actor}做出了{item}！{bonus}',
-        '{actor}在工坊里完成了一份{item}。{bonus}',
-        '工坊传来好消息：{actor}做好了{item}。{bonus}',
-    ),
-    'harvest_gift': (
-        '{actor}收到菜园送来的{amount}份{food}。',
-        '新收的{amount}份{food}进了{actor}的背包。',
-        '菜园丰收啦，{actor}分到了{amount}份{food}。',
-    ),
-}
-
 
 def observation(event_type, aid, own, *, target=None, delta=None, **params):
     return {'event_type': event_type, 'actor_id': aid, 'target_id': target,
