@@ -8,7 +8,7 @@ docker run --rm -d --name zoo-dev-redis -p 127.0.0.1:56379:6379 redis:7-alpine
 cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt ./wheels/world_harness-0.1.0a1-py3-none-any.whl pytest ruff
+python -m pip install -r requirements.txt ./wheels/world_harness-0.2.0rc1-py3-none-any.whl pytest ruff
 export DATABASE_URL=postgresql://postgres@127.0.0.1:55432/postgres
 make migrate
 make test

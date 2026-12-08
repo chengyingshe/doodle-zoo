@@ -33,10 +33,12 @@ class Scenario:
         self.animal = {'habitat': 'forest'}
         self.tile = list(w.nearest_walkable(w.CONFIG['workshop']['tile'], self.animal))
         self.snapshot = {}
-        self.h = SimpleNamespace(pool=MovementStore(), redis=SimpleNamespace(lock=world_lock),
+        self.h = hm.AnimalHarness.__new__(hm.AnimalHarness)
+        vars(self.h).update(pool=MovementStore(), redis=SimpleNamespace(lock=world_lock),
                                  interval=self.quantum, complete_activity=AsyncMock(),
                                  _workshop_events=[], get_snapshot=AsyncMock(side_effect=lambda: self.snapshot),
                                  save_snapshot=AsyncMock())
+        self.h._movement = self.h._movement_adapter()
 
     def animal_at(self, aid, destination=None, **kwargs):
         o = own({'wood': 2}, **({'targetRecipe': 'wood_toy'} | kwargs))

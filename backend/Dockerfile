@@ -13,7 +13,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir uv && uv pip install --system --no-cache -r requirements.txt
 COPY wheels/ ./wheels/
 COPY world_harness-wheel.sha256 .
-RUN sha256sum -c world_harness-wheel.sha256 && uv pip install --system --no-index --no-deps ./wheels/world_harness-0.1.0a1-py3-none-any.whl
+RUN sha256sum -c world_harness-wheel.sha256 && uv pip install --system --no-index --no-deps ./wheels/world_harness-0.2.0rc1-py3-none-any.whl
 COPY app ./app
 COPY alembic.ini .
 COPY alembic ./alembic

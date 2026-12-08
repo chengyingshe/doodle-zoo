@@ -17,7 +17,7 @@ from agentscope.state import AgentState
 
 from world_harness import registry as registry_engine
 from world_harness.events import EventBus
-from world_harness.grid import arrived_routes
+from world_harness.harness import Movement, NPCHarness
 from world_harness.rng import RngService
 from world_harness.snapshot import RedisSnapshotStore
 from world_harness.tick import TickContext, TickEngine
@@ -120,15 +120,23 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
     return plan
 
 
-class AnimalHarness:
+class AnimalHarness(NPCHarness):
+    def activities(self):
+        return []  # DomainPack registration is added after this mechanical move.
+
     def __init__(self, pool, redis, *, snapshot_store=None, event_bus=None, tick_engine=None, rng_service=None, world_grid=None):
         self.pool, self.redis = pool, redis
-        self._snapshot_store = snapshot_store if snapshot_store is not None else RedisSnapshotStore(
-            redis, "world:snapshot", "world:deleted")
-        self._event_bus = event_bus if event_bus is not None else EventBus(redis, "world:events")
-        self._tick_engine = tick_engine if tick_engine is not None else TickEngine(redis, "lock:world:snapshot")
-        self._rng = rng_service if rng_service is not None else PLAN_RNG
         self._grid = world_grid if world_grid is not None else _grid
+        super().__init__(None,
+            snapshot_store if snapshot_store is not None else RedisSnapshotStore(
+                redis, "world:snapshot", "world:deleted"),
+            rng_service if rng_service is not None else PLAN_RNG,
+            event_bus if event_bus is not None else EventBus(redis, "world:events"),
+            tick_engine=tick_engine if tick_engine is not None else TickEngine(redis, "lock:world:snapshot"),
+            interval=max(10.0, float(os.getenv("WORLD_DECISION_MINUTES", "3")) * 60),
+            grid=self._grid,
+            prepare=self._prepare_tick, decide=self._decide_tick, commit=self._commit_tick,
+            movement=self._movement_adapter(), before_save=self._mirror_growth)
         self.agents: dict[int, Agent] = {}
         self.locks: dict[int, asyncio.Lock] = {}
         # Born-animal registry: metadata is immutable once born (written only
@@ -146,7 +154,6 @@ class AnimalHarness:
         self.stop = asyncio.Event()
         credential = OpenAICredential(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
         self.model = OpenAIChatModel(credential=credential, model=os.environ.get("LLM_CHAT_MODEL") or os.environ["LLM_MODEL"], stream=False, formatter=OpenAIMultiAgentFormatter(), client_kwargs={"timeout": 90})
-        self.interval = max(10.0, float(os.getenv("WORLD_DECISION_MINUTES", "3")) * 60)
 
     async def restore(self):
         async with self.redis.lock('lock:world:snapshot', timeout=120, blocking_timeout=20):
@@ -221,9 +228,6 @@ class AnimalHarness:
         self.agents[aid] = Agent(name=data.get("name", f"动物{aid}"), system_prompt=prompt, model=self.model, state=state)
         self.locks.setdefault(aid, asyncio.Lock())
 
-    async def get_snapshot(self) -> dict[str, Any]:
-        return await self._snapshot_store.get()
-
     async def snapshot_payload(self) -> dict[str, Any]:
         """HTTP adapter: metadata stays outside the animal-ID keyed Redis map."""
         animals = await self.get_snapshot()
@@ -243,7 +247,7 @@ class AnimalHarness:
         return {"animals": animals, "serverTime": datetime.now(timezone.utc).isoformat(), "gameTime": game_time(),
                 "world": world}
 
-    async def save_snapshot(self, snapshot: dict[str, Any]):
+    def _mirror_growth(self, snapshot: dict[str, Any]):
         from app.domain.growth import growth_fields
         for key, entry in snapshot.items():
             if not str(key).isdigit():
@@ -252,7 +256,6 @@ class AnimalHarness:
             exp = max(int(entry.get('exp') or 0), self._exp.get(aid, 0))
             entry.update(growth_fields(exp))
             self._exp[aid] = exp
-        await self._snapshot_store.save(snapshot)
 
     async def publish(self, event: dict[str, Any]):
         await self._event_bus.publish(event)
@@ -581,56 +584,65 @@ class AnimalHarness:
         delta["state"] = state
         await self.write_event(aid,event_action,delta=delta)
 
-    async def advance_paths(self):
-        """Advance active routes and settle arrivals without making new decisions."""
-        lock = self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20)
-        async with lock:
-            snapshot = await self.get_snapshot()
-            from ..domain import workshop
-            async with self.pool.acquire() as conn, conn.transaction():
-                await workshop.reconcile(conn, snapshot)
-            moving_ids = [int(key) for key, own in snapshot.items()
-                          if str(key).isdigit() and own.get("path")]
-            if not moving_ids:
-                return 0
-            animals = {row["id"]: dict(row) for row in await self.pool.fetch(
-                "SELECT id,species,diet,custom_foods,habitat FROM animals WHERE id=ANY($1::bigint[]) AND birth_status='born'",
-                moving_ids,
-            )}
-            settled = 0
-            batch = []
-            craft_arrivals = []
-            arrival_ms = time.time() * 1000
-            for aid, own, animal in arrived_routes(snapshot, animals, moving_ids, getattr(self, "_grid", _grid).advance_movement):
-                activity = str(own.get("intent") or "")
-                own["phase"] = "acting"
-                own["action"] = "sleep" if activity == "sleep" else ("eat" if activity == "forage" else "rest")
-                own["phaseLabel"] = ("🍎 吃饭中" if activity == "forage" else "💧 喝水中" if activity == "drink"
-                                     else "💤 休息中" if activity in {"rest", "sleep"} else ACTIVITY_LABELS.get(activity, activity))
-                if activity == 'craft' and not own.get('crafting') and own.get('workshopArrival') is None:
-                    tile = workshop.nearest_walkable(workshop.CONFIG['workshop']['tile'], animal)
-                    if tile and math.dist(own.get('pos') or own['tile'], tile) < 1:
-                        own['workshopArrival'] = arrival_ms
-                        craft_arrivals.append(str(aid))
-                if activity in {"forage", "drink", "rest", "sleep"}:
-                    await self.complete_activity(aid, own, activity, animal, batch)
-                    last = own.get("completedIntentAt") or {}
-                    last[activity] = datetime.now(timezone.utc).timestamp()
-                    own["completedIntentAt"] = last
-                    settled += 1
-                elif activity in {"visit", "friend", "social", "groom"}:
-                    interactions.arrived(batch, aid, own, activity, snapshot)
-                own["updated_at"] = datetime.now(timezone.utc).isoformat()
-            if craft_arrivals:
-                # Apply decision-tick FIFO and capacity to the whole movement batch.
-                assignments, queue = workshop.station_assignment(snapshot)
-                for key in craft_arrivals:
-                    if key not in assignments and key not in queue:
-                        snapshot[key].pop('workshopArrival', None)
-            await self.save_snapshot(snapshot)
-            if batch:
-                await interactions.flush(self.pool, self.redis, game_time(), batch)
-            return settled
+    def _movement_adapter(self):
+        return Movement(
+            lambda: self.redis.lock("lock:world:snapshot", timeout=30, blocking_timeout=20),
+            self._prepare_movement, self._moving_agents,
+            getattr(self, "_grid", _grid).advance_movement,
+            lambda: ([], [], time.time() * 1000), self._register_arrival,
+            self._finish_movement, self._publish_movement,
+        )
+
+    async def _prepare_movement(self, snapshot):
+        from ..domain import workshop
+        async with self.pool.acquire() as conn, conn.transaction():
+            await workshop.reconcile(conn, snapshot)
+
+    async def _moving_agents(self, moving_ids):
+        return {row["id"]: dict(row) for row in await self.pool.fetch(
+            "SELECT id,species,diet,custom_foods,habitat FROM animals WHERE id=ANY($1::bigint[]) AND birth_status='born'",
+            moving_ids,
+        )}
+
+    async def _register_arrival(self, aid, own, animal, snapshot, ctx):
+        from ..domain import workshop
+        batch, craft_arrivals, arrival_ms = ctx
+        settled = 0
+        activity = str(own.get("intent") or "")
+        own["phase"] = "acting"
+        own["action"] = "sleep" if activity == "sleep" else ("eat" if activity == "forage" else "rest")
+        own["phaseLabel"] = ("🍎 吃饭中" if activity == "forage" else "💧 喝水中" if activity == "drink"
+                             else "💤 休息中" if activity in {"rest", "sleep"} else ACTIVITY_LABELS.get(activity, activity))
+        if activity == 'craft' and not own.get('crafting') and own.get('workshopArrival') is None:
+            tile = workshop.nearest_walkable(workshop.CONFIG['workshop']['tile'], animal)
+            if tile and math.dist(own.get('pos') or own['tile'], tile) < 1:
+                own['workshopArrival'] = arrival_ms
+                craft_arrivals.append(str(aid))
+        if activity in {"forage", "drink", "rest", "sleep"}:
+            await self.complete_activity(aid, own, activity, animal, batch)
+            last = own.get("completedIntentAt") or {}
+            last[activity] = datetime.now(timezone.utc).timestamp()
+            own["completedIntentAt"] = last
+            settled = 1
+        elif activity in {"visit", "friend", "social", "groom"}:
+            interactions.arrived(batch, aid, own, activity, snapshot)
+        own["updated_at"] = datetime.now(timezone.utc).isoformat()
+        return settled
+
+    async def _finish_movement(self, snapshot, ctx):
+        from ..domain import workshop
+        _, craft_arrivals, _ = ctx
+        if craft_arrivals:
+            # Apply decision-tick FIFO and capacity to the whole movement batch.
+            assignments, queue = workshop.station_assignment(snapshot)
+            for key in craft_arrivals:
+                if key not in assignments and key not in queue:
+                    snapshot[key].pop('workshopArrival', None)
+
+    async def _publish_movement(self, ctx):
+        batch, _, _ = ctx
+        if batch:
+            await interactions.flush(self.pool, self.redis, game_time(), batch)
 
     async def process_encounters(self, snapshot: dict[str, Any], observations=None):
         ids=sorted(int(k) for k in snapshot if str(k).isdigit())
@@ -719,13 +731,6 @@ class AnimalHarness:
                 meta = dict(r)
                 self._exp[r["id"]] = int(meta.pop("exp"))
                 self._meta[r["id"]] = meta
-
-    async def tick(self):
-        await self._tick_engine.run(self.interval, self._tick_locked)
-
-    async def _tick_locked(self):
-        await self._tick_engine.pipeline(
-            TickContext(rng=self._rng), (self._prepare_tick, self._decide_tick, self._commit_tick))
 
     async def _prepare_tick(self, ctx: TickContext) -> None:
         await self._ensure_registry()

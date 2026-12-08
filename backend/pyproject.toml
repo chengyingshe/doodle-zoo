@@ -2,10 +2,10 @@
 name = "zoo-backend"
 version = "1.15.1"
 requires-python = ">=3.12"
-dependencies = ["world-harness==0.1.0a1"]
+dependencies = ["world-harness==0.2.0rc1"]
 
 [tool.zoo.dependencies.world-harness]
-wheel = "wheels/world_harness-0.1.0a1-py3-none-any.whl"
+wheel = "wheels/world_harness-0.2.0rc1-py3-none-any.whl"
 commit-file = "world_harness.commit"
 
 [tool.pytest.ini_options]

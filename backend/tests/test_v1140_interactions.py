@@ -67,6 +67,7 @@ def test_visit_and_groom_after_real_path_arrival(monkeypatch):
         pool = SimpleNamespace(acquire=acquire, fetch=AsyncMock(return_value=[dict(id=i) for i in (1, 2, 3)]))
         h = bare_harness(pool=pool, redis=SimpleNamespace(lock=lambda *a, **k: asyncio.Lock()),
                          get_snapshot=AsyncMock(return_value=snapshot), save_snapshot=AsyncMock())
+        h._movement = h._movement_adapter()
         monkeypatch.setattr(workshop, 'reconcile', AsyncMock())
         persist = AsyncMock()
         monkeypatch.setattr(interactions, 'flush', persist)
