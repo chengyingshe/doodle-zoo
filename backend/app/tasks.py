@@ -2,7 +2,7 @@ import asyncio
 import random
 
 from .domain.birth import mark_failure, run_pipeline
-from .celery_app import celery_app
+from app.infra.celery import celery_app
 
 
 @celery_app.task(bind=True, name="app.tasks.birth_pipeline", max_retries=3)

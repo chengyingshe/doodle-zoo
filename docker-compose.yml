@@ -106,7 +106,7 @@ services:
   worker:
     build: ./backend
     restart: always
-    command: ["celery", "-A", "app.celery_app", "worker", "--loglevel=info", "--concurrency=2"]
+    command: ["celery", "-A", "app.infra.celery", "worker", "--loglevel=info", "--concurrency=2"]
     env_file: .env
     depends_on:
       backend:
@@ -120,7 +120,7 @@ services:
       rabbitmq:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.celery_app inspect ping -d celery@$$HOSTNAME | grep -q pong"]
+      test: ["CMD-SHELL", "celery -A app.infra.celery inspect ping -d celery@$$HOSTNAME | grep -q pong"]
       interval: 15s
       timeout: 10s
       retries: 20
