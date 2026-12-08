@@ -23,7 +23,7 @@ from pydantic import BaseModel
 
 from ..domain.accounts import (AuthError, _next_id, create_token, decode_token, hash_password,
                                jwt_secret, normalize_email, password_ok, upsert_user, verify_password)
-from .deps import get_current_admin, get_current_user
+from .deps import _bearer_user, get_current_admin, get_current_user
 
 router = APIRouter(prefix="/api/v1", tags=["auth"])
 PROVIDERS = ("github", "google")

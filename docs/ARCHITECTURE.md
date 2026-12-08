@@ -25,9 +25,13 @@
 - `growth.py` / `progression.py`：经验、等级、成就播报
 - `world.py`：地图、寻路与移动步进
 
+## 后端分层
+
+`api → domain → infra`；`world` 负责引擎宿主并组合业务规则、基础设施和 `world_harness`，`world/geometry.py` 与时钟可供业务使用。`main.py` 是组合根。禁止 domain 导入 api、infra 导入业务。出生入口位于 `domain/birth.py`，NPC 位于 `domain/npc/`。
+
 ## 部署
 
-Docker Compose 单机部署；`v*` tag 触发 GitHub Actions，经受限部署密钥 SSH 到服务器执行部署脚本（串行构建、容器与路由双层健康检查）。细节见根目录 `DEPLOY.md`。注意后端启动会顺序执行 `backend/migrations/` 全部迁移，迁移必须可重跑。
+Docker Compose 单机部署；`v*` tag 触发 GitHub Actions，经受限部署密钥 SSH 到服务器执行部署脚本（串行构建、容器与路由双层健康检查）。细节见根目录 `DEPLOY.md`。后端建池前在独立线程中运行 Alembic；空库执行 `upgrade head`，无版本表且检测到 `meta` 和 `animals` 的完整旧库先 stamp `0001_baseline`，已有版本表按历史升级。迁移错误阻止启动。旧库必须先核实已完成原 22 个迁移。
 
 ## 在研方向
 

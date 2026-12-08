@@ -38,7 +38,7 @@
 1. 在 `scripts/world/regions/` 新建 JSON（若扩展网格，同时调整相邻区域矩形和道路布局）。
 2. 将引用的 PNG 放入 `public/tiles/ground/` 或 `public/tiles/objects/`。
 3. 运行 `python3 scripts/author_world.py`；编排会检查每个栖息地 rest 到所有 activity/social、21 个食物源、所有 gate、水池水面，以及每项素材引用。
-4. 运行 `python3 -m pytest backend/test_world.py -s` 和 `npm run build`。
+4. 运行 `cd backend && python3 -m pytest tests/test_world.py -s` 和 `npm run build`。
 5. 提交并部署；正式发版由验收方打 tag。
 
 编排失败时不会写出地图。区域 ID、食物 `sourceId` 一经上线应保持稳定，以保护地址索引和库存记录。

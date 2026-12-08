@@ -78,3 +78,7 @@ docker run --rm --network zoo-prod-net --env-file /home/ubuntu/.zoo-prod.env \
 
 This command only mirrors files already in the Git repository. It does not
 download historical objects or seed database rows.
+
+## Database migrations
+
+The backend runs Alembic before opening its database pool. Empty databases upgrade to head. Before the first Alembic release, independently verify that an existing unversioned database already has all 22 legacy changes: startup stamps `0001_baseline` rather than replaying the legacy SQL. Never stamp a partially migrated database. A migration failure prevents the backend from becoming healthy.

@@ -55,34 +55,30 @@ docker compose up -d --build
 
 - `frontend`：nginx 托管 Vite 构建产物
 - `backend`：FastAPI，`GET /health` 健康检查，世界 tick 与全部 API
-- `postgres`：业务数据，初始化 SQL 在 `backend/migrations/`（迁移脚本可重跑）
+- `postgres`：业务数据，由 Alembic 初始化与迁移
 - `redis`：世界快照、锁与缓存
 - `minio`：`zoo-images` 图片桶（场景、涂鸦、帧图）
 - `rabbitmq` + `worker`：入园出生队列
 
 ## 开发
 
-```bash
-# 后端测试（需要隔离的测试数据库，见 backend 测试文件头注释）
-python3 -m pytest backend -q
-
-# 世界地图编排：区域包在 scripts/world/regions/*.json
-python3 scripts/author_world.py
-python3 -m pytest backend/test_world.py -s
-```
-
-区域格式、素材约定与新增区域上线步骤见 [`scripts/world/README.md`](scripts/world/README.md)。部署细节见 [`DEPLOY.md`](DEPLOY.md)。
+安装与配置见 [本地开发指南](docs/DEVELOPMENT.md)。在仓库根运行 `make -C backend test`、`make -C backend lint`；设置本地 `DATABASE_URL` 后运行 `make -C backend migrate`。
 
 ## 项目结构
 
 ```text
-backend/        FastAPI 后端：harness（世界 tick 与动物决策）、工坊、种植、NPC、出生管线
-frontend/       前端构建（nginx 镜像）
-src/            React 前端源码：地图、动物面板、关系图谱、互动剧场
-scripts/        世界编排与运维脚本
-seed-animals/   初始动物素材
-public/         场景等静态素材
-docs/           架构说明与历史阶段报告
+backend/
+  app/main.py       FastAPI 工厂与生命周期装配
+  app/config.py     环境校验与可配置数值入口
+  app/api/         路由、请求适配与鉴权依赖
+  app/domain/      工坊、种植、成长、出生、NPC 等业务规则
+  app/infra/       PostgreSQL、Redis、对象存储、模型网关与迁移
+  app/world/       世界引擎宿主、时钟、地图、快照与调度
+  alembic/         PostgreSQL 版本历史
+  tests/           后端单元及隔离集成测试
+frontend/          nginx 镜像
+src/               React 前端源码
+scripts/           内容编排与运维工具
 ```
 
 ## 路线图
