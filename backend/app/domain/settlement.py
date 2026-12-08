@@ -1,7 +1,7 @@
 import json
 from datetime import datetime, timezone
 from ..config import dynamics_daily_drift_cap, dynamics_regression_rate, dynamics_slow_band
-from ..core import ENVIRONMENT_RULES, apply_environment_state, clamp, state_default
+from app.domain.core import ENVIRONMENT_RULES, apply_environment_state, clamp, state_default
 from ..infra.llm import llm_json
 
 

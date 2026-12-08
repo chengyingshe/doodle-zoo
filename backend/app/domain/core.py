@@ -4,7 +4,7 @@ import random
 from datetime import datetime, timezone
 from typing import Any
 
-from .infra.llm import llm_json
+from app.infra.llm import llm_json
 
 TRAITS = ("boldness", "curiosity", "sociability", "playfulness", "independence", "patience")
 ATTRS = ("ferocity", "speed", "size", "defense", "adaptability")

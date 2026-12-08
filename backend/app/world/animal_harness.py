@@ -26,7 +26,7 @@ from ..domain import npc
 from ..domain import interactions
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
-from ..core import clamp, render_prompt, state_default
+from app.domain.core import clamp, render_prompt, state_default
 from ..infra.llm import llm_json
 from app.domain.weather import weather_for_date, season_for_date
 from ..domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles

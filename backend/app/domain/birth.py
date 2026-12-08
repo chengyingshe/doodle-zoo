@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-from app.core import (POSES, POSE_PROMPTS, analyze_image, clamp, now_values,
+from app.domain.core import (POSES, POSE_PROMPTS, analyze_image, clamp, now_values,
                    render_prompt, state_default)
 from app.world.animal_harness import AnimalHarness
 from app.infra.cache import create_cache

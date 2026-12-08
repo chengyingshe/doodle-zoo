@@ -9,7 +9,7 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from app.core import POSES
+from app.domain.core import POSES
 from app.infra.storage import minio_client
 from app.thumbnails import remove_derivatives
 

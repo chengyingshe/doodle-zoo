@@ -1,7 +1,7 @@
 """Scheduled NPCs; only patrol windows touch stocks or scan the in-memory roster."""
 from datetime import date
 
-from app.core import apply_environment_state
+from app.domain.core import apply_environment_state
 from ..interactions import NPC_NAMES, persist
 from ..legacy import FOOD_LABEL, SOURCE_MAP, _ensure_and_refresh_sources, main_foods, take_source_food
 from app.world.geometry import tiles_of_address

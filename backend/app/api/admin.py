@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, Request
 from ..config import RELATIONSHIP_MAJOR_EVENTS, relationship_summary_threshold
-from ..core import PAIR_RULES, clamp, state_default
+from app.domain.core import PAIR_RULES, clamp, state_default
 from ..domain.lifecycle import delete_animal
 from ..domain.settlement import apply_growth, rewrite_relationship_summary, run_daily_regression, settle_environment
 from .animals import public_animal

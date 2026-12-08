@@ -4,7 +4,7 @@ import re
 import uuid
 from typing import Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from ..core import SPECIES, analyze_image, random_name, state_default
+from app.domain.core import SPECIES, analyze_image, random_name, state_default
 from ..domain.lifecycle import delete_animal, release_guest_animal
 from ..imaging import ensure_transparent_png
 from ..infra.storage import public_url, put_object
