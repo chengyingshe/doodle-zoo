@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 from PIL import Image, features
 from app import thumbnails as t
-from app.imaging import webp_thumbnail
+from app.infra.imaging import webp_thumbnail
 
 
 from conftest import BACKEND

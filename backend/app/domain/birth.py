@@ -15,7 +15,7 @@ from app.infra.llm import generate_image, llm_json
 from app.infra.storage import get_object, public_url, put_object
 from app.world.geometry import spawn_state
 from .species_behavior import behavior_fields
-from app.imaging import ensure_transparent_png
+from app.infra.imaging import ensure_transparent_png
 from app.thumbnails import generate_thumbnails_safe
 
 
