@@ -16,6 +16,7 @@ from conftest import BACKEND
 
 sys.path.insert(0, str(Path(__file__).parent))
 from world_harness.rng import RngService
+from world_harness.cognition.planner import validate_plan
 from app.world.domain_pack import ACTIVITY_LABELS, INTENT_ICONS, NEED_OVERRIDES, ENCOUNTER_NUMBERS
 from world_harness.decision import DecisionPolicy, NeedOverride
 from world_harness.social import nearby, pairs
@@ -32,7 +33,7 @@ ROOT = BACKEND.parent
 source = ast.parse((ROOT / 'backend/app/world/animal_harness.py').read_text())
 names = {'PLAN_RNG', 'ACTIVITY_LABELS', 'INTENT_ICONS', 'SCENIC_VISIT_ARENAS'}
 functions = {'fallback_plan'}
-methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', 'remember_event', 'process_encounters', 'on_encounter'}
+methods = {'current_activity', 'choose_activity', 'destination_tiles', 'snapshot_payload', 'generate_plan', '_usable_plan', 'remember_event', 'process_encounters', 'on_encounter'}
 nodes = []
 for node in source.body:
     if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id in names for t in node.targets):

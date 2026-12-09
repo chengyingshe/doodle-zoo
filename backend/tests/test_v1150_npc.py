@@ -1,7 +1,7 @@
 """NPC gates: use the disposable integration Postgres DSN, never production."""
 import asyncio
 from contextlib import asynccontextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -98,11 +98,17 @@ def test_budgets_fallback_and_audit(monkeypatch):
     monkeypatch.setattr(director, 'relay', relay)
     async def run():
         async with database() as (db,pool):
-            async def ask(kind,key=None):
-                return [item async for item in director.answer(pool,kind,[],'模板',key)]
-            for _ in range(12):
-                assert await ask('briefing') == [('早上好。园里是晴天。',False,None)]
-            assert await ask('briefing') == [('模板',True,'budget')]
+            async def ask(kind,key=None,*,cycle=None):
+                prompts = [{'role':'user', 'content':'private synthetic dialogue marker'}]
+                return [item async for item in director.answer(pool,kind,prompts,'模板',key,cycle=cycle)]
+            day = date(2040, 1, 1)
+            for n in range(12):
+                assert await ask('briefing', cycle=day+timedelta(days=n)) == [('早上好。园里是晴天。',False,None)]
+                if n == 0:
+                    assert await ask('briefing', cycle=day) == [('模板',True,'budget')]
+                    await db.execute("UPDATE npc_ai_quota SET real_day=real_day-1 WHERE scope LIKE 'cycle:%'")
+                    assert await ask('briefing', cycle=day) == [('模板',True,'budget')]
+            assert await ask('briefing', cycle=day+timedelta(days=12)) == [('模板',True,'budget')]
             async def broken(*args):
                 yield None, {'prompt_tokens':4}
                 raise ValueError('secret upstream detail')
@@ -114,7 +120,14 @@ def test_budgets_fallback_and_audit(monkeypatch):
             monkeypatch.setattr(director,'relay',slow)
             monkeypatch.setattr(director,'TIMEOUT',.01)
             assert await ask('comment') == [('模板',True,'timeout')]
-            for _ in range(4): assert await director.reserve(pool,'comment')
+            async def non_2xx(*args):
+                import httpx
+                request = httpx.Request('POST','https://llm.invalid')
+                httpx.Response(503, request=request).raise_for_status()
+                yield  # async generator
+            monkeypatch.setattr(director,'relay',non_2xx)
+            assert await ask('comment') == [('模板',True,'failure')]
+            for _ in range(3): assert await director.reserve(pool,'comment')
             assert not await director.reserve(pool,'comment')
             for _ in range(40): assert await director.reserve(pool,'chat','same')
             assert not await director.reserve(pool,'chat','same')
@@ -122,7 +135,9 @@ def test_budgets_fallback_and_audit(monkeypatch):
             for i in range(260): assert await director.reserve(pool,'chat',str(i))
             assert not await director.reserve(pool,'chat','fresh')
             assert await db.fetchval("SELECT count(*) FROM npc_ai_audit WHERE reason='ok' AND completion_tokens=9 AND NOT fallback")==12
-            assert await db.fetchval("SELECT count(*) FROM npc_ai_audit WHERE reason IN ('timeout','failure','budget') AND fallback")==3
+            assert await db.fetchval("SELECT count(*) FROM npc_ai_audit WHERE reason IN ('timeout','failure','budget') AND fallback")==6
+            audit = await db.fetch("SELECT to_jsonb(a)::text FROM npc_ai_audit a")
+            assert all('private synthetic dialogue marker' not in row[0] and 'secret upstream detail' not in row[0] for row in audit)
             assert {r['kind'] for r in await director.usage_today(pool)}=={'briefing','comment','chat'}
     asyncio.run(run())
 
