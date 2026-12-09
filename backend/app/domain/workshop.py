@@ -308,8 +308,8 @@ async def consume(harness, aid, own, tier):
     changed['state']['satiety'] = min(100, changed['state']['satiety']+ITEMS[key]['satiety'])
     async with harness.pool.acquire() as conn, conn.transaction():
         await mirror(conn, aid, changed)
-        await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid,
-                           f"吃了背包里的{ITEMS[key]['label']}")
+        from app.world.adapters import append_memory_conn
+        await append_memory_conn(conn, aid, f"吃了背包里的{ITEMS[key]['label']}")
     own.clear()
     own.update(changed)
     return True
@@ -398,7 +398,8 @@ async def _complete(harness, aid, own, clock, now, *, observations=None):
             changed.setdefault('completedIntentAt', {})['craft'] = now/1000
             message = f"做出{ITEMS[recipe]['label']}啦！"
             changed.update(craftDoneBubble=message, craftDoneAt=int(now))
-            await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, message)
+            from app.world.adapters import append_memory_conn
+            await append_memory_conn(conn, aid, message)
             levelup = await _reward(conn, aid, changed, clock, 'craft3' if spec['tier'] == 3 else 'craft2', recipe)
             await mirror(conn, aid, changed)
             _diagnose(harness, aid, 'craft_complete', recipe=recipe,
@@ -537,7 +538,8 @@ async def tick(harness, aid, own, animal, activity, clock, resources, now=None, 
                           target=target)
                 changed.setdefault('completedIntentAt', {})['gather'] = now/1000
                 async with harness.pool.acquire() as conn, conn.transaction():
-                    await conn.execute('INSERT INTO animal_memories(animal_id,importance,content) VALUES($1,3,$2)', aid, f"采集了{ITEMS[p['item']]['label']}×{amount}")
+                    from app.world.adapters import append_memory_conn
+                    await append_memory_conn(conn, aid, f"采集了{ITEMS[p['item']]['label']}×{amount}")
                     event = await _reward(conn, aid, changed, clock, 'gather', p['item'], amount)
                     await mirror(conn, aid, changed)
                 own.clear()

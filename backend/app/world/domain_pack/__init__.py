@@ -193,7 +193,8 @@ class ZooPack:
         return ENVIRONMENT_RULES
 
     def economy(self):
-        return None  # Existing workshop stays in zoo until stage 4.
+        from ..adapters import ZooEconomyAdapter
+        return ZooEconomyAdapter()
 
     def event_templates(self):
         return {**TEMPLATES, **NPC_TEMPLATES}

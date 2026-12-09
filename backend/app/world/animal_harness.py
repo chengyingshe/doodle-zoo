@@ -204,10 +204,8 @@ class AnimalHarness(NPCHarness):
         if moved:
             async with self.pool.acquire() as conn, conn.transaction():
                 await conn.execute('SELECT pg_advisory_xact_lock($1::bigint)', aid)
-                await conn.execute('''INSERT INTO animal_memories(animal_id,importance,content,metadata)
-                    SELECT $1,3,$2,$3::jsonb WHERE NOT EXISTS
-                    (SELECT 1 FROM animal_memories WHERE animal_id=$1 AND metadata->>'habitatMigration'=$4)''',
-                    aid, f'搬到了{habitat}的新家', {'habitatMigration': migration_key}, migration_key)
+                from .adapters import append_memory_conn
+                await append_memory_conn(conn, aid, f'搬到了{habitat}的新家', metadata={'habitatMigration': migration_key})
             own.update(spawn_state(animal))
             own.update(phase='acting', intent='rest', action='rest', phaseLabel=f'搬到了{habitat}的新家')
             if not own.get('crafting'):
@@ -337,9 +335,11 @@ class AnimalHarness(NPCHarness):
             other = target if aid == actor else actor
             other_name = names.get(other, "伙伴")
             personal = text.replace("伙伴", other_name).replace("另一只动物", other_name)
-            await self.pool.execute("""INSERT INTO animal_memories(animal_id,event_id,happened_at,importance,content,metadata)
-              VALUES($1,$2,COALESCE($3::timestamptz,now()),$4,$5,$6::jsonb) ON CONFLICT(animal_id,event_id) DO NOTHING""",
-              aid, event["id"], datetime.fromisoformat(event["ts"]) if isinstance(event.get("ts"), str) else event.get("ts"), importance, personal, {"action": action, "otherId": other})
+            from .adapters import append_memory_conn
+            async with self.pool.acquire() as conn, conn.transaction():
+                await append_memory_conn(conn, aid, personal, importance=importance,
+                                         metadata={"action": action, "otherId": other}, event_id=event["id"],
+                                         happened_at=datetime.fromisoformat(event["ts"]) if isinstance(event.get("ts"), str) else event.get("ts"))
             if importance >= 5:
                 # A significant memory can arrive after the daily fallback reflection. Replace
                 # that stale fallback deterministically, without spending another LLM call.
@@ -556,8 +556,8 @@ class AnimalHarness(NPCHarness):
                     if eaten:
                         ate = True
                         source = {'food': eaten['food'], 'label': CROPS[eaten['food']]['label']}
-                        await conn.execute('INSERT INTO animal_memories(animal_id,importance,content,metadata) VALUES($1,3,$2,$3::jsonb)',
-                                           aid, eaten['memory']['text'], {'gardenPlot': int(source_id.split(':')[1])})
+                        from .adapters import append_memory_conn
+                        await append_memory_conn(conn, aid, eaten['memory']['text'], metadata={'gardenPlot': int(source_id.split(':')[1])})
                 if eaten and observations is not None:
                     from ..domain.interactions import observation
                     observations.append(observation('steal_crop', aid, own, food=source['label'],
@@ -802,6 +802,10 @@ class AnimalHarness(NPCHarness):
 
     def persona_factory(self, data: dict) -> dict:
         return {key: data[key] for key in PERSONA_FIELDS if key in data}
+
+    def economy(self):
+        from .adapters import ZooEconomyAdapter
+        return ZooEconomyAdapter(self)
 
     def needs_decay(self, agent, minutes: int) -> None:
         # Zoo's decay is per decision, not wall-clock proportional.
