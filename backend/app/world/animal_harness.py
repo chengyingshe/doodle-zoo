@@ -9,11 +9,9 @@ from datetime import date, datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from agentscope.agent import Agent
-from agentscope.credential import OpenAICredential
-from agentscope.formatter import OpenAIMultiAgentFormatter
-from agentscope.model import OpenAIChatModel
-from agentscope.state import AgentState
+from world_harness.cognition.adapters.agentscope import (
+    Agent, AgentState, OpenAICredential, OpenAIChatModel, OpenAIMultiAgentFormatter,
+)
 
 from world_harness import registry as registry_engine
 from world_harness.events import EventBus
