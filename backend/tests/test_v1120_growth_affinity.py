@@ -85,7 +85,18 @@ def test_postgres_transactions_concurrency_and_merge():
             await admin.execute(f'SET search_path TO {schema}')
             await admin.execute('''CREATE TABLE animals(id bigint PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now());
                 CREATE TABLE relationships(a_id bigint,b_id bigint);
-                CREATE TABLE animal_memories(id bigserial,animal_id bigint,importance int,content text);
+                -- Mirror production 006_generative_behaviors.sql.  The fixture has no
+                -- world_events table, so event_id intentionally omits its FK here.
+                CREATE TABLE animal_memories(
+                    id bigserial PRIMARY KEY,
+                    animal_id bigint NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
+                    event_id bigint,
+                    happened_at timestamptz NOT NULL DEFAULT now(),
+                    importance integer NOT NULL DEFAULT 1 CHECK (importance BETWEEN 1 AND 10),
+                    content text NOT NULL,
+                    metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+                    UNIQUE(animal_id,event_id)
+                );
                 INSERT INTO animals VALUES(1,now()-interval '1 day'),(2,now());''')
             for migration in ('015_growth.sql','016_affinity.sql'):
                 await admin.execute((BACKEND/'alembic/versions/baseline_sql'/migration).read_text())

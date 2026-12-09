@@ -34,7 +34,18 @@ async def database():
             CREATE TABLE users(id bigint PRIMARY KEY, nickname text DEFAULT '', keeper_points integer DEFAULT 0);
             INSERT INTO users(id) VALUES(7);
             CREATE TABLE devices(device_id text PRIMARY KEY, pick_count integer DEFAULT 0, keeper_points integer DEFAULT 0);
-            CREATE TABLE animal_memories(animal_id bigint, importance integer, content text);
+            -- Mirror production 006_generative_behaviors.sql, except the event_id
+            -- foreign key: this fixture does not create world_events.
+            CREATE TABLE animal_memories(
+                id bigserial PRIMARY KEY,
+                animal_id bigint NOT NULL REFERENCES animals(id) ON DELETE CASCADE,
+                event_id bigint,
+                happened_at timestamptz NOT NULL DEFAULT now(),
+                importance integer NOT NULL DEFAULT 1 CHECK (importance BETWEEN 1 AND 10),
+                content text NOT NULL,
+                metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+                UNIQUE (animal_id, event_id)
+            );
             CREATE TABLE exp_daily(animal_id bigint, game_date date, source text, amount integer,
                 PRIMARY KEY(animal_id,game_date,source));
             CREATE TABLE exp_events(animal_id bigint, game_date date, source text, amount integer);""")
