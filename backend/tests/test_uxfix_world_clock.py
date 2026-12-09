@@ -1,7 +1,7 @@
 """Dependency-light tests for world v3 and pure harness scheduling rules."""
 import ast
-from contextlib import asynccontextmanager
 import asyncio
+from contextlib import asynccontextmanager
 import hashlib
 import json
 import math
@@ -166,6 +166,12 @@ def test_plan_generation_no_llm_and_game_date():
 def test_encounter_memories_require_nearby_evidence():
     class Pool:
         def __init__(self): self.inserts = []
+        @asynccontextmanager
+        async def acquire(self):
+            yield self
+        @asynccontextmanager
+        async def transaction(self):
+            yield
         async def fetch(self, *args): return [{'id':1,'name':'甲'}, {'id':2,'name':'乙'}]
         async def execute(self, sql, *args):
             if 'INSERT INTO animal_memories' in sql: self.inserts.append(args)
