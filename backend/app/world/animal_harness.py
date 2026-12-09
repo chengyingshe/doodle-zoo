@@ -443,7 +443,11 @@ class AnimalHarness(NPCHarness):
         return "walk"
 
     @staticmethod
-    def choose_activity(agent, plan, world) -> str:
+    def choose_activity(agent, plan=None, world=None) -> str:
+        # Accept the legacy simulator's two-argument (plan, state) probe while
+        # retaining the world-harness three-argument hook contract.
+        if world is None:
+            agent, plan, world = plan, agent, {}
         return ZOO_POLICY.choose(agent, plan, world)
 
     def destination(self, agent, activity, world) -> list | None:
