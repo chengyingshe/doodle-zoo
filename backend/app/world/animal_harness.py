@@ -419,7 +419,7 @@ class AnimalHarness(NPCHarness):
         prompt = "根据动物近24小时记忆做一次反思。返回JSON：thought(1-2句最近心情/想法), target_id(印象变化对象id或null), impression(一句印象或空), affinity_delta(-0.03到0.03), mood_delta(-2到2)。不要编造记忆。"
         try:
             payload = {"animal": dict(animal) if animal else {}, "memories": [dict(x) for x in memories], "relationships": [dict(x) for x in rels]}
-            result, usage = await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False,default=str)}], model_env="LLM_CHAT_MODEL")
+            result, usage = await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False,default=str)}])
             thought = str(result.get("thought") or thought)[:300]
             valid_targets = {r["other_id"] for r in rels}; candidate = result.get("target_id")
             target_id = int(candidate) if candidate and int(candidate) in valid_targets else None
