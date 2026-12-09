@@ -148,7 +148,7 @@ def test_real_crop_theft_then_harvest_gift(monkeypatch):
     async def run():
         async with database() as (db, _):
             await db.set_type_codec('jsonb', encoder=json.dumps, decoder=json.loads, schema='pg_catalog')
-            await db.execute("ALTER TABLE animal_memories ADD COLUMN metadata jsonb; ALTER TABLE users ADD COLUMN tasks jsonb, ADD COLUMN pick_count integer DEFAULT 0; ALTER TABLE animals ADD COLUMN birth_status text DEFAULT 'born', ADD COLUMN habitat text, ADD COLUMN species text, ADD COLUMN species_label text")
+            await db.execute("ALTER TABLE animal_memories ADD COLUMN IF NOT EXISTS metadata jsonb; ALTER TABLE users ADD COLUMN IF NOT EXISTS tasks jsonb, ADD COLUMN IF NOT EXISTS pick_count integer DEFAULT 0; ALTER TABLE animals ADD COLUMN IF NOT EXISTS birth_status text DEFAULT 'born', ADD COLUMN IF NOT EXISTS habitat text, ADD COLUMN IF NOT EXISTS species text, ADD COLUMN IF NOT EXISTS species_label text")
             await db.execute((BACKEND / 'alembic/versions/baseline_sql').joinpath('021_interaction_events.sql').read_text())
             from datetime import date, timedelta
             day = date.fromisoformat(CLOCK['day'])
