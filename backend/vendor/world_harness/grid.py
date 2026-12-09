@@ -171,12 +171,16 @@ class WorldGrid:
                     if d < best:
                         best = d
                 return best
-        costs = {start: 0}
-        previous = {}
+        # Indexed routes are bounded to 65,536 cells by the caller. Dense
+        # scratch avoids hashing for every edge; a simple route cannot reach
+        # the sentinel cost (at most len(neighbors) - 1 steps).
+        costs = [len(neighbors)] * len(neighbors)
+        costs[start] = 0
+        previous = [0] * len(neighbors)
         queue = [(h(start), 0, start)]
         while queue:
             _, cost, current = heapq.heappop(queue)
-            if cost != costs.get(current):
+            if cost != costs[current]:
                 continue
             if current in goal_ids:
                 path = []
@@ -186,7 +190,7 @@ class WorldGrid:
                 return tuple(reversed(path))
             nc = cost + 1
             for nxt in neighbors[current]:
-                if nc < costs.get(nxt, 10**9):
+                if nc < costs[nxt]:
                     costs[nxt] = nc
                     previous[nxt] = current
                     heapq.heappush(queue, (nc + h(nxt), nc, nxt))
