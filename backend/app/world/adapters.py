@@ -4,6 +4,7 @@ The adapters deliberately delegate to the existing deterministic workshop and
 Postgres memory semantics; they do not introduce a second source of truth.
 """
 from datetime import date
+import json
 from world_harness.economy import EconomyPlugin
 from world_harness.memory import MemoryEntry
 from ..domain import workshop
@@ -14,9 +15,10 @@ async def append_memory_conn(conn, agent_id, content, importance=3, metadata=Non
     """Canonical SQL boundary for the common MemoryStore contract."""
     await conn.execute(
         """INSERT INTO animal_memories(animal_id,event_id,happened_at,importance,content,metadata)
-           VALUES($1,$2,COALESCE($3::timestamptz,now()),$4,$5,$6::jsonb)
+           VALUES($1,$2,COALESCE($3::timestamptz,now()),$4,$5,$6::text::jsonb)
            ON CONFLICT(animal_id,event_id) DO NOTHING""",
-        agent_id, event_id, happened_at, importance, content, metadata or {})
+        agent_id, event_id, happened_at, importance, content,
+        json.dumps(metadata or {}, ensure_ascii=False))
 
 
 class ZooEconomyAdapter:
@@ -71,7 +73,12 @@ class PostgresMemoryStore:
         rows = await self.pool.fetch(
             "SELECT happened_at,content,importance,metadata FROM animal_memories WHERE animal_id=$1 ORDER BY happened_at DESC",
             agent_id)
-        return [MemoryEntry(r["happened_at"].date() if hasattr(r["happened_at"], "date") else r["happened_at"], r["content"], r["importance"], r["metadata"] or {}) for r in rows if query(MemoryEntry(r["happened_at"].date() if hasattr(r["happened_at"], "date") else r["happened_at"], r["content"], r["importance"], r["metadata"] or {}))]
+        def entry(row):
+            metadata = row["metadata"] or {}
+            if isinstance(metadata, str):
+                metadata = json.loads(metadata)
+            return MemoryEntry(row["happened_at"].date() if hasattr(row["happened_at"], "date") else row["happened_at"], row["content"], row["importance"], metadata)
+        return [item for row in rows if query((item := entry(row)))]
 
     async def summarize_day(self, agent_id: int, day: date):
         return await self.recall(agent_id, lambda entry: entry.day == day)
