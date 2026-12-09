@@ -161,7 +161,7 @@ class WorldGrid:
             def h(i):
                 x, y = divmod(i, height)
                 return abs(x - gx) + abs(y - gy)
-        else:
+        elif len(goals) <= 4:
             goal_list = tuple(goals)
             def h(i):
                 x, y = divmod(i, height)
@@ -171,6 +171,30 @@ class WorldGrid:
                     if d < best:
                         best = d
                 return best
+        else:
+            # Compute the same minimum Manhattan distance one column at a
+            # time. Seed each goal row with its closest horizontal distance,
+            # then propagate the minimum vertically in both directions.
+            columns = {}
+            def h(i):
+                x, y = divmod(i, height)
+                distances = columns.get(x)
+                if distances is None:
+                    distances = [10**9] * height
+                    for gx, gy in goals:
+                        dx = abs(x - gx)
+                        if dx < distances[gy]:
+                            distances[gy] = dx
+                    for row in range(1, height):
+                        above = distances[row - 1] + 1
+                        if above < distances[row]:
+                            distances[row] = above
+                    for row in range(height - 2, -1, -1):
+                        below = distances[row + 1] + 1
+                        if below < distances[row]:
+                            distances[row] = below
+                    columns[x] = distances
+                return distances[y]
         # Indexed routes are bounded to 65,536 cells by the caller. Dense
         # scratch avoids hashing for every edge; a simple route cannot reach
         # the sentinel cost (at most len(neighbors) - 1 steps).
