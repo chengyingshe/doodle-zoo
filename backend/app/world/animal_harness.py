@@ -32,7 +32,8 @@ from .domain_pack import (ACTIVITY_LABELS, INTENT_ICONS, NEED_DEFAULTS, NEED_DEC
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from app.domain.core import clamp, render_prompt, state_default
-from ..infra.llm import llm_json
+from world_harness.cognition.planner import load_plans
+from world_harness.cognition.reflector import reflect as reflect_memory
 from app.domain.weather import weather_for_date, season_for_date
 from ..domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .runtime import sync_weather, read_world, signature_tick
@@ -418,15 +419,8 @@ class AnimalHarness(NPCHarness):
             thought = f"最近{memories[0]['content']}，心里还留着一点感觉。"
         prompt = "根据动物近24小时记忆做一次反思。返回JSON：thought(1-2句最近心情/想法), target_id(印象变化对象id或null), impression(一句印象或空), affinity_delta(-0.03到0.03), mood_delta(-2到2)。不要编造记忆。"
         try:
-            payload = {"animal": dict(animal) if animal else {}, "memories": [dict(x) for x in memories], "relationships": [dict(x) for x in rels]}
-            result, usage = await llm_json([{"role":"system","content":prompt},{"role":"user","content":json.dumps(payload,ensure_ascii=False,default=str)}])
-            thought = str(result.get("thought") or thought)[:300]
-            valid_targets = {r["other_id"] for r in rels}; candidate = result.get("target_id")
-            target_id = int(candidate) if candidate and int(candidate) in valid_targets else None
-            impression = str(result.get("impression") or "")[:300]
-            affinity_delta = clamp(float(result.get("affinity_delta", 0)), -.03, .03) if target_id else 0
-            mood_delta = clamp(float(result.get("mood_delta", 0)), -2, 2)
-            source = "llm"
+            thought, target_id, impression, affinity_delta, mood_delta, source, usage = await reflect_memory(
+                animal, memories, rels, prompt, thought)
         except Exception: pass
         await conn.execute("""INSERT INTO animal_reflections(animal_id,reflection_date,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT(animal_id,reflection_date) DO NOTHING""", aid,today,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
@@ -794,15 +788,10 @@ class AnimalHarness(NPCHarness):
         existing_plans = {r['animal_id']: r for r in await self.pool.fetch(
             'SELECT animal_id,plan,source,usage FROM daily_plans WHERE plan_date=$1 AND animal_id=ANY($2::bigint[])',
             game_date(clock), aids)} if aids else {}
-        plans = {}
-        for aid in aids:
-            existing = existing_plans.get(aid)
-            if (existing and existing['source'] == 'rules' and len(existing['plan']) == 12
-                    and existing['usage'].get('rulesVersion') == '1.11.0'):
-                plans[aid] = existing['plan']
-            else:
-                plans[aid] = (await self.generate_plan(aid, clock=clock))['plan']
-        return plans
+        async def generate(aid):
+            return await self.generate_plan(aid, clock=clock)
+
+        return await load_plans(aids, existing_plans, generate)
 
     def persona_factory(self, data: dict) -> dict:
         return {key: data[key] for key in PERSONA_FIELDS if key in data}
