@@ -471,10 +471,13 @@ def test_secondary_food_preempts_source_routing():
     # after it represents reaching the subsequent source-routing path.
     tree = ast.parse((BACKEND / 'app' / 'world' / 'animal_harness.py').read_text())
     branch = next(n for n in ast.walk(tree) if isinstance(n, ast.If)
-                  and ast.unparse(n.test) == "activity == 'forage' and state['satiety'] < 35")
+                  and isinstance(n.body[0], ast.If)
+                  and ast.unparse(n.body[0].test) == "await workshop.consume(self, aid, own, 2)")
+    from app.world.domain_pack import RAIN_FORAGE_RULE
     wrapper = ast.parse('async def preflight(self, own):\n for _ in [0]:\n  pass\n').body[0]
     wrapper.body[0].body = [branch, ast.parse('self.routed = True').body[0]]
     namespace = dict(workshop=w, activity='forage', aid=1, animal={}, clock=DAY,
+                     RAIN_FORAGE_RULE=RAIN_FORAGE_RULE,
                      resources=[], time=SimpleNamespace(time=lambda: 10))
     exec(compile(ast.fix_missing_locations(ast.Module(body=[wrapper], type_ignores=[])), '<actual-food-priority>', 'exec'), namespace)
     async def run():
