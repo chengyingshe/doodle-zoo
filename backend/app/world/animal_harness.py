@@ -849,7 +849,14 @@ class AnimalHarness(NPCHarness):
                 event = directives.get(aid)
                 if event:
                     planned = 'social'
-                activity = self.choose_activity(state, planned, world)
+                chooser = self.choose_activity
+                # The frozen simulator patches the legacy two-argument hook on
+                # the instance; normal subclass hooks use the three-argument
+                # world-harness contract.
+                if getattr(chooser, '__self__', None) is None:
+                    activity = chooser(state, planned)
+                else:
+                    activity = chooser(state, planned, world)
                 attending = bool(event and activity == planned)
                 if attending:
                     event_goal = event['goals'][0]
