@@ -16,6 +16,19 @@ def world_map() -> dict[str, Any]:
 GRID_OPTIONS = dict(address_aliases={"oasis:rest": "oasis:social", "oasis:activity": "oasis:social"},
                     default_sector="forest", reset_on_migration=("forageTarget",))
 
+# DomainPack owns all zoo tuning values.  Keep these names stable: the
+# fallback planner/control probe imports the module globals from this module.
+ROUTING_NUMBERS = {"local_route_probability": .60, "visit_route_probability": .85}
+RAIN_FORAGE_RULE = {"satiety_threshold": 35, "cooldown_seconds": 60, "window_seconds": 600}
+# Durations are the existing decision quantum (36 game minutes); completion is
+# still governed by the legacy arrival/cooldown rules in AnimalHarness.
+# The explicit value documents the applicable quantum without inventing a new
+# activity timer or changing the production call sites.
+ACTIVITY_DURATIONS = {key: 36 for key in (
+    "forage", "drink", "walk", "social", "rest", "sleep", "play", "groom",
+    "scenic", "visit", "friend", "sunbathe", "shelter", "gather", "craft",
+)}
+
 ACTIVITY_LABELS = {"forage": "觅食", "drink": "饮水", "walk": "散步", "social": "社交", "rest": "休息", "sleep": "睡觉"}
 INTENT_ICONS = {"forage": "🍎", "drink": "💧", "walk": "🐾", "social": "👋", "rest": "💤", "sleep": "💤", "play": "❤️", "yield": "↩️", "confront": "💢"}
 ACTIVITY_LABELS.update({"scenic": "游览景点", "visit": "串门", "friend": "找朋友玩", "play": "玩耍", "sunbathe": "晒太阳", "groom": "梳理毛发"})
@@ -121,9 +134,57 @@ GROWTH_SHARE = .4
 GROWTH_TITLES = ((5, '小不点'), (10, '园中常客'), (15, '老居民'), (20, '园中明星'), (21, '传奇居民'))
 
 
+def _activity_precondition(state, ctx):
+    return isinstance(state, dict)
+
+
+def _activity_destination(state, ctx):
+    harness = ctx.get("harness") if isinstance(ctx, dict) else None
+    if harness is None:
+        return None
+    return harness.destination(ctx.get("agent"), ctx.get("activity"), ctx.get("world", {}))
+
+
+async def _activity_complete(state, ctx):
+    harness = ctx.get("harness") if isinstance(ctx, dict) else None
+    if harness is None:
+        return []
+    return await harness.complete_activity(ctx.get("agent"), ctx.get("activity"), ctx)
+
+
+REQUIRED_ACTIVITY_KEYS = frozenset(ACTIVITY_DURATIONS)
+REQUIRED_NUMERIC_KEYS = {
+    "ROUTING_NUMBERS": frozenset(("local_route_probability", "visit_route_probability")),
+    "RAIN_FORAGE_RULE": frozenset(("satiety_threshold", "cooldown_seconds", "window_seconds")),
+}
+REQUIRED_TEMPLATE_KEYS = frozenset((*TEMPLATES, *NPC_TEMPLATES))
+
+
 class ZooPack:
     def activities(self):
-        return [ActivityDef(key) for key in ACTIVITY_LABELS]
+        return [ActivityDef(key, preconditions=_activity_precondition,
+                            destination=_activity_destination,
+                            on_complete=_activity_complete,
+                            duration=ACTIVITY_DURATIONS[key])
+                for key in ACTIVITY_LABELS]
+
+    def validate(self):
+        required = REQUIRED_ACTIVITY_KEYS
+        actual = {item.key for item in self.activities()}
+        if actual != required:
+            raise ValueError(f"activity configuration mismatch: {sorted(required ^ actual)}")
+        for item in self.activities():
+            if not callable(item.preconditions) or not callable(item.destination) or not callable(item.on_complete):
+                raise ValueError(f"incomplete activity configuration: {item.key}")
+            if item.duration is None:
+                raise ValueError(f"missing activity duration: {item.key}")
+        for name, values in (("ROUTING_NUMBERS", ROUTING_NUMBERS), ("RAIN_FORAGE_RULE", RAIN_FORAGE_RULE)):
+            if REQUIRED_NUMERIC_KEYS[name] - values.keys() or any(values.get(key) is None for key in REQUIRED_NUMERIC_KEYS[name]):
+                raise ValueError(f"missing numeric configuration: {name}")
+        templates = self.event_templates()
+        if REQUIRED_TEMPLATE_KEYS - templates.keys() or any(not key or not value for key, value in templates.items()):
+            raise ValueError("missing event template configuration")
+        return True
 
     def needs_config(self):
         return NEED_DECAY
@@ -142,3 +203,4 @@ class ZooPack:
 
 
 ZOO_PACK = ZooPack()
+ZOO_PACK.validate()

@@ -28,7 +28,7 @@ from ..domain import npc
 from ..domain import interactions
 from .domain_pack import (ACTIVITY_LABELS, INTENT_ICONS, NEED_DEFAULTS, NEED_DECAY,
                           NEED_BOUNDS, ZOO_PACK, ACTIVITY_NUMBERS, PERSONA_FIELDS, NEED_OVERRIDES,
-                          ENCOUNTER_NUMBERS)
+                          ENCOUNTER_NUMBERS, ROUTING_NUMBERS, RAIN_FORAGE_RULE)
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from app.domain.core import clamp, render_prompt, state_default
@@ -480,9 +480,9 @@ class AnimalHarness(NPCHarness):
             else: goals = tiles_of_address(f"{sector}:activity")
         else:
             roll = random.random()
-            if own.get('weather') == 'fog' or roll < .60:
+            if own.get('weather') == 'fog' or roll < ROUTING_NUMBERS['local_route_probability']:
                 address = f"{sector}:activity"
-            elif roll < .85:
+            elif roll < ROUTING_NUMBERS['visit_route_probability']:
                 visit = random.choice([s for s in HABITAT_SECTOR.values() if s != sector])
                 address = f"{visit}:activity"
             else:
@@ -860,12 +860,12 @@ class AnimalHarness(NPCHarness):
                 # Rain shortens the post-meal outdoor pause, not food gains or cooldown.
                 last_meal = float((own.get('completedIntentAt') or {}).get('forage', 0))
                 if (world['weather'] == 'rain' and activity == 'forage'
-                        and float(state['satiety']) >= 35
-                        and 60 <= time.time() - last_meal < 600):
+                        and float(state['satiety']) >= RAIN_FORAGE_RULE['satiety_threshold']
+                        and RAIN_FORAGE_RULE['cooldown_seconds'] <= time.time() - last_meal < RAIN_FORAGE_RULE['window_seconds']):
                     activity = 'shelter'
                 if "tile" not in own: own.update(spawn_state(animal))
                 else: migrate_snapshot_state(own, animal)
-                if activity == 'forage' and state['satiety'] < 35:
+                if activity == 'forage' and state['satiety'] < RAIN_FORAGE_RULE['satiety_threshold']:
                     if await workshop.consume(self, aid, own, 2):
                         own.update(intent='forage', action='eat', phase='acting', phaseLabel='😋 吃了背包里的食品')
                         workshop.release_reservation(own, aid, resources)

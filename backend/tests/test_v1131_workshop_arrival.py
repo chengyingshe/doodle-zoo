@@ -39,6 +39,7 @@ class Scenario:
                                  _workshop_events=[], get_snapshot=AsyncMock(side_effect=lambda: self.snapshot),
                                  save_snapshot=AsyncMock())
         self.h._movement = self.h._movement_adapter()
+        self.h._reconcile = self.h._reconcile_versioned_mirror
 
     def animal_at(self, aid, destination=None, **kwargs):
         o = own({'wood': 2}, **({'targetRecipe': 'wood_toy'} | kwargs))
