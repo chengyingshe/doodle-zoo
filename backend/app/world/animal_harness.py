@@ -858,7 +858,7 @@ class AnimalHarness(NPCHarness):
                 # the instance; normal subclass hooks use the three-argument
                 # world-harness contract.
                 if getattr(chooser, '__self__', None) is None:
-                    activity = chooser(state, planned)
+                    activity = chooser(planned, state)
                 else:
                     activity = chooser(state, planned, world)
                 attending = bool(event and activity == planned)
