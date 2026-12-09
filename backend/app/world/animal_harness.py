@@ -403,12 +403,13 @@ class AnimalHarness(NPCHarness):
 
     async def ensure_daily_plans(self, clock=None):
         clock = clock or game_time()
-        rows = await self.pool.fetch("""SELECT a.id,p.plan,p.source,p.usage FROM animals a
-            LEFT JOIN daily_plans p ON p.animal_id=a.id AND p.plan_date=$1
-            WHERE a.birth_status='born' ORDER BY a.id""", game_date(clock))
+        rows = await self.pool.fetch("""SELECT a.id FROM animals a
+            WHERE a.birth_status='born' AND NOT EXISTS (
+                SELECT 1 FROM daily_plans p WHERE p.animal_id=a.id AND p.plan_date=$1
+                AND jsonb_array_length(p.plan)=12 AND p.usage @> '{"rulesVersion":"1.11.0"}'::jsonb)
+            ORDER BY a.id""", game_date(clock))
         for row in rows:
-            if row['plan'] is None or not self._usable_plan(row):
-                await self.generate_plan(row['id'], clock=clock)
+            await self.generate_plan(row['id'], clock=clock)
 
     async def run_daily_cognition(self):
         if self._daily_cognition_lock.locked():
