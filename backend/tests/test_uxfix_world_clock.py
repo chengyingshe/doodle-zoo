@@ -1,5 +1,6 @@
 """Dependency-light tests for world v3 and pure harness scheduling rules."""
 import ast
+from contextlib import asynccontextmanager
 import asyncio
 import hashlib
 import json
@@ -38,6 +39,8 @@ for node in source.body:
         nodes.append(node)
     elif isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Attribute) and isinstance(node.value.func.value, ast.Name) and node.value.func.value.id in names:
         nodes.append(node)
+    elif isinstance(node, ast.ImportFrom) and node.module == 'domain_pack':
+        nodes.append(node)  # Preserve the real configuration globals of extracted methods.
     elif isinstance(node, ast.FunctionDef) and node.name in functions:
         nodes.append(node)
     elif isinstance(node, ast.ClassDef) and node.name == 'AnimalHarness':
