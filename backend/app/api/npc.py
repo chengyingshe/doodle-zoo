@@ -1,17 +1,16 @@
 """Public NPC panels plus the visitor-scoped streaming director endpoint."""
 from datetime import date
 from contextlib import aclosing
-import hashlib
-import hmac
-from ipaddress import ip_address
 import json
 import os
-from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from typing import Literal
+
+from world_harness.cognition.director import allow_chat, visitor_scope
+from app.world.domain_pack.cognition import CHAT_WINDOW, CHAT_WINDOW_LIMIT
 
 from ..domain.npc import director
 def game_time():
@@ -25,17 +24,6 @@ from app.domain.weather import weather_state
 
 router = APIRouter(prefix='/api')
 
-RATE_LIMIT = '''
-local t=redis.call('TIME')
-local now=t[1]*1000000+t[2]
-redis.call('ZREMRANGEBYSCORE',KEYS[1],'-inf',now-600000000)
-if redis.call('ZCARD',KEYS[1]) >= 20 then return 0 end
-redis.call('ZADD',KEYS[1],now,ARGV[1])
-redis.call('EXPIRE',KEYS[1],600)
-return 1
-'''
-
-
 class Message(BaseModel):
     role: Literal['user','assistant']
     content: str = Field(min_length=1, max_length=2000)
@@ -43,17 +31,6 @@ class Message(BaseModel):
 
 class Chat(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=12)
-
-
-def visitor_scope(request):
-    # Trust only ASGI's already validated proxy chain. Never read raw XFF here.
-    try:
-        addr = ip_address(request.client.host)
-        ip = str(getattr(addr, 'ipv4_mapped', None) or addr)
-    except (AttributeError, ValueError):
-        ip = 'unknown'
-    secret = os.getenv('JWT_SECRET', '').encode()
-    return hmac.new(secret, ip.encode(), hashlib.sha256).hexdigest()
 
 
 @router.get('/world/npcs/{role}')
@@ -77,10 +54,11 @@ async def chat(request: Request, body: Chat):
     if not all(m['content'] for m in history) or history[-1]['role'] != 'user':
         raise HTTPException(422, '请先写下要对园长说的话。')
     state = request.app.state
-    scope = visitor_scope(request)
+    # Trust only the ASGI server's validated socket/proxy address.
+    scope = visitor_scope(getattr(request.client, 'host', None), os.getenv('JWT_SECRET', ''))
     limited = unavailable = False
     try:
-        limited = not await state.redis.eval(RATE_LIMIT, 1, f'npc:chat:rate:{scope}', uuid4().hex)
+        limited = not await allow_chat(state.redis, f'npc:chat:rate:{scope}', limit=CHAT_WINDOW_LIMIT, seconds=CHAT_WINDOW)
     except Exception:
         unavailable = True  # fail closed, without a paid call
     if limited:

@@ -27,11 +27,13 @@ from ..domain import interactions
 from .domain_pack import (ACTIVITY_LABELS, INTENT_ICONS, NEED_DEFAULTS, NEED_DECAY,
                           NEED_BOUNDS, ZOO_PACK, ACTIVITY_NUMBERS, PERSONA_FIELDS, NEED_OVERRIDES,
                           ENCOUNTER_NUMBERS, ROUTING_NUMBERS, RAIN_FORAGE_RULE)
+from .domain_pack.cognition import LLM_PLANNING, PLAN_PROMPT, REFLECTION_PROMPT, REFLECTION_DAILY_LIMIT
 from .harness_snapshot import kernel_snapshot, zoo_snapshot
 from .harness_clock import GAME_DAY_ZERO, GAME_EPOCH, game_date, game_time
 from app.domain.core import clamp, render_prompt, state_default
-from world_harness.cognition.planner import load_plans
-from world_harness.cognition.reflector import reflect as reflect_memory
+from world_harness.cognition.gateway import LlmGateway, LlmUnavailable
+from world_harness.cognition.planner import Planner, validate_plan
+from world_harness.cognition.reflector import Reflector
 from app.domain.weather import weather_for_date, season_for_date
 from ..domain.behavior_overlay import overlay_plan, default_activity, shelter_tiles
 from .runtime import sync_weather, read_world, signature_tick
@@ -123,7 +125,8 @@ def fallback_plan(traits: dict[str, Any] | None = None, *, animal: dict | None =
 
 class AnimalHarness(NPCHarness):
 
-    def __init__(self, pool, redis, *, snapshot_store=None, event_bus=None, tick_engine=None, rng_service=None, world_grid=None):
+    def __init__(self, pool, redis, *, snapshot_store=None, event_bus=None, tick_engine=None, rng_service=None, world_grid=None,
+                 cognition_gateway=None):
         self.pool, self.redis = pool, redis
         self._grid = world_grid if world_grid is not None else _grid
         super().__init__(ZOO_PACK,
@@ -152,13 +155,16 @@ class AnimalHarness(NPCHarness):
         self._gap_watch: dict[int, int] = {}
         self._registry_ready = False
         self.stop = asyncio.Event()
+        self._daily_cognition_lock = asyncio.Lock()
+        gateway = cognition_gateway if cognition_gateway is not None else LlmGateway(timeout=25, retries=0)
+        self._planner = Planner(gateway, prompt=PLAN_PROMPT)
+        self._reflector = Reflector(gateway, prompt=REFLECTION_PROMPT, max_per_day=REFLECTION_DAILY_LIMIT)
         credential = OpenAICredential(api_key=os.environ["LLM_API_KEY"], base_url=os.environ["LLM_BASE_URL"])
-        self.model = OpenAIChatModel(credential=credential, model=os.environ.get("LLM_CHAT_MODEL") or os.environ["LLM_MODEL"], stream=False, formatter=OpenAIMultiAgentFormatter(), client_kwargs={"timeout": 90})
+        self.model = OpenAIChatModel(credential=credential, model=os.environ["LLM_MODEL"], stream=False, formatter=OpenAIMultiAgentFormatter(), client_kwargs={"timeout": 90})
 
     async def restore(self):
         async with self.redis.lock('lock:world:snapshot', timeout=120, blocking_timeout=20):
             await self._restore_locked()
-        await self.run_daily_cognition()
 
     async def _restore_locked(self):
         rows = await self.pool.fetch("""SELECT a.id,a.name,a.habitat,p.traits_base,p.attrs_base,p.traits_now,p.attrs_now,p.backstory,p.voice,p.rendered_prompt,s.state
@@ -349,12 +355,12 @@ class AnimalHarness(NPCHarness):
                       OR thought='今天很平静，想按自己的节奏探索园子。')""",
                   aid, local_now().date(), f"最近{personal}，心里还留着一点感觉。")
 
-    async def generate_plan(self, aid: int, force: bool = False, clock: dict | None = None) -> dict[str, Any]:
+    async def generate_plan(self, aid: int, force: bool = False, clock: dict | None = None, *, use_model: bool = False) -> dict[str, Any]:
         today = game_date(clock)
         if not force:
             existing = await self.pool.fetchrow("SELECT plan,source,usage FROM daily_plans WHERE animal_id=$1 AND plan_date=$2", aid, today)
-            if existing and existing["source"] == "rules" and len(existing["plan"]) == 12 and existing["usage"].get("rulesVersion") == "1.11.0":
-                return {"plan": existing["plan"], "source": "rules"}
+            if self._usable_plan(existing) and (not use_model or existing["usage"].get("modelAttempted")):
+                return {"plan": existing["plan"], "source": existing["source"]}
         row = await self.pool.fetchrow("SELECT a.*,p.traits_now FROM animals a JOIN personas p ON p.animal_id=a.id WHERE a.id=$1", aid)
         if not row: return {"plan": [], "source": "rules"}
         friends = await self.pool.fetch("""SELECT a.id,a.name FROM relationships r JOIN animals a
@@ -362,20 +368,59 @@ class AnimalHarness(NPCHarness):
           WHERE (r.a_id=$1 OR r.b_id=$1) AND a.birth_status='born' AND r.affinity>0
           ORDER BY r.affinity DESC,a.id LIMIT 2""", aid)
         plan = fallback_plan(dict(row["traits_now"]), animal=dict(row), friends=[dict(f) for f in friends], day=today.isoformat(), aid=aid, rng_service=getattr(self, "_rng", PLAN_RNG))
-        await self.pool.execute("""INSERT INTO daily_plans(animal_id,plan_date,plan,source,usage) VALUES($1,$2,$3::jsonb,'rules','{"rulesVersion":"1.11.0"}'::jsonb)
-          ON CONFLICT(animal_id,plan_date) DO UPDATE SET plan=EXCLUDED.plan,source='rules',usage=EXCLUDED.usage,updated_at=now()""", aid, today, plan)
-        return {"plan": plan, "source": "rules"}
+        source, usage = "rules", {"rulesVersion": "1.11.0"}
+        options = dict(reference=plan, activities=ACTIVITY_LABELS, addresses=world_map()['addressTiles'],
+                       friends={friend['id'] for friend in friends})
+        # The same validation applies to both sources; preserve deterministic output fields unchanged.
+        validate_plan(plan, **options)
+        if use_model:
+            usage["modelAttempted"] = True
+            try:
+                memories = await self.pool.fetch("""SELECT content FROM animal_memories WHERE animal_id=$1
+                    ORDER BY happened_at DESC LIMIT 12""", aid)
+                candidate, tokens = await self._planner.generate({
+                    "day": today.isoformat(), "animal": {k: row[k] for k in ("name", "habitat", "traits_now")},
+                    "weather": weather_for_date(today), "memories": [m['content'][:300] for m in memories],
+                    "friends": [dict(friend) for friend in friends], "reference": plan,
+                }, **options)
+                plan = validate_plan(overlay_plan(candidate, dict(row), weather_for_date(today), season_for_date(today)), **options)
+                source, usage = "llm", {**tokens, **usage}
+            except (LlmUnavailable, ValueError):
+                pass
+        await self.pool.execute("""INSERT INTO daily_plans(animal_id,plan_date,plan,source,usage)
+            VALUES($1,$2,$3::jsonb,$4,$5::jsonb)
+            ON CONFLICT(animal_id,plan_date) DO UPDATE SET plan=EXCLUDED.plan,source=EXCLUDED.source,
+                usage=EXCLUDED.usage,updated_at=now()
+            WHERE $6 OR (($7 OR NOT daily_plans.usage @> '{"rulesVersion":"1.11.0"}'::jsonb)
+                AND NOT daily_plans.usage @> '{"modelAttempted":true}'::jsonb)""",
+            aid, today, plan, source, usage, force, use_model)
+        return {"plan": plan, "source": source}
 
-    async def ensure_daily_plans(self):
-        ids = await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born' ORDER BY id")
-        for row in ids:
-            await self.generate_plan(row["id"])
+    @staticmethod
+    def _usable_plan(row):
+        return (row is not None and len(row['plan'] or ()) == 12
+                and row['usage'].get('rulesVersion') == '1.11.0')
+
+    async def ensure_daily_plans(self, clock=None):
+        clock = clock or game_time()
+        rows = await self.pool.fetch("""SELECT a.id,p.plan,p.source,p.usage FROM animals a
+            LEFT JOIN daily_plans p ON p.animal_id=a.id AND p.plan_date=$1
+            WHERE a.birth_status='born' ORDER BY a.id""", game_date(clock))
+        for row in rows:
+            if row['plan'] is None or not self._usable_plan(row):
+                await self.generate_plan(row['id'], clock=clock)
 
     async def run_daily_cognition(self):
-        await self.ensure_daily_plans()
-        ids = await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born' ORDER BY id")
-        for row in ids:
-            await self.reflect(row["id"])
+        if self._daily_cognition_lock.locked():
+            return
+        async with self._daily_cognition_lock:
+            clock = game_time()
+            await self.ensure_daily_plans(clock)
+            ids = await self.pool.fetch("SELECT id FROM animals WHERE birth_status='born' ORDER BY id")
+            for row in ids:
+                if LLM_PLANNING:
+                    await self.generate_plan(row['id'], clock=clock, use_model=True)
+                await self.reflect(row['id'])
 
     async def reflect(self, aid: int, force: bool = False) -> dict[str, Any]:
         # A real-day budget, including concurrent scheduler/startup/manual calls.
@@ -415,11 +460,12 @@ class AnimalHarness(NPCHarness):
         thought, target_id, impression, affinity_delta, mood_delta, source, usage = "今天很平静，想按自己的节奏探索园子。", None, "", 0.0, 0.0, "rules", {}
         if memories:
             thought = f"最近{memories[0]['content']}，心里还留着一点感觉。"
-        prompt = "根据动物近24小时记忆做一次反思。返回JSON：thought(1-2句最近心情/想法), target_id(印象变化对象id或null), impression(一句印象或空), affinity_delta(-0.03到0.03), mood_delta(-2到2)。不要编造记忆。"
         try:
-            thought, target_id, impression, affinity_delta, mood_delta, source, usage = await reflect_memory(
-                animal, memories, rels, prompt, thought)
-        except Exception: pass
+            result, usage = await self._reflector.reflect(animal, memories, rels, thought=thought, attempts_today=0)
+            thought, target_id, impression = result.thought, result.target_id, result.impression
+            affinity_delta, mood_delta, source = result.affinity_delta, result.mood_delta, "llm"
+        except LlmUnavailable:
+            pass
         await conn.execute("""INSERT INTO animal_reflections(animal_id,reflection_date,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) ON CONFLICT(animal_id,reflection_date) DO NOTHING""", aid,today,thought,target_id,impression,affinity_delta,mood_delta,source,usage)
         if target_id:
@@ -780,16 +826,11 @@ class AnimalHarness(NPCHarness):
                         friends_by_id=friends_by_id, fed_ids=fed_ids, directives=directives)
 
     async def _prepare_cognition(self, clock):
-        # Inherited v1.15.3 exception: missing plans are prepared here against
-        # exactly the current relationships. Stage 3 moves this outside tick.
         aids = list(self.agents)
-        existing_plans = {r['animal_id']: r for r in await self.pool.fetch(
+        rows = await self.pool.fetch(
             'SELECT animal_id,plan,source,usage FROM daily_plans WHERE plan_date=$1 AND animal_id=ANY($2::bigint[])',
-            game_date(clock), aids)} if aids else {}
-        async def generate(aid):
-            return await self.generate_plan(aid, clock=clock)
-
-        return await load_plans(aids, existing_plans, generate)
+            game_date(clock), aids) if aids else ()
+        return {row['animal_id']: row['plan'] for row in rows if self._usable_plan(row)}
 
     def persona_factory(self, data: dict) -> dict:
         return {key: data[key] for key in PERSONA_FIELDS if key in data}
@@ -1028,7 +1069,9 @@ class AnimalHarness(NPCHarness):
 
     async def loop(self):
         while not self.stop.is_set():
-            try: await self.tick()
+            try:
+                await self.ensure_daily_plans()
+                await self.tick()
             except asyncio.CancelledError: raise
             except Exception:
                 print("world tick failed:", flush=True)

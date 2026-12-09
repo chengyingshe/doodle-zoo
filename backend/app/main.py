@@ -33,14 +33,17 @@ async def lifespan(app: FastAPI):
     app.state.legacy_admit_handler = partial(animals.legacy_admit, app)
     app.state.legacy_frames_handler = partial(animals.legacy_frames, app)
     await app.state.harness.restore()
+    # Cognition is non-critical startup work: health and ticks become available
+    # before the first daily plan/reflection completes.
+    cognition_task = asyncio.create_task(app.state.harness.run_daily_cognition())
     task = start_decisions(app.state.harness.loop)
     scheduler = start_scheduler(app, partial(run_daily_regression, app))
     app.state.scheduler = scheduler
     try: yield
     finally:
         scheduler.shutdown(wait=False)
-        app.state.harness.stop.set(); task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        app.state.harness.stop.set(); task.cancel(); cognition_task.cancel()
+        await asyncio.gather(task, cognition_task, return_exceptions=True)
         await app.state.redis.aclose(); await app.state.pool.close()
 
 
