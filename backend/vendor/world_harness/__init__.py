@@ -6,6 +6,7 @@ serialized ticks. Zero dependencies, standard library only.
 """
 
 from .clock import WorldClock
+from .economy import EconomyEngine, EconomyError, EconomyPlugin, NullEconomy, Recipe, ProductionJob, TradeOrder
 from .events import EventBus
 from .grid import WorldGrid
 from .harness import DomainPack, NPCHarness, Settlement
@@ -28,6 +29,13 @@ from .types import Event, GameTime, Snapshot, Tile
 
 __all__ = [
     "WorldClock",
+    "EconomyEngine",
+    "EconomyError",
+    "EconomyPlugin",
+    "NullEconomy",
+    "Recipe",
+    "ProductionJob",
+    "TradeOrder",
     "WorldGrid",
     "NPCHarness",
     "Settlement",

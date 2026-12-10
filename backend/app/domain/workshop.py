@@ -5,7 +5,6 @@ commit. Runtime writes use copies so failed transactions never leak inventory.
 Time arguments retain the old API: resource seconds, tick milliseconds (12x).
 """
 import copy
-import hashlib
 import json
 import logging
 import math
@@ -14,6 +13,7 @@ from pathlib import Path
 import random
 import time
 import uuid
+from world_harness.economy.workshop import WorkshopRules
 from app.world.geometry import animal_sector, find_path, nearest_walkable, start_path, advance_movement
 
 CONFIG = json.loads((Path(__file__).resolve().parents[1] / 'workshop_config.json').read_text())
@@ -37,183 +37,40 @@ def _diagnose(harness, aid, event, **details):
         sink(aid, event, details)
 
 
-def inventory(own):
-    raw = own.get('inventory', {})
-    if 'bag' not in raw:
-        collection = {k: v for k, v in raw.items() if k in ITEMS and ITEMS[k]['tier'] >= 3}
-        raw = {'bag': {k: v for k, v in raw.items() if k not in collection},
-               'collection': collection, 'version': 0}
-        own['inventory'] = raw
-    raw.setdefault('collection', {})
-    raw.setdefault('version', 0)
-    own.setdefault('crafting', None)
-    return raw['bag']
+_rules = WorkshopRules(CONFIG, animal_sector=animal_sector,
+                       nearest_walkable=nearest_walkable, find_path=find_path)
 
+def _sync_rules():
+    # Keep the legacy module seam testable while the mechanism lives in the plugin.
+    _rules.CONFIG = CONFIG
+    _rules.ITEMS = ITEMS
+    _rules.RECIPES = RECIPES
+    _rules.animal_sector = animal_sector
+    _rules.nearest_walkable = nearest_walkable
+    _rules.find_path = find_path
 
-def used_slots(bag):
-    return sum(max(0, q) for q in bag.values())
+def inventory(own): return _rules.inventory(own)
+def used_slots(bag): return _rules.used_slots(bag)
+def can_add(bag, item, qty=1): return _rules.can_add(bag, item, qty)
+def add_item(bag, item, qty=1): return _rules.add_item(bag, item, qty)
+def efficiency(state, level=1): return _rules.efficiency(state, level)
+def _take(bag, inputs): return _rules._take(bag, inputs)
+def craft_result(bag, recipe, byproduct=False): _sync_rules(); return _rules.craft_result(bag, recipe, byproduct)
+def available_recipes(bag): _sync_rules(); return _rules.available_recipes(bag)
+def primary_deficit(bag, recipe): _sync_rules(); return _rules.primary_deficit(bag, recipe)
+def _stable_shard(animal_id, size): return _rules._stable_shard(animal_id, size)
+def _minimum_deficit(candidates, animal_id, near_tie=False): return _rules._minimum_deficit(candidates, animal_id, near_tie)
+def target_recipe(bag, animal_id=0): _sync_rules(); return _rules.target_recipe(bag, animal_id)
+def persistent_target(own, bag, animal_id): _sync_rules(); return _rules.persistent_target(own, bag, animal_id)
+def next_recipe(bag, target): _sync_rules(); return _rules.next_recipe(bag, target)
+def roll_byproduct(rng=random): _sync_rules(); return _rules.roll_byproduct(rng)
+def pity_roll(misses, rng=random): _sync_rules(); return _rules.pity_roll(misses, rng)
+def resource_state(previous=None, now=None): _sync_rules(); return _rules.resource_state(previous, now)
+def release_reservation(own, aid, resources): return _rules.release_reservation(own, aid, resources)
+def gather_destination(own, animal, resources, aid=0): _sync_rules(); return _rules.gather_destination(own, animal, resources, aid)
+def admitted(state, recipe): _sync_rules(); return _rules.admitted(state, recipe)
+def station_assignment(snapshot): _sync_rules(); return _rules.station_assignment(snapshot)
 
-
-def can_add(bag, item, qty=1):
-    return qty >= 0 and used_slots(bag)+qty <= CAPACITY and bag.get(item, 0)+qty <= ITEM_CAPACITY
-
-
-def add_item(bag, item, qty=1):
-    amount = max(0, min(int(qty), CAPACITY-used_slots(bag), ITEM_CAPACITY-bag.get(item, 0)))
-    if amount:
-        bag[item] = bag.get(item, 0)+amount
-    return amount
-
-
-def efficiency(state, level=1):
-    cfg = CONFIG['efficiency']
-    weighted = sum(float(state.get(k, 75))/100*w for k, w in cfg['weights'].items())
-    return max(cfg['minimum'], min(cfg['maximum'], weighted)) * min(cfg['levelCap'], 1+cfg['levelStep']*max(0, int(level)-1))
-
-
-def _take(bag, inputs):
-    for key, qty in inputs.items():
-        bag[key] -= qty
-        if not bag[key]:
-            del bag[key]
-
-
-def craft_result(bag, recipe, byproduct=False):
-    """Compatibility pure transform; tier-three output belongs in collection."""
-    spec = RECIPES[recipe]
-    if any(bag.get(k, 0) < q for k, q in spec['inputs'].items()):
-        return None
-    result = dict(bag)
-    _take(result, spec['inputs'])
-    if spec['tier'] == 2 and not add_item(result, recipe):
-        return None
-    return result
-
-
-def available_recipes(bag):
-    return sorted(k for k in RECIPES if craft_result(bag, k) is not None)
-
-
-def primary_deficit(bag, recipe):
-    """Expand missing secondary inputs, sharing available primary stock."""
-    needed = {}
-    for key, qty in RECIPES[recipe]['inputs'].items():
-        missing = max(0, qty-bag.get(key, 0)) if key in RECIPES else qty
-        if key in RECIPES:
-            for raw, count in RECIPES[key]['inputs'].items():
-                needed[raw] = needed.get(raw, 0)+missing*count
-        else:
-            needed[key] = needed.get(key, 0)+missing
-    return {k: q-bag.get(k, 0) for k, q in needed.items() if q > bag.get(k, 0)}
-
-
-def _stable_shard(animal_id, size):
-    """Process-independent shard for otherwise equal recipe candidates."""
-    digest = hashlib.sha256(str(animal_id).encode()).digest()
-    return int.from_bytes(digest[:8], 'big') % size
-
-
-def _minimum_deficit(candidates, animal_id, near_tie=False):
-    if not candidates:
-        return None
-    candidates.sort(key=lambda candidate: (candidate[0], candidate[1]))
-    minimum = candidates[0][0]
-    limit = minimum + 1 if near_tie else minimum
-    tied = [key for deficit, key in candidates if deficit <= limit]
-    return tied[_stable_shard(animal_id, len(tied))] if len(tied) > 1 else tied[0]
-
-
-def target_recipe(bag, animal_id=0):
-    # Eligibility remains the expanded primary-item quantity (<=6). Within
-    # that set, the R1 near-tie band is one item above the minimum; this keeps
-    # quantity-first selection while avoiding a structural single-target bias.
-    eligible = []
-    for key, spec in RECIPES.items():
-        if spec['tier'] != 3:
-            continue
-        deficit = primary_deficit(bag, key)
-        if sum(deficit.values()) <= 6:
-            eligible.append((sum(deficit.values()), key))
-    if eligible:
-        return _minimum_deficit(eligible, animal_id, near_tie=True)
-    # Secondary fallback remains a true equal-deficit tie, not a near-tie.
-    candidates = [(sum(primary_deficit(bag, k).values()), k) for k, r in RECIPES.items()
-                  if r['tier'] == 2 and bag.get(k, 0) < 3]
-    return _minimum_deficit(candidates, animal_id)
-
-
-def persistent_target(own, bag, animal_id):
-    """Keep a target through intermediate inventory changes (R3)."""
-    current = own.get('targetRecipe')
-    if current in RECIPES:
-        spec = RECIPES[current]
-        if spec['tier'] == 3 and sum(primary_deficit(bag, current).values()) <= 6:
-            return current
-        if spec['tier'] == 2 and bag.get(current, 0) < 3:
-            return current
-    return target_recipe(bag, animal_id)
-
-
-def next_recipe(bag, target):
-    if not target:
-        return None
-    available = available_recipes(bag)
-    if target in available:
-        return target
-    return next((k for k in sorted(RECIPES[target]['inputs'])
-                 if k in available and bag.get(k, 0) < RECIPES[target]['inputs'][k]), None)
-
-
-def roll_byproduct(rng=random):
-    return rng.random() < CONFIG['byproductChance']
-
-
-def pity_roll(misses, rng=random):
-    hit = roll_byproduct(rng)  # Always draw, including guaranteed outcomes.
-    hit = hit or misses >= 15
-    return hit, 0 if hit else misses+1
-
-
-def resource_state(previous=None, now=None):
-    now = time.time() if now is None else now
-    previous = list(previous.values()) if isinstance(previous, dict) else previous or []
-    old = {p['id']: p for p in previous}
-    result = []
-    for spec in CONFIG['resources']:
-        p = {**spec, **old.get(spec['id'], {})}
-        p.setdefault('stock', 5)
-        p.setdefault('refilledAt', now)
-        steps = max(0, int((now-p['refilledAt'])//180))  # 36 game minutes at 12x
-        if steps:
-            p['stock'] = min(5, p['stock']+steps)
-            p['refilledAt'] += steps*180
-        p.setdefault('reservations', [])
-        p.update(maxStock=5, reserved=len(p['reservations']), habitat=p.get('sector'))
-        result.append(p)
-    return result
-
-
-def release_reservation(own, aid, resources):
-    for p in resources:
-        p['reservations'] = [x for x in p.get('reservations', []) if str(x) != str(aid)]
-        p['reserved'] = len(p['reservations'])
-    own.pop('resourceTarget', None)
-
-
-def gather_destination(own, animal, resources, animal_id=0):
-    bag = inventory(own)
-    target = persistent_target(own, bag, animal_id)
-    own['targetRecipe'] = target
-    missing = primary_deficit(bag, target) if target else {}
-    origin = own.get('pos') or own['tile']
-    candidates = sorted((p for p in resources if p['item'] in missing and
-                         p['stock']-len(p.get('reservations', [])) > 0 and can_add(bag, p['item'])),
-                        key=lambda p: (math.dist(origin, p['tile'])*(1 if p['sector'] == animal_sector(animal) else 2), p['id']))
-    for p in candidates:
-        tile = nearest_walkable(p['tile'], animal)
-        if tile and (math.dist(origin, tile) < 1 or find_path(origin, [tile], animal)):
-            return p, list(tile)
-    return None
 
 
 async def mirror(conn, aid, own):
@@ -315,26 +172,6 @@ async def consume(harness, aid, own, tier):
     return True
 
 
-def admitted(state, recipe):
-    hunger, energy = (45, 35) if RECIPES[recipe]['tier'] == 3 else (40, 30)
-    return state['satiety'] >= hunger and state['energy'] >= energy
-
-
-def station_assignment(snapshot):
-    """Stable admission for all already-arrived contenders, independent of dict order."""
-    animals = _animals(snapshot)
-    occupied = {o['crafting']['station']: str(a) for a, o in animals.items()
-                if isinstance(o, dict) and o.get('crafting') and o['crafting'].get('state') == 'crafting'
-                and o['crafting'].get('station') is not None}
-    waiting = sorted((o['workshopArrival'], int(a)) for a, o in animals.items()
-                     if isinstance(o, dict) and o.get('workshopArrival') is not None
-                     and str(a) not in occupied.values())
-    assignments = {a: s for s, a in occupied.items()}
-    free = [s for s in range(3) if s not in occupied]
-    for (_, aid), station in zip(waiting, free):
-        assignments[str(aid)] = station
-    queue = [str(a) for _, a in waiting[len(free):len(free)+2]]
-    return assignments, queue
 
 
 async def cancel(conn, aid, own):
