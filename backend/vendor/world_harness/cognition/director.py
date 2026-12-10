@@ -16,6 +16,14 @@ from .gateway import LlmUnavailable
 log = logging.getLogger(__name__)
 
 
+class Director:
+    """Public deterministic briefing interface for hosts without an LLM."""
+    def briefing(self, events, labels=None):
+        labels = labels or {}
+        return '；'.join(f"{public_label(event.get('resident'))} {labels.get(event.get('activity'), event.get('activity'))}"
+                         for event in events)
+
+
 @dataclass(frozen=True)
 class DirectorLimits:
     briefing: int = 12
