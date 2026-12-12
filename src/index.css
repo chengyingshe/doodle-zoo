@@ -315,3 +315,35 @@ html[data-theme="dark"] .intent-bubble.interaction{background:#42222d;border-col
 @media(max-width:480px){.drawing-preview{float:none;width:100%;margin:0 0 16px}.drawing-preview .preview{max-height:240px}.utility-nav{display:flex;order:5;width:100%;justify-content:center}.brand-row{flex-wrap:wrap}.my-animal .release-control{padding:12px 0}.mini-stats{max-width:220px}}
 /* Streaming status stays screen-space and never blocks map interaction. */
 .map-stream-progress{position:absolute;z-index:100;left:12px;top:12px;max-width:calc(100% - 24px);display:flex;flex-wrap:wrap;align-items:center;gap:7px;padding:8px 12px;border:1px solid #fff7d688;border-radius:10px;background:#243b2ee8;color:#fff7d6;font-size:12px;pointer-events:none;box-shadow:0 2px 8px #0004}.map-stream-progress progress{width:110px;height:7px;accent-color:#a7d978}.map-stream-progress button{pointer-events:auto;padding:3px 9px;border-radius:6px;border:1px solid #fff7d6;background:#fff7d6;color:#243b2e}
+
+/* UI polish 2026-12-13 */
+:root{--accent:#f59e0b;--leaf:#3d9d63;--leaf-soft:#e3f4e8;--shadow:rgba(90,64,20,.10)}
+body{background:
+  radial-gradient(760px 420px at 8% -4%,rgba(245,158,11,.16),transparent 60%),
+  radial-gradient(760px 460px at 98% 6%,rgba(61,157,99,.16),transparent 58%),
+  var(--bg);background-attachment:fixed;
+  font-family:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,sans-serif}
+html[data-theme="dark"] body{background:
+  radial-gradient(760px 420px at 8% -4%,rgba(251,191,36,.10),transparent 60%),
+  radial-gradient(760px 460px at 98% 6%,rgba(61,157,99,.14),transparent 58%),var(--bg)}
+.app{padding:18px 16px 36px}
+header h1{font-size:34px;font-weight:900;letter-spacing:.02em}
+.btn{border-width:1.5px;font-weight:600;transition:transform .15s,box-shadow .15s,background .15s,border-color .15s;
+  box-shadow:0 2px 8px var(--shadow)}
+.btn:hover:not(:disabled){transform:translateY(-1px);border-color:var(--accent)}
+.btn.primary{background:linear-gradient(92deg,#f59e0b,#f97316);border-color:transparent;
+  box-shadow:0 8px 20px rgba(245,158,11,.38)}
+.btn.primary:hover:not(:disabled){box-shadow:0 12px 26px rgba(245,158,11,.46)}
+.btn.active{background:var(--leaf-soft);border-color:var(--leaf);color:#256b42}
+html[data-theme="dark"] .btn.active{color:#8fe0ae;background:#17301f}
+.panel{border:1px solid var(--row-border);border-radius:20px;padding:20px;
+  box-shadow:0 4px 18px var(--shadow)}
+.broadcast{border-radius:18px;box-shadow:0 4px 16px var(--shadow)}
+.card{border-radius:18px;box-shadow:0 4px 16px var(--shadow);
+  transition:transform .18s,box-shadow .18s}
+.card:hover{transform:translateY(-3px);box-shadow:0 12px 28px var(--shadow)}
+input,textarea,select{transition:border-color .15s,box-shadow .15s}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--leaf);
+  box-shadow:0 0 0 3px rgba(61,157,99,.20)}
+.auth-card{border-radius:22px;box-shadow:0 18px 44px var(--shadow)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
