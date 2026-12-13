@@ -2,8 +2,11 @@
 import time
 from datetime import date, timedelta
 
+from .rng import weighted_pick as weighted_pick  # Compatibility re-export.
+from .types import GameTime
 
-def game_time(epoch: float | None, *, game_epoch: float, day_zero: date, phase_for_hour, rate=12) -> dict[str, str]:
+
+def game_time(epoch: float | None, *, game_epoch: float, day_zero: date, phase_for_hour, rate=12) -> GameTime:
     minutes = int(((time.time() if epoch is None else epoch) - game_epoch) * rate // 60)
     days, minute = divmod(minutes, 1440)
     hour = minute // 60
@@ -22,14 +25,6 @@ def season_by_month(day: date, seasons):
 
 def date_at_timestamp(timestamp, epoch, day_zero, rate):
     return day_zero + timedelta(days=int((timestamp - epoch) * rate // 86400))
-
-
-def weighted_pick(pick, choices, weights, *, error='weights must sum to 100'):
-    for choice, weight in zip(choices, weights):
-        if pick < weight:
-            return choice
-        pick -= weight
-    raise AssertionError(error)
 
 
 class WorldClock:

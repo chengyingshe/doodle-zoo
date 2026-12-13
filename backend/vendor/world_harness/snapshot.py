@@ -4,16 +4,33 @@ from typing import Any, Protocol
 from .types import Snapshot
 
 
+def filter_tombstones(snapshot: Snapshot, tombstones) -> Snapshot:
+    """Mirror the atomic Redis filter for JSON object keys, without mutating inputs."""
+    deleted = {str(key) for key in tombstones}
+    return {str(key): value for key, value in snapshot.items() if str(key) not in deleted}
+
+
 class RedisSnapshotStore:
     def __init__(self, redis, key: str, tombstones: str):
         self.redis, self.key, self.tombstones = redis, key, tombstones
 
-    async def get(self) -> dict[str, Any]:
+    async def get(self, *, default=None) -> Snapshot:
+        result = await self._get_cached()
+        if result is None:
+            return {} if default is None else default
+        return result
+
+    async def _get_cached(self) -> Snapshot | None:
         raw = await self.redis.get(self.key)
-        if not raw: return {}
-        try: snapshot = json.loads(raw)
-        except (ValueError, TypeError): return {}
-        return snapshot
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except (ValueError, TypeError):
+            return None
+
+    async def invalidate(self) -> None:
+        await self.redis.delete(self.key)
 
     async def save(self, snapshot: dict[str, Any]):
         # Atomic with lifecycle tombstones: an in-flight tick cannot resurrect
@@ -51,6 +68,25 @@ class SnapshotStore(Protocol):
     async def save(self, snapshot: Snapshot) -> None: ...
 
 
+async def sync(store: SnapshotStore, expected: Snapshot, persist, publish) -> Snapshot:
+    """Persist first; publish the saved snapshot only when persistence reports a change."""
+    changed = await persist()
+    await store.save(expected)
+    if changed:
+        await publish(expected)
+    return expected
+
+
+async def read(store: SnapshotStore, read_persisted) -> Snapshot:
+    """Read through an empty cache, populating it from the authoritative reader."""
+    cached = await store.get()
+    if cached:
+        return cached
+    result = await read_persisted()
+    await store.save(result)
+    return result
+
+
 class MemorySnapshotStore:
     def __init__(self):
         self._raw = '{}'
@@ -60,8 +96,7 @@ class MemorySnapshotStore:
         return json.loads(self._raw)
 
     async def save(self, snapshot: Snapshot) -> None:
-        self._raw = json.dumps({str(key): value for key, value in snapshot.items()
-                                if str(key) not in self.tombstones}, ensure_ascii=False)
+        self._raw = json.dumps(filter_tombstones(snapshot, self.tombstones), ensure_ascii=False)
 
 
 class RedisPostgresSnapshotStore:
@@ -74,15 +109,16 @@ class RedisPostgresSnapshotStore:
         self.pool, self.cache, self.load, self.write = pool, cache, load, write
 
     async def get(self) -> Snapshot:
-        raw = await self.cache.redis.get(self.cache.key)
-        if raw is not None:
-            return await self.cache.get()
+        missing = object()
+        snapshot = await self.cache.get(default=missing)
+        if snapshot is not missing:
+            return snapshot
         return await self.load(self.pool)
 
     async def save(self, snapshot: Snapshot) -> None:
         # Invalidate before DB commit. Failure at any subsequent point leaves
         # readers with SQL as the source of truth, not a stale cache.
-        await self.cache.redis.delete(self.cache.key)
+        await self.cache.invalidate()
         async with self.pool.acquire() as conn, conn.transaction():
             await self.write(conn, snapshot)
         await self.cache.save(snapshot)
