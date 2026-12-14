@@ -35,4 +35,4 @@ Docker Compose 单机部署；`v*` tag 触发 GitHub Actions，经受限部署�
 
 ## Agent Harness
 
-动物驱动由 world-harness 引擎（当前消费 1.1.0，vendored wheel + `backend/vendor/world_harness` 源码副本锁定版本）提供：`NPCHarness` 基类以模板方法固定 tick 管线与不变量（单写者锁、快照版本对账、RNG 分域、到达登记、事件落库，固定操作不可被子类重写），`AnimalHarness`（`backend/app/world/animal_harness.py`）只实现八个领域钩子（活动集、活动选择、目的地、完成结算、需求衰减、相遇判定、经济插件、人设生成），地图与数值走 `DomainPack` 配置包。设计框图见仓库根 README「Agent Harness 设计」。集市（动物交易）将在引擎的经济插件接口上实现。
+动物驱动由 world-harness 引擎（当前消费 1.1.0，vendored wheel + `backend/vendor/world_harness` 源码副本锁定版本）提供：`NPCHarness` 基类以模板方法固定 tick 管线与不变量（单写者锁、快照版本对账、RNG 分域、到达登记、事件落库，固定操作不可被子类重写），`AnimalHarness`（`backend/app/world/animal_harness.py`）只实现八个领域钩子（活动集、活动选择、目的地、完成结算、需求衰减、相遇判定、经济插件、人设生成），地图与数值走 `DomainPack` 配置包。本项目系统 workflow 图见仓库根 README「系统 Workflow」；引擎框架设计图见 world-harness 仓库 README「Architecture」。集市（动物交易）将在引擎的经济插件接口上实现。
