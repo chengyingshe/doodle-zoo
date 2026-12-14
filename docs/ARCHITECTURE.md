@@ -33,6 +33,6 @@
 
 Docker Compose 单机部署；`v*` tag 触发 GitHub Actions，经受限部署密钥 SSH 到服务器执行部署脚本（串行构建、容器与路由双层健康检查）。细节见根目录 `DEPLOY.md`。后端建池前在独立线程中运行 Alembic；空库执行 `upgrade head`，无版本表且检测到 `meta` 和 `animals` 的完整旧库先 stamp `0001_baseline`，已有版本表按历史升级。迁移错误阻止启动。旧库必须先核实已完成原 22 个迁移。
 
-## 在研方向
+## Agent Harness
 
-动物驱动引擎正在抽取为可复用的 NPCHarness 世界引擎（基类管线 + 子类钩子 + 领域配置包），抽取以逐 tick 轨迹等价为闸门，保证生产行为零回归。集市（动物交易）将在引擎的经济插件接口上实现。
+动物驱动由 world-harness 引擎（当前消费 1.1.0，vendored wheel + `backend/vendor/world_harness` 源码副本锁定版本）提供：`NPCHarness` 基类以模板方法固定 tick 管线与不变量（单写者锁、快照版本对账、RNG 分域、到达登记、事件落库，固定操作不可被子类重写），`AnimalHarness`（`backend/app/world/animal_harness.py`）只实现八个领域钩子（活动集、活动选择、目的地、完成结算、需求衰减、相遇判定、经济插件、人设生成），地图与数值走 `DomainPack` 配置包。设计框图见仓库根 README「Agent Harness 设计」。集市（动物交易）将在引擎的经济插件接口上实现。

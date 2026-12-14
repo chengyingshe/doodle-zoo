@@ -40,6 +40,71 @@
 
 核心设计：世界状态以 Redis 快照为唯一事实源、单写者 tick 管线推进；动物决策是"规则快思考 + LLM 慢思考"的混合——日常行为由确定性规则驱动（可仿真复现），日计划与反思由 LLM 生成并带确定性回退；数值全部配置化，机制与数值分离。
 
+## Agent Harness 设计
+
+动物园的自主生活由 [world-harness](https://github.com/chengyingshe/world-harness) 驱动——一个为 agent 驱动游戏设计的 harness 引擎（本项目消费其 1.1.0 版，以 vendored wheel + 源码副本方式锁定版本）。核心思路是把"世界怎么推进"和"动物怎么想"分开：引擎用模板方法固定 tick 管线与不变量，动物语义只通过子类钩子和领域配置包注入；LLM 只在慢思考层出现，永远不进 tick 热路径。
+
+```mermaid
+flowchart TB
+    subgraph entry["入口层"]
+        user["用户<br/>现场画 / 上传图片"] --> api["FastAPI API"]
+        api --> queue["RabbitMQ + Celery<br/>入园出生管线"]
+        queue --> birth["视觉 LLM 评估<br/>人设生成 · 动画帧"]
+    end
+
+    subgraph harness["Agent Harness（world-harness 1.1.0）"]
+        subgraph base["NPCHarness 基类 · 模板方法（不可重写）"]
+            tick["tick 管线<br/>prepare → decide → commit"]
+            invariants["不变量<br/>单写者锁 · 快照版本对账<br/>RNG 分域 · 到达登记 · 事件落库"]
+            tick --- invariants
+        end
+        subgraph sub["AnimalHarness 子类 · 八个领域钩子"]
+            hooks["活动集 / 活动选择 / 目的地<br/>完成结算 / 需求衰减 / 相遇判定<br/>经济插件 / 人设生成"]
+        end
+        pack["DomainPack 领域配置包<br/>地图区域 · 数值 · 文案"]
+        base --> sub
+        pack --> sub
+    end
+
+    subgraph decision["决策双层"]
+        fast["快思考（规则）<br/>每 tick：需求衰减、觅食/休息<br/>采集加工、相遇互动 · 确定性"]
+        slow["慢思考（LLM 认知层）<br/>日计划 · 反思 · 园长简报<br/>预算封顶 + 模板回退"]
+    end
+
+    subgraph state["世界状态"]
+        clock["12 倍速时钟<br/>1 游戏日 = 2 真实小时"]
+        redis[("Redis 世界快照<br/>唯一事实源")]
+        pg[("PostgreSQL<br/>业务事实 · 版本镜像")]
+        minio[("MinIO<br/>动物图片与帧图")]
+        move["advance_paths<br/>每 20 秒移动步进"]
+    end
+
+    subgraph view["呈现层"]
+        sse["SSE 实时推送"] --> web["React 前端<br/>Canvas 地图 · 关系图谱 · 互动剧场"]
+    end
+
+    birth --> pg
+    birth --> minio
+    birth -->|"新动物注册"| sub
+    clock --> tick
+    tick --> fast
+    slow -.->|"计划与反思注入"| fast
+    fast --> redis
+    move --> redis
+    redis <-->|"先写 DB 事务<br/>再发布快照"| pg
+    redis --> sse
+    web -.->|"喂食 / 打星 / 采集等互动"| api
+```
+
+几个关键不变式：
+
+- **tick 确定性**：输入 =（快照，时钟，RNG 域状态），输出 =（新快照，事件）；tick 内不读墙钟、不做外部 I/O、不使用未注册的随机源，整园行为可仿真复现、逐 tick 对比。
+- **单写者**：所有世界写都在快照锁内完成，先写 DB 事务（行 + 日志 + 版本号）再发布 Redis 快照；启动时按版本号对账，DB 胜出。
+- **LLM 不进热路径**：日常行为全是确定性规则（快思考），LLM 只做出生人设、日计划、反思与园长简报（慢思考），且有预算封顶和确定性模板回退——模型故障时园子照常运转。
+- **机制与数值分离**：`NPCHarness` 固定管线顺序与不变量（子类试图重写固定操作会在类定义期直接报错），`AnimalHarness` 只实现八个领域钩子，地图、数值、文案走 `DomainPack` 配置包；换题材派生新子类，换数值只换配置。
+
+更细的结构与时序说明见 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+
 ## 快速开始
 
 ```bash
@@ -73,7 +138,8 @@ backend/
   app/api/         路由、请求适配与鉴权依赖
   app/domain/      工坊、种植、成长、出生、NPC 等业务规则
   app/infra/       PostgreSQL、Redis、对象存储、模型网关与迁移
-  app/world/       世界引擎宿主、时钟、地图、快照与调度
+  app/world/       AnimalHarness 子类、DomainPack、时钟与快照宿主
+  vendor/          world-harness 引擎源码副本（与 wheel 版本锁定）
   alembic/         PostgreSQL 版本历史
   tests/           后端单元及隔离集成测试
 frontend/          nginx 镜像
@@ -86,7 +152,7 @@ scripts/           内容编排与运维工具
 - 集市：动物之间的交易市场（橡果币 + 爱心币双币、简化 AMM 价格池）
 - 技能与职业：动物职业评选与专长
 - 目标分支：动物的长期心愿与导师关系
-- Agent Harness 可复用提取：将动物驱动引擎抽成通用 NPC 世界引擎，供其他游戏项目复用
+- 集市建在 harness 的经济插件接口上；world-harness 引擎随版本升级（当前消费 1.1.0）
 
 ## 参与贡献
 
