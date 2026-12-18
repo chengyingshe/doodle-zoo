@@ -261,6 +261,8 @@ class AnimalHarness(NPCHarness):
             self._exp[aid] = exp
 
     async def publish(self, event: dict[str, Any]):
+        if not isinstance(event.get("type"), str):
+            event["type"] = str(event.get("action") or "world_event")
         await self._event_bus.publish(event)
         if event.get('id') and event.get('action') in {'visitor_feed','feed','visitor_pet','pet'}:
             await self.parrot_echo(event.get('target_id') or event.get('actor_id'), event['id'])
