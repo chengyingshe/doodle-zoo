@@ -8,7 +8,7 @@ docker run --rm -d --name zoo-dev-redis -p 127.0.0.1:56379:6379 redis:7-alpine
 cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
-python -m pip install -r requirements.txt ./wheels/world_harness-0.2.0rc1-py3-none-any.whl pytest ruff
+python -m pip install -r requirements.txt ./vendor/world-harness pytest ruff
 export DATABASE_URL=postgresql://postgres@127.0.0.1:55432/postgres
 make migrate
 make test
@@ -19,9 +19,12 @@ make lint
 
 新增区域见 [区域包说明](../scripts/world/README.md)，新增配方更新 `backend/app/workshop_config.json` 与对应测试。新增修订使用 `python -m alembic revision -m "describe change"`，然后在隔离库执行 `make migrate`。发布流程见 [DEPLOY.md](../DEPLOY.md)。
 
-`backend/world_harness.commit` 记录离线内核 wheel 的源提交；在 `backend/`
-运行 `sha256sum -c world_harness-wheel.sha256` 核验 wheel，宿主机测试使用同一
-wheel 导出的 `vendor/world_harness`。更新内核时三个来源一起更新。
+world-harness 由 `backend/vendor/world-harness` git submodule 提供，当前固定在
+v1.1.0（提交 `55c228d`）。同步更新：
+`git submodule update --remote backend/vendor/world-harness`，然后运行全量测试，
+再创建发布 tag 并部署。要固定到指定版本：
+`git -C backend/vendor/world-harness checkout <tag-or-commit>`，回到主仓库提交
+submodule 指针。
 Zoo 通过 `Settlement` 注入结算操作，由内核固定社交、快照、资源与事件顺序。
 工坊的逐动物数据库版本仍是持久化版本；启动、决策和移动在原锁内走统一对账入口，
 Redis 发布不另造版本号。

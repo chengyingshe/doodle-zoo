@@ -2,15 +2,11 @@
 name = "zoo-backend"
 version = "1.15.1"
 requires-python = ">=3.12"
-dependencies = ["world-harness==1.1.0"]
-
-[tool.zoo.dependencies.world-harness]
-wheel = "wheels/world_harness-1.1.0-py3-none-any.whl"
-commit-file = "world_harness.commit"
+dependencies = ["world-harness @ file://./vendor/world-harness"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = [".", "vendor"]
+pythonpath = [".", "vendor/world-harness/src"]
 
 [tool.ruff]
 target-version = "py312"

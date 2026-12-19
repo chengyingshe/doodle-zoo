@@ -11,9 +11,10 @@ ENV PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple \
     UV_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
 COPY requirements.txt .
 RUN pip install --no-cache-dir uv && uv pip install --system --no-cache -r requirements.txt
-COPY wheels/ ./wheels/
-COPY world_harness-wheel.sha256 .
-RUN sha256sum -c world_harness-wheel.sha256 && uv pip install --system --no-index --no-deps ./wheels/world_harness-1.1.0-py3-none-any.whl
+# world-harness is pinned by the git submodule at backend/vendor/world-harness.
+COPY vendor/world-harness ./vendor/world-harness
+RUN uv pip install --system --no-deps ./vendor/world-harness
+ENV PYTHONPATH=/app:/app/vendor/world-harness/src
 COPY app ./app
 COPY alembic.ini .
 COPY alembic ./alembic

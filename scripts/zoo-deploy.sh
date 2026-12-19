@@ -60,6 +60,8 @@ done
 git rev-parse -q --verify "refs/tags/$TAG" >/dev/null || { log "ERROR: tag $TAG not found after fetch"; exit 1; }
 git checkout -f "$TAG"
 log "checked out $TAG at $(git rev-parse HEAD)"
+git submodule update --init --recursive
+log "submodules initialized at $(git -C backend/vendor/world-harness rev-parse HEAD)"
 
 docker compose config -q
 log "building and starting stack (layer cache on)..."
