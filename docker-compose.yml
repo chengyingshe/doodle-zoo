@@ -69,6 +69,7 @@ services:
       - traefik.http.routers.zoo-images.rule=Host(`zoo.maxime-she.site`) && PathPrefix(`/img`)
       - traefik.http.routers.zoo-images.entrypoints=websecure
       - traefik.http.routers.zoo-images.tls=true
+      - traefik.http.routers.zoo-images.tls.certresolver=cloudflare
       - traefik.http.routers.zoo-images.priority=150
       - traefik.http.middlewares.zoo-images-strip.stripprefix.prefixes=/img
       - traefik.http.routers.zoo-images.middlewares=zoo-images-strip
@@ -100,6 +101,7 @@ services:
       - traefik.http.routers.zoo-api.rule=Host(`zoo.maxime-she.site`) && PathPrefix(`/api`)
       - traefik.http.routers.zoo-api.entrypoints=websecure
       - traefik.http.routers.zoo-api.tls=true
+      - traefik.http.routers.zoo-api.tls.certresolver=cloudflare
       - traefik.http.routers.zoo-api.priority=200
       - traefik.http.services.zoo-api.loadbalancer.server.port=8000
 
@@ -148,6 +150,7 @@ services:
       - traefik.http.routers.zoo-frontend.rule=Host(`zoo.maxime-she.site`)
       - traefik.http.routers.zoo-frontend.entrypoints=websecure
       - traefik.http.routers.zoo-frontend.tls=true
+      - traefik.http.routers.zoo-frontend.tls.certresolver=cloudflare
       - traefik.http.routers.zoo-frontend.priority=100
       - traefik.http.services.zoo-frontend.loadbalancer.server.port=80
 
